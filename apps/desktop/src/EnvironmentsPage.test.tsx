@@ -1,16 +1,23 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentsPage from "./EnvironmentsPage";
+import { ROOM_FOR_ACTIVITY } from "./EnvironmentActivity";
 import { ipc, type Environment } from "./ipc";
-import { envFixture } from "./test/fixtures";
+import { envFixture, envNamed } from "./test/fixtures";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-vi.mock("./ipc", () => ({ ipc: { faviconPage: vi.fn().mockResolvedValue({ url: "https://example.test/", html: "" }), faviconImage: vi.fn().mockRejectedValue(new Error("no icon")), headers: vi.fn().mockResolvedValue({ headers: [], inherited: [] }), context: vi.fn().mockResolvedValue({ entries: [], inherited: {} }), environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }), tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setOrganization: vi.fn().mockResolvedValue(undefined), rules: vi.fn().mockResolvedValue([]), deleteRule: vi.fn().mockResolvedValue(undefined) } }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn() }));
+vi.mock("./ipc", () => ({ ipc: { faviconPage: vi.fn().mockResolvedValue({ url: "https://example.test/", html: "" }), faviconImage: vi.fn().mockRejectedValue(new Error("no icon")), headers: vi.fn().mockResolvedValue({ headers: [], inherited: [] }), context: vi.fn().mockResolvedValue({ entries: [], inherited: {} }), environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }), tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setOrganization: vi.fn().mockResolvedValue(undefined), rules: vi.fn().mockResolvedValue([]), deleteRule: vi.fn().mockResolvedValue(undefined), activity: vi.fn().mockResolvedValue({ events: [] }) } }));
+// Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
+const health = vi.hoisted(() => new Map<string, string>());
+vi.mock("./HealthChip", () => ({
+  HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
+  connectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
+}));
 afterEach(() => {
   cleanup();
+  health.clear();
   for (const key of ["connection", "context", "headers", "rules"]) localStorage.removeItem(`odx.collapsed.${key}`);
   localStorage.removeItem("odx.environments.groupBy");
   localStorage.removeItem("odx.environments.pinned");
@@ -368,13 +375,13 @@ it("resizes the list with the keyboard, clamps and remembers the width", () => {
   fireEvent.keyDown(handle, { key: "ArrowRight", shiftKey: true });
   expect(handle.getAttribute("aria-valuenow")).toBe("364");
   fireEvent.keyDown(handle, { key: "End" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("520");
+  expect(handle.getAttribute("aria-valuenow")).toBe("600");
   fireEvent.keyDown(handle, { key: "ArrowRight" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("520");
-  expect(localStorage.getItem("odx.environments.listWidth")).toBe("520");
+  expect(handle.getAttribute("aria-valuenow")).toBe("600");
+  expect(localStorage.getItem("odx.environments.listWidth")).toBe("600");
   cleanup();
   render(withProps({}));
-  expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("520");
+  expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("600");
   fireEvent.doubleClick(screen.getByRole("separator"));
   expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("300");
   localStorage.removeItem("odx.environments.listWidth");
@@ -608,4 +615,64 @@ it("groups by project ordered by stage (PRO -> PRE -> TEST -> DEV), pins environ
   fireEvent.click(within(screen.getByRole("menu", { name: "Acme Pro" })).getByRole("menuitem", { name: "Add another user to this DB" }));
   await waitFor(() => expect(setCreating).toHaveBeenCalledWith(true));
   expect(draftRef!.current).toMatchObject({ values: { url: pro.url, database: pro.database, login: "", secret: "" }, project: "Acme", stage: "pro" });
+});
+
+// Open writes, write-mode dots, rejected credentials and connection errors.
+
+it("shows open writes as a toolbar button whose menu names and selects them", () => {
+  const quiet = envNamed("quiet");
+  const open = envNamed("busy-test", { write_mode: "temporary" });
+  const { rerender } = render(withProps({ envs: [quiet], closeOpenWrites: vi.fn().mockResolvedValue(undefined) }));
+  expect(screen.queryByRole("button", { name: /open write/ })).toBeNull();
+  rerender(withProps({ envs: [quiet, open], closeOpenWrites: vi.fn().mockResolvedValue(undefined) }));
+  fireEvent.click(screen.getByRole("button", { name: "1 open write" }));
+  const menu = screen.getByRole("menu", { name: "1 open write" });
+  expect(within(menu).getByRole("menuitem", { name: /Close open writes/ })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "busy-test · Temporary writes" }));
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("busy-test");
+  // Only modes that can write carry a dot on the icon.
+  const rows = screen.getAllByRole("option");
+  expect(rows.find((row) => row.textContent?.includes("quiet"))!.querySelector('[data-tip="Read-only"]')).toBeNull();
+  expect(rows.find((row) => row.textContent?.includes("busy-test"))!.querySelector('[data-tip="Temporary writes"]')).toBeTruthy();
+});
+
+it("filters to environments whose connection check failed", () => {
+  const good = envNamed("good");
+  const bad = envNamed("bad");
+  health.set(good.id, "ok");
+  health.set(bad.id, "unreachable");
+  render(withProps({ envs: [good, bad] }));
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Connection errors/ }));
+  const names = screen.getAllByRole("option").map((row) => row.textContent);
+  expect(names.some((n) => n?.includes("bad"))).toBe(true);
+  expect(names.some((n) => n?.includes("good"))).toBe(false);
+});
+
+it("shows recent activity only when the details keep their full width and the column fits", async () => {
+  expect(ROOM_FOR_ACTIVITY).toBe(1144);
+  vi.mocked(ipc.activity).mockResolvedValue({ events: [
+    { request_id: "r1", at: new Date().toISOString(), environment_id: env.id, client_label: "Claude", operation: "write:res.partner", outcome: "succeeded", write: true },
+  ] });
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+  const observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} } as unknown as typeof ResizeObserver;
+  const paneWidth = (px: number) => Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get() { return this.classList.contains("detail-pane") ? px : 0; } });
+  try {
+    paneWidth(ROOM_FOR_ACTIVITY - 1);
+    render(page());
+    expect(screen.queryByRole("region", { name: "Recent activity" })).toBeNull();
+    cleanup();
+    paneWidth(ROOM_FOR_ACTIVITY);
+    const openActivity = vi.fn();
+    render(withProps({ openActivity }));
+    const column = await screen.findByRole("region", { name: "Recent activity" });
+    expect(await within(column).findByText("res.partner", { exact: false })).toBeTruthy();
+    expect(vi.mocked(ipc.activity)).toHaveBeenCalledWith(null, { environment_id: env.id });
+    fireEvent.click(within(column).getByRole("button", { name: "All activity" }));
+    expect(openActivity).toHaveBeenCalledWith(env);
+  } finally {
+    if (width) Object.defineProperty(HTMLElement.prototype, "clientWidth", width);
+    globalThis.ResizeObserver = observer;
+  }
 });

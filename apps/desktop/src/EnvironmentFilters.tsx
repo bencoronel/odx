@@ -12,7 +12,7 @@ import { Button, filterBadge, filterCount, filterHeading, filterOption, filterOp
 export const WRITE_MODES: WriteMode[] = ["read_only", "approval", "temporary", "permanent"];
 
 /** Filter button with a panel to pick tags (all must match), stages and write modes (any may match). */
-export default function EnvironmentFilters({ envs, tags, setTags, modes, setModes, stages = [], setStages }: {
+export default function EnvironmentFilters({ envs, tags, setTags, modes, setModes, stages = [], setStages, problems = false, setProblems, problemCount = 0 }: {
   envs: Environment[];
   tags: string[];
   setTags: (tags: string[]) => void;
@@ -20,6 +20,10 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
   setModes: (modes: WriteMode[]) => void;
   stages?: Stage[];
   setStages?: (stages: Stage[]) => void;
+  /** Only environments whose last connection check failed. */
+  problems?: boolean;
+  setProblems?: (problems: boolean) => void;
+  problemCount?: number;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -33,7 +37,7 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
   const q = query.trim().toLowerCase();
   const listed = allTags.filter((tag) => !q || tag.toLowerCase().includes(q));
   const hasStages = envs.some((env) => !!env.stage) || stages.length > 0;
-  const active = tags.length + modes.length + stages.length;
+  const active = tags.length + modes.length + stages.length + (problems ? 1 : 0);
   const toggle = (tag: string) => setTags(checked(tag) ? tags.filter((other) => !sameTag(other, tag)) : [...tags, tag]);
 
   return <div className="flex-none" ref={root} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>
@@ -74,7 +78,17 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
           </label></li>)}
         </ul>
       </div>
-      {active > 0 && <div className="flex justify-end px-2 py-1.5 border-t border-line"><Button size="sm" variant="ghost" onClick={() => { setTags([]); setModes([]); setStages?.([]); }}>{t("environments.clearFilters")}</Button></div>}
+      {setProblems && <div className={filterSection}>
+        <span className={filterHeading}>{t("environments.connection")}</span>
+        <ul className={filterOptions} aria-label={t("environments.connection")}>
+          <li><label className={filterOption}>
+            <input type="checkbox" checked={problems} onChange={() => setProblems(!problems)} />
+            <span className="inline-block size-[7px] rounded-full tone-danger bg-tone" aria-hidden="true" />
+            <span className="truncate">{t("environments.connectionProblems")}</span><span className={filterCount}>{problemCount}</span>
+          </label></li>
+        </ul>
+      </div>}
+      {active > 0 && <div className="flex justify-end px-2 py-1.5 border-t border-line"><Button size="sm" variant="ghost" onClick={() => { setTags([]); setModes([]); setStages?.([]); setProblems?.(false); }}>{t("environments.clearFilters")}</Button></div>}
     </div>}
   </div>;
 }

@@ -90,6 +90,10 @@ export default function App() {
   // Environment to show when Environments opens from elsewhere (an approval).
   const [environmentFocus, setEnvironmentFocus] = useState<string | null>(null);
   const [openWritesSignal, setOpenWritesSignal] = useState(0);
+  // Activity opened from an environment's recent activity starts filtered to it.
+  const [activityEnv, setActivityEnv] = useState<string | null>(null);
+  // Leaving Activity drops that filter, so the sidebar opens it unfiltered next time.
+  useEffect(() => { if (page !== "activity") setActivityEnv(null); }, [page]);
   // Cleared once shown, so asking again for the same environment selects it again.
   useEffect(() => { if (page === "environments") setEnvironmentFocus(null); }, [page, environmentFocus]);
   // Not cleared on arrival like environmentFocus: Approvals loads lazily and would mount after the reset.
@@ -362,6 +366,7 @@ export default function App() {
         remove={(id) => run(() => ipc.deleteEnvironment(id, true))}
         clone={(id, name) => mutate(() => ipc.cloneEnvironment(id, name))}
         openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
+        openActivity={(env) => { setActivityEnv(env.id); setPage("activity"); }}
         closeOpenWrites={() => run(async () => {
           const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
           await Promise.all(open.map((e) => ipc.mode(e.id, "read_only")));
@@ -370,7 +375,7 @@ export default function App() {
           if (mode === "temporary" || mode === "permanent") { setMinutes("60"); setModeDecision({ environment: env, mode }); }
           else void run(() => ipc.mode(env.id, mode));
         }}
-      /> : page === "shell" ? null : page === "views" ? <ViewsPage envs={envs} initialDraft={viewDraft} onDraftConsumed={() => setViewDraft(null)} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "activity" ? <ActivityPage envs={envs} refreshKey={refreshKey} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "mcp" ? <McpLocalPage
+      /> : page === "shell" ? null : page === "views" ? <ViewsPage envs={envs} initialDraft={viewDraft} onDraftConsumed={() => setViewDraft(null)} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "activity" ? <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "mcp" ? <McpLocalPage
         clients={clients}
         services={services}
         envs={envs}

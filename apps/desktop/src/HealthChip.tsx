@@ -20,6 +20,23 @@ const listeners = new Set<() => void>();
 const keyOf = (env: Environment) => `${env.id}|${env.url}|${env.database}|${env.login}|${env.protocol}`;
 const notify = () => listeners.forEach((l) => l());
 
+/** The last check failed: Odoo unreachable, credential rejected or the check itself errored. Unchecked is not a problem. */
+export function connectionProblem(env: Environment): boolean {
+  const entry = cache.get(keyOf(env));
+  return !!entry && !entry.checking && (entry.report ? entry.report.status !== "ok" : !!entry.error);
+}
+
+/** Re-render when any health result changes, for lists filtered by connection state. */
+export function useHealthChanges(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const update = () => setVersion((n) => n + 1);
+    listeners.add(update);
+    return () => { listeners.delete(update); };
+  }, []);
+  return version;
+}
+
 /** Invalidate health results after connection changes. */
 export function forgetHealth(environmentId: string) {
   for (const key of cache.keys()) if (key.startsWith(`${environmentId}|`)) cache.delete(key);

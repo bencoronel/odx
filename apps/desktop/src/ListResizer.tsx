@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-const LIST_WIDTH = { min: 220, max: 520, initial: 300 };
+const LIST_WIDTH = { min: 220, max: 600, initial: 300 };
 const clampWidth = (width: number) => Math.round(Math.min(LIST_WIDTH.max, Math.max(LIST_WIDTH.min, width)));
+/** Default width for the window: 300 px up to about 1400 px wide, then a fifth of it, at most 440 px. */
+const fitted = () => Math.round(Math.min(440, Math.max(LIST_WIDTH.initial, (typeof window === "undefined" ? 0 : window.innerWidth) * 0.21)));
+const stored = (key: string) => { try { const value = Number(localStorage.getItem(key)); return value ? clampWidth(value) : null; } catch { return null; } };
 
-/** List width, remembered on this computer under `storageKey`. */
+/** List width, remembered on this computer under `storageKey` once the user resizes it; until then it follows the window. */
 export function useListWidth(storageKey: string): [number, (width: number, persist?: boolean) => void] {
-  const [width, set] = useState(() => {
-    try { const stored = Number(localStorage.getItem(storageKey)); return stored ? clampWidth(stored) : LIST_WIDTH.initial; } catch { return LIST_WIDTH.initial; }
-  });
+  const [width, set] = useState(() => stored(storageKey) ?? fitted());
+  useEffect(() => {
+    const resize = () => { if (stored(storageKey) === null) set(fitted()); };
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [storageKey]);
   return [width, (next, persist = true) => {
     const value = clampWidth(next);
     set(value);
@@ -32,7 +38,7 @@ export function ListResizer({ width, setWidth, label }: { width: number; setWidt
       handle.addEventListener("pointerup", stop);
       handle.addEventListener("pointercancel", stop);
     }}
-    onDoubleClick={() => setWidth(LIST_WIDTH.initial)}
+    onDoubleClick={() => setWidth(fitted())}
     onKeyDown={(e) => {
       const step = e.shiftKey ? 64 : 16;
       if (e.key === "ArrowLeft") setWidth(width - step);

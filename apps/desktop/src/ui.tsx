@@ -9,6 +9,21 @@ export const cx = (...parts: (string | false | null | undefined)[]) => parts.fil
 export const tones = { ok: "tone-ok", info: "tone-info", warn: "tone-warn", danger: "tone-danger", neutral: "tone-neutral", accent: "tone-accent" } as const;
 export type Tone = keyof typeof tones;
 
+/** Audit outcome labels and tones, shared by the Activity page and an environment's recent activity. */
+export const outcomes: Record<string, { label: string; tone: Tone }> = {
+  succeeded: { label: "activity.outcomes.succeeded", tone: "ok" },
+  attempted: { label: "activity.outcomes.attempted", tone: "neutral" },
+  pending: { label: "activity.outcomes.pending", tone: "info" },
+  failed: { label: "activity.outcomes.failed", tone: "danger" },
+  uncertain: { label: "activity.outcomes.uncertain", tone: "warn" },
+  rejected: { label: "activity.outcomes.rejected", tone: "danger" },
+  denied: { label: "activity.outcomes.denied", tone: "danger" },
+  cancelled: { label: "activity.outcomes.cancelled", tone: "neutral" },
+  not_sent: { label: "activity.outcomes.notSent", tone: "neutral" },
+  expired: { label: "activity.outcomes.expired", tone: "neutral" },
+  revoked: { label: "activity.outcomes.revoked", tone: "neutral" },
+};
+
 const buttonVariants = {
   default: "border-line-strong bg-surface text-fg shadow-xs enabled:hover:bg-hover",
   primary: "border-accent bg-accent text-accent-fg shadow-xs enabled:hover:bg-accent-hover enabled:hover:border-accent-hover",
@@ -64,6 +79,8 @@ export const count = (tone?: Tone) => cx(pill, "justify-center gap-[5px] min-w-5
 /** Without a tone of its own it takes the nearest tone-* ancestor's, or neutral colors. */
 export const countdown = (tone?: Tone) => cx(pill, tone && tones[tone], "gap-[5px] px-[7px] font-medium font-mono tabular-nums text-[color:var(--tone,var(--text-2))] bg-[color:var(--tone-soft,var(--surface-2))] [&_.icon]:size-3");
 export const method = (tone?: Tone) => cx(pill, tone && tones[tone], "gap-[5px] px-[7px] font-mono font-semibold text-tone bg-tone-soft");
+/** A method tag of fixed width in activity lists, so models line up; longer names are cut, the tooltip has them whole. */
+export const methodColumn = "w-[100px] flex-none justify-center overflow-hidden [&>span]:truncate";
 
 const dotKinds = {
   halo: "size-[7px] shadow-[0_0_0_3px_var(--tone-soft)]",

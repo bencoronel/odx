@@ -15,23 +15,10 @@ import { isRecord, shellCommand } from "./shell/commands";
 import { relativeTime, useNow } from "./time";
 import { useDismiss } from "./ContextMenu";
 import { modalOpen } from "./modal";
-import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, envListText, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, split, type Tone } from "./ui";
+import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, envListText, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, outcomes, split } from "./ui";
 
 /** Ten core pages; past this, narrow the filters instead of growing an unvirtualized list. */
 const MAX_EVENTS = 1000;
-const outcomes: Record<string, { label: string; tone: Tone }> = {
-  succeeded: { label: "activity.outcomes.succeeded", tone: "ok" },
-  attempted: { label: "activity.outcomes.attempted", tone: "neutral" },
-  pending: { label: "activity.outcomes.pending", tone: "info" },
-  failed: { label: "activity.outcomes.failed", tone: "danger" },
-  uncertain: { label: "activity.outcomes.uncertain", tone: "warn" },
-  rejected: { label: "activity.outcomes.rejected", tone: "danger" },
-  denied: { label: "activity.outcomes.denied", tone: "danger" },
-  cancelled: { label: "activity.outcomes.cancelled", tone: "neutral" },
-  not_sent: { label: "activity.outcomes.notSent", tone: "neutral" },
-  expired: { label: "activity.outcomes.expired", tone: "neutral" },
-  revoked: { label: "activity.outcomes.revoked", tone: "neutral" },
-};
 
 function parts(operation: string) {
   const [method, model] = operation.split(":");
@@ -192,15 +179,17 @@ function Filters({ envs, clients, filter, change }: { envs: Environment[]; clien
   </div>;
 }
 
-export default function ActivityPage({ envs, refreshKey, openInShell }: {
+export default function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   envs: Environment[];
   refreshKey: number;
+  /** Start filtered to this environment, e.g. from its recent activity. */
+  initialEnvironment?: string | null;
   /** Repeat a recorded read in the Terminal, connected to its environment. */
   openInShell?: (env: string, command: string) => void;
 }) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.activity.listWidth");
-  const [filter, setFilter] = useState<Filter>({});
+  const [filter, setFilter] = useState<Filter>(() => initialEnvironment ? { environment_id: initialEnvironment } : {});
   const [reload, setReload] = useState(0);
   const [q, setQ] = useState("");
   const [events, setEvents] = useState<ActivityEvent[]>([]);
@@ -385,7 +374,7 @@ export default function ActivityPage({ envs, refreshKey, openInShell }: {
           return <Fragment key={visibleKeys[index]}>
             {day && <li role="presentation" className="sticky -top-1 z-1 block px-2 pt-2 pb-1 rounded-none bg-bg text-fg-3 text-xs font-semibold cursor-default">{today ? t("activity.today") : yesterday ? t("activity.yesterday") : formatDateTime(at, { day: "numeric", month: "short", year: at.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" })}</li>}
             <li role="option" data-index={index} aria-selected={index === selectedIndex} tabIndex={index === selectedIndex ? 0 : -1} className="activity-item" onClick={() => select(index)}>
-              <code className={method(event.write ? "warn" : "info")}>{name}</code>
+              <code className={cx(method(event.write ? "warn" : "info"), methodColumn)} data-tip={name}><span>{name}</span></code>
               <span className={envListText}>
                 <strong className="mono">{model}</strong>
                 <small className="flex items-center gap-1"><StageBadge stage={st} compact /><span className="truncate">{event.environment_name ?? t("activity.deleted")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>

@@ -6,7 +6,7 @@ import { ipc } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
 vi.mock("./ipc", () => ({ ipc: { faviconPage: vi.fn().mockResolvedValue({ url: "https://example.test/", html: "" }), faviconImage: vi.fn().mockRejectedValue(new Error("no icon")), headers: vi.fn().mockResolvedValue({ headers: [], inherited: [] }), context: vi.fn().mockResolvedValue({ entries: [], inherited: {} }), environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }), tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn(), rules: vi.fn().mockResolvedValue([]) } }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn() }));
+vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, connectionProblem: () => false, useHealthChanges: () => 0 }));
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); localStorage.removeItem("odx.collapsed.connection"); });
 
 it("creates with automatic detection without opening advanced options", async () => {

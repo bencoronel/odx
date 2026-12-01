@@ -13,7 +13,8 @@ import HeaderInput from "./HeaderInput";
 import { ModeSelect, modeIcons, modeLabels, modeShortLabels, modeTone } from "./ModeSelect";
 import { StageBadge, StagePicker, stageShortLabel, stageTone } from "./StageBadge";
 import Select from "./Select";
-import { HealthChip, HealthDot, checkHealth, forgetHealth } from "./HealthChip";
+import EnvironmentActivity, { ROOM_FOR_ACTIVITY, useWiderThan } from "./EnvironmentActivity";
+import { HealthChip, HealthDot, checkHealth, connectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
 import { formatRemaining, useNow } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
@@ -25,7 +26,7 @@ import EnvironmentFilters from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
 import { FloatingMenu, MenuItems, MoreMenu } from "./Menu";
 import { modalOpen } from "./modal";
-import { Banner, Button, IconButton, PanelHeader, Props, StatusDot, type Tone, chip, count as countPill, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
+import { Banner, Button, IconButton, PanelHeader, Props, StatusDot, type Tone, chip, count as countPill, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
 
 const GROUP_BY_KEY = "odx.environments.groupBy";
 const PINNED_KEY = "odx.environments.pinned";
@@ -42,7 +43,7 @@ function readPinned(): string[] {
   } catch { return []; }
 }
 
-export default function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, changeMode, draftRef }: {
+export default function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -60,6 +61,8 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
   clone: (id: string, name: string) => Promise<Environment>;
   openShell: (env: Environment) => void;
   closeOpenWrites?: () => Promise<void>;
+  /** Activity page filtered to the environment. */
+  openActivity?: (env: Environment) => void;
   changeMode: (env: Environment, mode: WriteMode) => void;
   draftRef?: { current: FormDraft | null };
 }) {
@@ -80,6 +83,11 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
   const [tagFilter, setTagFilter] = useWindowState<string[]>("environments.tags", []);
   const [modeFilter, setModeFilter] = useWindowState<WriteMode[]>("environments.modes", []);
   const [stageFilter, setStageFilter] = useWindowState<Stage[]>("environments.stages", []);
+  const [problemFilter, setProblemFilter] = useWindowState<boolean>("environments.problems", false);
+  const healthVersion = useHealthChanges();
+  // Recent activity only where the details keep their full width beside it, typically full screen.
+  const detailRef = useRef<HTMLElement>(null);
+  const wide = useWiderThan(detailRef, ROOM_FOR_ACTIVITY);
   const [groupByChoice, setGroupByChoice] = useState<GroupBy | null>(readStoredGroupBy);
   const hasProjects = useMemo(() => envs.some((env) => !!env.project?.trim()), [envs]);
   const groupBy: GroupBy = groupByChoice ?? (hasProjects ? "project" : "host");
@@ -104,8 +112,11 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
       setStageFilter([]);
       setModeFilter(["temporary", "permanent"]);
       setCreating(false);
+      // With a single one, go straight to it.
+      const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
+      if (open.length === 1) setSelectedId(open[0].id);
     }
-  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setModeFilter, setCreating]);
+  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setModeFilter, setCreating, setSelectedId, envs]);
   // Tags differing only in case are one tag, shown with the first spelling.
   const allTags = useMemo(() => uniqueTags(envs.flatMap((env) => env.tags)).sort((a, b) => a.localeCompare(b)), [envs]);
   const allProjects = useMemo(() => uniqueTags(envs.map((env) => env.project?.trim() ?? "").filter(Boolean)).sort((a, b) => a.localeCompare(b)), [envs]);
@@ -127,11 +138,14 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
       .filter((env) => !modeFilter.length || modeFilter.includes(env.write_mode))
       .filter((env) => !stageFilter.length || (!!env.stage && stageFilter.includes(env.stage)))
       .filter((env) => activeTags.every((tag) => env.tags.some((other) => sameTag(other, tag))))
+      .filter((env) => !problemFilter || connectionProblem(env))
       .filter((env) => !q || [env.name, env.url, env.database, env.login, env.project ?? "", env.stage ?? "", ...env.tags].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [envs, filter, modeFilter, stageFilter, activeTags]);
-  const filtered = (!!filter.trim() && !filter.startsWith("#")) || activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0;
-  function clearFilters() { setFilter(""); setTagFilter([]); setModeFilter([]); setStageFilter([]); }
+    // healthVersion: results arriving re-filter the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [envs, filter, modeFilter, stageFilter, activeTags, problemFilter, healthVersion]);
+  const filtered = (!!filter.trim() && !filter.startsWith("#")) || activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter;
+  function clearFilters() { setFilter(""); setTagFilter([]); setModeFilter([]); setStageFilter([]); setProblemFilter(false); }
   // Filtering never replaces the chosen environment, which would discard its unsaved edits.
   const selected = envs.find((env) => env.id === selectedId) ?? visible[0];
   useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId, setSelectedId]);
@@ -164,7 +178,8 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
     setCreating(true);
   }
   const [confirmCloseWrites, setConfirmCloseWrites] = useState(false);
-  const openWritesCount = useMemo(() => envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").length, [envs]);
+  const openWriteEnvs = useMemo(() => envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent"), [envs]);
+  const openWritesCount = openWriteEnvs.length;
   function addToProject(project: string) {
     if (creating) return;
     if (draftRef) draftRef.current = {
@@ -193,7 +208,8 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
     // Our own menu instead of the app-wide text menu.
     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); select(env.id); setListMenu({ env, x: e.clientX, y: e.clientY }); }}
   >
-    <span className={envAvatar()}><EnvIcon env={env} /><StatusDot kind="badge" tone={modeTone[env.write_mode]} data-tip={t(modeLabels[env.write_mode] as "mode.readOnly")} /></span>
+    {/* Read-only is the norm: only modes that can write get a dot, so it stands out. */}
+    <span className={envAvatar()}><EnvIcon env={env} />{env.write_mode !== "read_only" && <StatusDot kind="badge" tone={modeTone[env.write_mode]} data-tip={t(modeLabels[env.write_mode] as "mode.readOnly")} />}</span>
     {/* Stage badge and tags share the name's line so every row has the same height. */}
     <span className={envListText}><span className="flex items-center gap-1.5 min-w-0">
       <StageBadge stage={env.stage} compact />
@@ -247,10 +263,12 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
         <div className="flex items-center gap-2">
           {/* Active filters are chips inside the field, so filtering never adds rows above the list. */}
           <SearchField className="grow min-w-0" inputRef={search} value={filter} label={t("environments.filterLabel")} shortcut
-            placeholder={activeTags.length || modeFilter.length || stageFilter.length ? "" : t("environments.filterPlaceholder")}
+            placeholder={activeTags.length || modeFilter.length || stageFilter.length || problemFilter ? "" : t("environments.filterPlaceholder")}
             filtered={filtered} onClear={clearFilters} clearLabel={t("environments.clearFilters")} onChange={(value) => { setFilter(value); setTagIndex(0); }}
             count={{ shown: visible.length, total: envs.length, text: t("environments.filterCount", { shown: visible.length, total: envs.length }) }}
-            chips={activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 ? <>
+            chips={activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter ? <>
+              {problemFilter && <span className={chip({ token: true, tone: "danger" })}>{t("environments.connectionProblems")}
+                <button type="button" aria-label={t("environments.removeProblemFilter")} onClick={() => setProblemFilter(false)}><Icon name="x" /></button></span>}
               {activeTags.map((tag) => <span key={tag} className={chip({ token: true, tone: tagTone(tagColors, tag) })} style={tagChipStyle(tagColors, tag)}>{tag}
                 <button type="button" aria-label={t("environments.removeTagFilter", { tag })} onClick={() => setTagFilter(activeTags.filter((x) => x !== tag))}><Icon name="x" /></button></span>)}
               {stageFilter.map((stage) => <span key={stage} className={chip({ token: true, tone: stageTone[stage] })}>{stageShortLabel[stage]}
@@ -263,15 +281,13 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
               else if (tagMatches.length && e.key === "Enter") { e.preventDefault(); addTagFilter(tagMatches[Math.min(tagIndex, tagMatches.length - 1)]); }
               else if (e.key === "Backspace" && !filter && (modeFilter.length || stageFilter.length || activeTags.length)) { if (modeFilter.length) setModeFilter(modeFilter.slice(0, -1)); else if (stageFilter.length) setStageFilter(stageFilter.slice(0, -1)); else setTagFilter(activeTags.slice(0, -1)); }
             } }} />
-          <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter} />
+          <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter}
+            problems={problemFilter} setProblems={setProblemFilter} problemCount={envs.filter(connectionProblem).length} />
           {envs.length > 1 && <GroupByButton value={groupBy} onChange={changeGroupBy} />}
+          {openWritesCount > 0 && <OpenWritesButton envs={openWriteEnvs} select={select} close={closeOpenWrites && !busy ? () => setConfirmCloseWrites(true) : undefined} />}
           <Button size="sm" iconOnly className="flex-none" disabled={rechecking} onClick={() => void recheckAll()} aria-label={t("environments.checkAll")} data-tip={t("environments.checkAll")}><Icon name="refresh" className={rechecking ? "animate-spin" : undefined} /></Button>
           <Button variant="primary" size="sm" iconOnly className="flex-none" disabled={busy || creating} onClick={() => setCreating(true)} aria-label={t("environments.newEnvironment")} aria-keyshortcuts="Control+N" data-tip={`${t("environments.newEnvironment")} · Ctrl+N`}><Icon name="plus" /></Button>
         </div>
-        {closeOpenWrites && openWritesCount > 0 && <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-warn/35 bg-warn-soft text-warn text-xs">
-          <span className="inline-flex items-center gap-1.5 truncate"><Icon name="pencil" className="size-3 flex-none" />{t("service.openWrites", { count: openWritesCount })}</span>
-          <Button size="sm" variant="ghost" className="h-5! px-1.5! text-warn! hover:bg-warn/15!" disabled={busy} onClick={() => setConfirmCloseWrites(true)}>{t("environments.closeOpenWrites")}</Button>
-        </div>}
         {tagQuery !== null && <ul id="tag-suggestions" className="absolute z-20 top-[calc(100%-4px)] inset-x-2 max-h-[220px] overflow-auto p-0.75 border border-line-strong rounded-md bg-surface shadow-pop" role="listbox" aria-label={t("environments.tagFilter")}>
           {tagMatches.map((tag, i) => { const dot = tagDotProps(tagColors, tag); return <li key={tag} role="option" className={`${SUGGESTION} cursor-pointer hover:bg-accent-soft hover:text-fg aria-selected:bg-accent-soft aria-selected:text-fg`} aria-selected={i === Math.min(tagIndex, tagMatches.length - 1)} onMouseDown={(e) => { e.preventDefault(); addTagFilter(tag); }}>
             <span className={dot.className} style={dot.style} aria-hidden="true" />{tag}</li>; })}
@@ -330,16 +346,18 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
       ],
       { label: t("environments.deleteEnvironment"), icon: "trash", danger: true, run: () => setDetailAction("delete") },
     ]} /></FloatingMenu>}
-    <section className={detailPane}>
+    <section className={detailPane} ref={detailRef}>
       {creating && focusHint && <Banner tone="info" compact role="status"><Icon name="alert" />{t("environments.focusWhileCreating", { name: envs.find((env) => env.id === focusHint)?.name ?? "" })}</Banner>}
       {creating ? <EnvironmentForm busy={busy} tagSuggestions={allTags} projectSuggestions={allProjects} draftRef={draftRef} cancel={() => setCreating(false)} save={async (draft, tags, proxy, org) => { setSelectedId((await save(draft, tags, proxy, org)).id); }} />
-        : selected && <EnvironmentDetail key={selected.id} env={selected} pinned={pinnedIds.includes(selected.id)} togglePin={() => togglePin(selected.id)} addUser={() => void addUser(selected)} action={detailAction} actionHandled={() => setDetailAction(null)} busy={busy} pendingCount={pending.filter((p) => p.environment_id === selected.id).length} envNames={envs.map((e) => e.name)} allTags={allTags} allProjects={allProjects}
+        : selected && <div className={wide ? "grid grid-cols-[minmax(0,760px)_minmax(360px,1fr)] items-start gap-1 min-w-0" : "contents"}><EnvironmentDetail key={selected.id} env={selected} pinned={pinnedIds.includes(selected.id)} togglePin={() => togglePin(selected.id)} addUser={() => void addUser(selected)} action={detailAction} actionHandled={() => setDetailAction(null)} busy={busy} pendingCount={pending.filter((p) => p.environment_id === selected.id).length} envNames={envs.map((e) => e.name)} allTags={allTags} allProjects={allProjects}
           refresh={refresh}
           openShell={() => openShell(selected)}
           clone={async (name) => { setSelectedId((await clone(selected.id, name)).id); }}
           update={async (draft) => { await update(selected.id, draft); forgetHealth(selected.id); }}
           remove={() => remove(selected.id).then((ok) => { if (ok) forgetHealth(selected.id); return ok; })}
-          changeMode={(mode) => changeMode(selected, mode)} />}
+          changeMode={(mode) => changeMode(selected, mode)} />
+          {wide && <div className="pt-4 pr-5"><EnvironmentActivity key={selected.id} env={selected} openActivity={openActivity && (() => openActivity(selected))} /></div>}
+        </div>}
     </section>
     {closeOpenWrites && <ConfirmDialog
       open={confirmCloseWrites}
@@ -430,25 +448,30 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   return <div className={detail}>
     <header className={detailHeader}>
       <span className={tile()}><EnvIcon env={env} /></span>
-      <div className="min-w-0 flex-[1_1_220px]">
-        <h2 className="flex items-center gap-2 min-w-0">
-          <StageBadge stage={env.stage} />
-          <span className="truncate">{env.name}</span>
-          <IconButton size="sm" className="flex-none hover:text-accent-text!" onClick={() => void ipc.openUrl(env.id).catch(() => undefined)} data-tip={t("environments.openBrowserTip", { url: env.url })} aria-label={t("environments.openBrowser")}><Icon name="external" /></IconButton>
-        </h2>
-        <div className="mt-1">
-          <TagEditor tags={tags} suggestions={allTags} disabled={busy} collapsed onChange={saveTags} />
-          {tagError && <small className="text-danger text-xs mt-px" role="alert">{formatAppError(tagError)}</small>}
+      {/* Two rows: name with connection state and Terminal, then tags with the rarer actions. */}
+      <div className="min-w-0 flex-[1_1_220px] grid gap-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
+          <h2 className="flex items-center gap-2 min-w-0 flex-[1_1_160px]">
+            <StageBadge stage={env.stage} />
+            <span className="truncate">{env.name}</span>
+            <IconButton size="sm" className="flex-none hover:text-accent-text!" onClick={() => void ipc.openUrl(env.id).catch(() => undefined)} data-tip={t("environments.openBrowserTip", { url: env.url })} aria-label={t("environments.openBrowser")}><Icon name="external" /></IconButton>
+          </h2>
+          <HealthChip env={env} />
+          <Button size="sm" disabled={busy} onClick={openShell}><Icon name="terminal" />{t("environments.openShell")}</Button>
+        </div>
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <TagEditor tags={tags} suggestions={allTags} disabled={busy} collapsed onChange={saveTags} />
+            {tagError && <small className="text-danger text-xs mt-px" role="alert">{formatAppError(tagError)}</small>}
+          </div>
+          <MoreMenu label={t("environments.moreActions")} disabled={busy} items={[
+            { label: t(pinned ? "environments.unpinEnvironment" : "environments.pinEnvironment"), icon: "pin", run: togglePin },
+            { label: t("environments.addUser"), icon: "user", run: addUser },
+            { label: t("environments.cloneEnvironment"), icon: "copy", run: () => setCloneName(suggestedName()) },
+            { label: t("environments.deleteEnvironment"), icon: "trash", danger: true, run: () => setDeleting(true) },
+          ]} />
         </div>
       </div>
-      <HealthChip env={env} />
-      <Button size="sm" disabled={busy} onClick={openShell}><Icon name="terminal" />{t("environments.openShell")}</Button>
-      <MoreMenu label={t("environments.moreActions")} disabled={busy} items={[
-        { label: t(pinned ? "environments.unpinEnvironment" : "environments.pinEnvironment"), icon: "pin", run: togglePin },
-        { label: t("environments.addUser"), icon: "user", run: addUser },
-        { label: t("environments.cloneEnvironment"), icon: "copy", run: () => setCloneName(suggestedName()) },
-        { label: t("environments.deleteEnvironment"), icon: "trash", danger: true, run: () => setDeleting(true) },
-      ]} />
     </header>
 
     <nav className="flex items-center gap-1 border-b border-line pb-2" aria-label={env.name}>
@@ -539,6 +562,25 @@ function PanelActions({ busy, editing, start, cancel, canSave }: { busy: boolean
 /** Select value: "inherit", "direct" or the id of a named proxy prefixed with "p:". */
 const proxyValue = (view: EnvironmentProxyView) => view.mode === "profile" && view.id ? `p:${view.id}` : view.mode === "direct" ? "direct" : "inherit";
 const GROUP_BY_OPTIONS: GroupBy[] = ["project", "host", "mode", "flat"];
+/** Shown only while some environment writes without approval: which ones, a way to each, and closing them all. */
+function OpenWritesButton({ envs, select, close }: { envs: Environment[]; select: (id: string) => void; close?: () => void }) {
+  const { t } = useTranslation();
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const dismiss = useCallback(() => setAt(null), []);
+  const label = t("service.openWrites", { count: envs.length });
+  return <>
+    <Button ref={button} size="sm" iconOnly className="relative flex-none text-warn!" aria-haspopup="menu" aria-expanded={!!at} aria-label={label} data-tip={at ? undefined : label}
+      onClick={() => { const rect = button.current!.getBoundingClientRect(); setAt(at ? null : { left: rect.right, top: rect.bottom + 4 }); }}>
+      <Icon name="pencil" /><span className={cx(filterBadge, "bg-warn! text-bg!")} aria-hidden="true">{envs.length}</span>
+    </Button>
+    {at && <FloatingMenu at={at} alignEnd label={label} className={moreMenu} close={dismiss}><MenuItems close={dismiss} items={[
+      ...envs.map((env) => ({ label: `${env.name} · ${t(modeLabels[env.write_mode] as "mode.readOnly")}`, icon: modeIcons[env.write_mode], run: () => select(env.id) })),
+      ...(close ? [null, { label: t("environments.closeOpenWrites"), icon: "lock" as const, danger: true, run: close }] : []),
+    ]} /></FloatingMenu>}
+  </>;
+}
+
 function GroupByButton({ value, onChange }: { value: GroupBy; onChange: (next: GroupBy) => void }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
