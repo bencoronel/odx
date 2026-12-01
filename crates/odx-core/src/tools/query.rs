@@ -117,7 +117,7 @@ pub(crate) fn prepare_read(
             if let Some(raw) = parsed.str_opt("orderby")? {
                 out.kwargs.insert(
                     "orderby".into(),
-                    json!(super::composite::group_order(&raw)?),
+                    json!(super::composite::group_order(&raw, &groupby, &aggregates)?),
                 );
             }
         }

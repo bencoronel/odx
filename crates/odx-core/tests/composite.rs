@@ -202,11 +202,25 @@ async fn read_group_pages_groups_with_lazy_false() {
         json!({"env":"sim-a","model":"res.partner","groupby":["x;drop"]}),
         json!({"env":"sim-a","model":"res.partner","groupby":["a"],"fields":["sum(x)"]}),
         json!({"env":"sim-a","model":"res.partner","groupby":["a"],"orderby":"a; drop"}),
+        // Only groupby fields, aggregates and __count: id would reach Odoo and fail there.
+        json!({"env":"sim-a","model":"res.partner","groupby":["parent_id"],"orderby":"id desc"}),
     ] {
         let e = f.run("read_group", bad.clone()).await.unwrap_err();
         assert_eq!(e.code, "invalid_arguments", "{bad}");
     }
     assert_eq!(f.sim.counts.queries(), queries);
+    let months = f
+        .run(
+            "read_group",
+            json!({"env":"sim-a","model":"res.partner","groupby":["create_date:month"],"orderby":"create_date:month desc"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        months.data[0]["range"],
+        json!({"create_date:month":{"from":"2026-11-01 00:00:00","to":"2026-12-01 00:00:00"}})
+    );
+    assert_eq!(months.data[0]["create_date:month"], "noviembre 2026");
 }
 
 // ref

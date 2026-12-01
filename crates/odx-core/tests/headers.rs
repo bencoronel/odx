@@ -53,7 +53,10 @@ async fn short_sensitive_headers_are_redacted_in_client_errors_and_audit_details
             )
             .await
             .unwrap_err();
-        assert_eq!(error.message, "header=prefix_[redacted]_suffix");
+        assert_eq!(
+            error.message,
+            "odoo.exceptions.AccessError: header=prefix_[redacted]_suffix"
+        );
         let page = core.activity(None, Default::default()).await.unwrap();
         let details = core
             .activity_details(page.events[0].request_id.clone().unwrap())

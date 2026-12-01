@@ -129,12 +129,16 @@ fn default_limit() -> u32 {
     50
 }
 
+/// A field name or a relational path such as partner_id.country_id.code.
 fn valid_field(field: &str) -> bool {
-    !field.is_empty()
-        && field.len() <= 128
-        && field
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    field.len() <= 128
+        && field.split('.').count() <= crate::tools::args::MAX_PATH
+        && field.split('.').all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 
 impl SavedViewDraft {
@@ -350,11 +354,9 @@ impl Core {
         let now = Utc::now();
         let domain = expand_domain_placeholders(&view.domain, now);
         let mut kwargs = Map::new();
+        let selection = crate::tools::nested::select(view.fields.clone());
         if !view.fields.is_empty() {
-            kwargs.insert(
-                "fields".into(),
-                Value::Array(view.fields.iter().cloned().map(Value::String).collect()),
-            );
+            kwargs.insert("fields".into(), serde_json::json!(selection.upstream));
         }
         kwargs.insert("limit".into(), Value::from(view.limit));
         if let Some(order) = &view.order {
@@ -374,8 +376,23 @@ impl Core {
             })
             .await
             .map_err(|e| OdxError::Invalid(e.message))?;
-        let rows = read.data.as_array().cloned().unwrap_or_default();
-        let mut duration_ms = read.upstream_ms;
+        let mut rows = read.data.as_array().cloned().unwrap_or_default();
+        let mut reader = crate::tools::nested::ShellReader {
+            core: self,
+            environment_id,
+            upstream_ms: read.upstream_ms,
+        };
+        // Unreadable related records stay null; a run has no warnings to report them in.
+        crate::tools::nested::apply(
+            &mut reader,
+            &view.model,
+            &mut rows,
+            &selection,
+            &mut Map::new(),
+        )
+        .await
+        .map_err(|e| OdxError::Invalid(e.message))?;
+        let mut duration_ms = reader.upstream_ms;
         let total_count = if rows.len() as u32 >= view.limit {
             match self
                 .shell_call(ShellCall {

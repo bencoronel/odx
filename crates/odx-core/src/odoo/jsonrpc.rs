@@ -238,7 +238,10 @@ impl OdooClient {
                 .and_then(Value::as_str)
                 .or_else(|| err.get("message").and_then(Value::as_str))
                 .unwrap_or("remote error");
-            return Err(OdxError::Remote(scrub(message, env)));
+            return Err(OdxError::Remote(scrub(
+                &with_exception(err.pointer("/data/name").and_then(Value::as_str), message),
+                env,
+            )));
         }
         value
             .get("result")
@@ -742,7 +745,15 @@ fn network_error(e: &reqwest::Error, env: &Environment) -> OdxError {
     }
 }
 pub(super) fn scrub(s: &str, env: &Environment) -> String {
-    env.redact(s).chars().take(512).collect()
+    env.redact(s).chars().take(2000).collect()
+}
+
+/// `exception: message`, the form `output::exception_of` splits back into details for clients.
+pub(super) fn with_exception(name: Option<&str>, message: &str) -> String {
+    match name.filter(|name| crate::output::is_exception_name(name)) {
+        Some(name) if !message.starts_with(name) => format!("{name}: {message}"),
+        _ => message.to_owned(),
+    }
 }
 
 #[cfg(test)]

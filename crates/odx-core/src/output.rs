@@ -64,14 +64,28 @@ impl ToolError {
             _ => 503,
         }
     }
-    /// API error envelope.
+    /// API error envelope. Odoo errors add details.exception/kind/message; retryable tells a script whether the
+    /// same call may simply be repeated later.
     pub fn envelope(&self, request_id: &str) -> Value {
-        json!({"error": {
+        let details = (self.code == "upstream_error")
+            .then(|| exception_details(&self.message))
+            .flatten();
+        let retryable = self.outcome != Outcome::Uncertain
+            && (matches!(
+                self.code,
+                "capacity_exceeded" | "upstream_network" | "upstream_timeout"
+            ) || details.as_ref().is_some_and(|d| d["kind"] == "concurrency"));
+        let mut error = json!({
             "code": self.code,
             "message": self.message,
             "request_id": request_id,
             "outcome": self.outcome,
-        }})
+            "retryable": retryable,
+        });
+        if let Some(details) = details {
+            error["details"] = details;
+        }
+        json!({ "error": error })
     }
     /// Compact MCP error text with isError.
     pub fn compact(&self) -> String {
@@ -82,6 +96,48 @@ impl ToolError {
         };
         format!("error {} ({outcome}): {}", self.code, self.message)
     }
+}
+
+/// A Python exception class as Odoo reports it: `odoo.exceptions.ValidationError`, `KeyError`.
+pub(crate) fn is_exception_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.rsplit('.').next().is_some_and(|last| {
+            last.starts_with(|c: char| c.is_ascii_uppercase())
+                && last.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        && name.split('.').all(|part| {
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// Split `exception: message` from an Odoo error into exception, a stable kind and the message.
+fn exception_details(message: &str) -> Option<Value> {
+    let (name, text) = message.split_once(": ")?;
+    if !is_exception_name(name) {
+        return None;
+    }
+    let class = name.rsplit('.').next().unwrap_or(name);
+    let kind = match class {
+        "ValidationError" => "validation",
+        "UserError" | "Warning" | "RedirectWarning" | "except_orm" => "user_error",
+        "AccessError" | "AccessDenied" => "access",
+        "MissingError" => "missing",
+        "KeyError" | "ValueError" | "TypeError" | "AttributeError" | "IndexError" => {
+            "invalid_request"
+        }
+        "SerializationFailure"
+        | "TransactionRollbackError"
+        | "LockNotAvailable"
+        | "DeadlockDetected"
+        | "ConcurrentUpdate" => "concurrency",
+        "IntegrityError"
+        | "UniqueViolation"
+        | "NotNullViolation"
+        | "ForeignKeyViolation"
+        | "CheckViolation" => "integrity",
+        _ => "server",
+    };
+    Some(json!({"exception": name, "kind": kind, "message": text}))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +341,9 @@ fn compact(output: &ToolOutput) -> String {
         if let Some(next) = page.get("next_offset") {
             text.push_str(&format!(" next_offset={next}"));
         }
+        if let Some(total) = page.get("total") {
+            text.push_str(&format!(" total={total}"));
+        }
     }
     if output.meta.get("truncated") == Some(&json!(true)) {
         text.push_str("\n# truncated at output limit");
@@ -427,6 +486,49 @@ mod tests {
                 .envelope("request")
                 .to_string()
                 .contains("must-not-leak")
+        );
+    }
+
+    #[test]
+    fn odoo_errors_carry_exception_kind_and_retryable() {
+        let error = |code, message: &str, outcome| {
+            ToolError::new(code, message, outcome).envelope("r")["error"].clone()
+        };
+        let e = error(
+            "upstream_error",
+            "odoo.exceptions.ValidationError: El NIF no es válido: x",
+            Outcome::Failed,
+        );
+        assert_eq!(
+            e["details"],
+            json!({"exception":"odoo.exceptions.ValidationError","kind":"validation","message":"El NIF no es válido: x"})
+        );
+        assert_eq!(e["retryable"], false);
+        let e = error(
+            "upstream_error",
+            "psycopg2.errors.SerializationFailure: could not serialize access",
+            Outcome::Failed,
+        );
+        assert_eq!(
+            (e["details"]["kind"].clone(), e["retryable"].clone()),
+            (json!("concurrency"), json!(true))
+        );
+        assert_eq!(
+            error("upstream_error", "KeyError: 'no_existe'", Outcome::Failed)["details"]["kind"],
+            "invalid_request"
+        );
+        assert!(
+            error("upstream_error", "Invalid field: x", Outcome::Failed)
+                .get("details")
+                .is_none()
+        );
+        assert_eq!(
+            error("upstream_timeout", "slow", Outcome::Failed)["retryable"],
+            true
+        );
+        assert_eq!(
+            error("upstream_timeout", "slow", Outcome::Uncertain)["retryable"],
+            false
         );
     }
 

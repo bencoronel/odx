@@ -89,6 +89,11 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
                     vec![json!({"id":2,"model":"res.partner","res_id":999})],
                 (Some("base"), Some("secret")) =>
                     vec![json!({"id":3,"model":"x.forbidden","res_id":1})],
+                // search_read's xmlid column: two XML IDs for order 1, none for order 2.
+                (None, None) if term(&kwargs["domain"], "model") == Some(&json!("nest.order")) => vec![
+                    json!({"id":1,"module":"base","name":"order_one","res_id":1}),
+                    json!({"id":2,"module":"__export__","name":"later","res_id":1}),
+                ],
                 _ => vec![],
             })
         }),
@@ -99,6 +104,12 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
             if kwargs["groupby"] == json!([]) {
                 if kwargs["fields"] != json!(["amount_total:sum"]) { return Err("unexpected total aggregate".into()); }
                 return Ok(page(vec![json!({"__count":15,"amount_total":150})], kwargs));
+            }
+            // Date groups: Odoo's label is translated; __range has the bounds in ISO.
+            if kwargs["groupby"] == json!(["create_date:month"]) {
+                return Ok(page(vec![json!({"create_date:month":"noviembre 2026","__count":3,
+                    "__range":{"create_date:month":{"from":"2026-11-01 00:00:00","to":"2026-12-01 00:00:00"}},
+                    "__domain":[]})], kwargs));
             }
             let groups = (1..=5)
                 .map(|i| json!({"parent_id":[i,format!("P{i}")],"__count":i,"amount_total":i*10,

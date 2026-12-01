@@ -116,6 +116,32 @@ pub(crate) enum ApprovalEnd {
     Failed(OdxError),
 }
 
+/// A request registered with wait_approval=false: approval_status reports it to the client that made it.
+pub(crate) struct Detached {
+    pub(crate) client_id: String,
+    pub(crate) created: Instant,
+    /// None while undecided or running.
+    pub(crate) outcome: Option<std::result::Result<Value, ToolError>>,
+}
+/// Undecided requests at once, in all and per environment: enough for a script's batch, few enough to review.
+const MAX_PENDING: usize = 200;
+const MAX_PENDING_PER_ENVIRONMENT: usize = 50;
+/// Outcomes kept for approval_status: the oldest finished ones go first beyond this many.
+const MAX_DETACHED: usize = 1000;
+/// Finished outcomes are kept this long.
+const DETACHED_TTL: Duration = Duration::from_secs(3600);
+
+/// How submit ended for its caller.
+pub(crate) enum Submitted {
+    /// Result, upstream metrics and the human wait.
+    Done(Value, Upstream, Duration),
+    /// Registered with wait_approval=false; approval_status reports its outcome.
+    Pending {
+        id: String,
+        expires_at: Option<chrono::DateTime<Utc>>,
+    },
+}
+
 /// Unsent request awaiting outcome persistence.
 pub(crate) struct Ended {
     audit: Option<Arc<AuditLog>>,
@@ -247,6 +273,41 @@ impl Core {
             .collect();
         list.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         Ok(list)
+    }
+    /// Status of requests this client registered with wait_approval=false: pending, executed (with the result),
+    /// rejected, expired, revoked, cancelled or failed (with the error); unknown for ids it does not own or that aged out.
+    pub(crate) async fn detached_status(&self, client_id: &str, ids: &[String]) -> Vec<Value> {
+        let s = self.inner.lock().await;
+        ids.iter()
+            .map(|id| {
+                let Some(entry) = s.detached.get(id).filter(|d| d.client_id == client_id) else {
+                    return json!({"approval_id": id, "status": "unknown"});
+                };
+                match &entry.outcome {
+                    None => {
+                        let running = s
+                            .pending
+                            .get(id)
+                            .is_some_and(|p| matches!(p.state, State::Approved | State::Sent));
+                        json!({"approval_id": id, "status": if running { "running" } else { "pending" }})
+                    }
+                    Some(Ok(result)) => {
+                        json!({"approval_id": id, "status": "executed", "result": result})
+                    }
+                    Some(Err(error)) => {
+                        let status = match error.code {
+                            "approval_rejected" => "rejected",
+                            "approval_expired" => "expired",
+                            "approval_revoked" => "revoked",
+                            "cancelled" => "cancelled",
+                            _ => "failed",
+                        };
+                        json!({"approval_id": id, "status": status,
+                               "error": error.envelope(id)["error"]})
+                    }
+                }
+            })
+            .collect()
     }
     /// Cancellation by the human or a client abandoning its wait.
     pub async fn cancel_approval(&self, id: &str) -> Result<()> {
@@ -447,7 +508,8 @@ impl Core {
             .await?;
         Ok((value, up))
     }
-    /// Register, execute if permitted or await human approval. Return result, upstream metrics and human wait time (zero in free-write mode).
+    /// Register, execute if permitted or await human approval. Return result, upstream metrics and human wait time
+    /// (zero in free-write mode). With `detach`, a request needing a human returns at once as Submitted::Pending.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn submit(
         self: &Arc<Self>,
@@ -458,7 +520,8 @@ impl Core {
         args: Value,
         kwargs: Value,
         effect: Effect,
-    ) -> Result<(Value, Upstream, Duration), ToolError> {
+        detach: bool,
+    ) -> Result<Submitted, ToolError> {
         let env = &target.env;
         self.reject_credential_call(Some(&client.client_id), env, model, method, &args, &kwargs)
             .await?;
@@ -599,12 +662,12 @@ impl Core {
                     || matches!(p.state, State::Approved | State::Sent)
                     || (p.state == State::Pending && p.call.expires_at > now)
             });
-            if s.pending.len() >= 100
+            if s.pending.len() >= MAX_PENDING
                 || s.pending
                     .values()
                     .filter(|p| p.call.environment_id == env.id)
                     .count()
-                    >= 20
+                    >= MAX_PENDING_PER_ENVIRONMENT
             {
                 return Err(OdxError::Capacity.into());
             }
@@ -664,7 +727,7 @@ impl Core {
                         Outcome::Uncertain,
                     )
                 })?
-                .map(|(value, up)| (value, up, Duration::ZERO))
+                .map(|(value, up)| Submitted::Done(value, up, Duration::ZERO))
                 .map_err(Into::into);
         };
         // Register in a separate task with the guard armed before awaiting it; cancellation removes the request after registration completes.
@@ -708,11 +771,69 @@ impl Core {
             }
             Err(_) => return Err(OdxError::Persistence.into()),
         }
-        let end = match tokio::time::timeout_at(deadline.into(), &mut waiter).await {
+        if detach {
+            // The request outlives this call: nobody cancels it on disconnect, and its outcome is kept.
+            let expires_at = {
+                let mut s = self.inner.lock().await;
+                let now = Instant::now();
+                s.detached.retain(|_, d| {
+                    d.outcome.is_none() || now.duration_since(d.created) < DETACHED_TTL
+                });
+                if s.detached.len() >= MAX_DETACHED
+                    && let Some(oldest) = s
+                        .detached
+                        .iter()
+                        .filter(|(_, d)| d.outcome.is_some())
+                        .min_by_key(|(_, d)| d.created)
+                        .map(|(id, _)| id.clone())
+                {
+                    s.detached.remove(&oldest);
+                }
+                s.detached.insert(
+                    id.clone(),
+                    Detached {
+                        client_id: client.client_id.clone(),
+                        created: now,
+                        outcome: None,
+                    },
+                );
+                // Disarm only once registered: a disconnect while waiting for the lock still cancels the request.
+                guard.armed = false;
+                s.pending.get(&id).map(|p| p.call.expires_at)
+            };
+            let core = self.clone();
+            let pending = id.clone();
+            tokio::spawn(async move {
+                let mut waiter = waiter;
+                let outcome = core
+                    .await_decision(&pending, deadline, &mut waiter, requested)
+                    .await
+                    .map(|(value, _, _)| value);
+                if let Some(entry) = core.inner.lock().await.detached.get_mut(&pending) {
+                    entry.outcome = Some(outcome);
+                }
+            });
+            return Ok(Submitted::Pending { id, expires_at });
+        }
+        let result = self
+            .await_decision(&id, deadline, &mut waiter, requested)
+            .await;
+        guard.armed = false;
+        result.map(|(value, up, wait)| Submitted::Done(value, up, wait))
+    }
+
+    /// Wait for the human decision until `deadline`, then report how the request ended.
+    async fn await_decision(
+        &self,
+        id: &str,
+        deadline: Instant,
+        waiter: &mut oneshot::Receiver<ApprovalEnd>,
+        requested: Instant,
+    ) -> Result<(Value, Upstream, Duration), ToolError> {
+        let end = match tokio::time::timeout_at(deadline.into(), &mut *waiter).await {
             Ok(end) => end,
-            Err(_) => match self.withdraw(&id, true).await {
+            Err(_) => match self.withdraw(id, true).await {
                 Ok(_) => {
-                    guard.armed = false;
                     return Err(ToolError::new(
                         "approval_expired",
                         "request expired without a human decision",
@@ -720,10 +841,9 @@ impl Core {
                     ));
                 }
                 // Approved or sent: receive the real outcome through the channel.
-                Err(_) => waiter.await,
+                Err(_) => (&mut *waiter).await,
             },
         };
-        guard.armed = false;
         match end {
             Err(_) => Err(ToolError::new(
                 "approval_revoked",

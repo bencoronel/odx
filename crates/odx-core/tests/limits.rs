@@ -266,21 +266,21 @@ async fn reads_proceed_while_approvals_are_pending_without_upstream_slots() {
         .await
         .unwrap();
     let write = |n: usize| json!({"env":"E0","model":"res.partner","ids":[1],"values":{"name":format!("w{n}")}});
-    let writes: Vec<Call> = (0..20).map(|n| spawn(&f, "write", write(n))).collect();
+    let writes: Vec<Call> = (0..50).map(|n| spawn(&f, "write", write(n))).collect();
     let core = f.core.clone();
     timeout(Duration::from_secs(5), async {
-        while core.approvals().await.unwrap().len() < 20 {
+        while core.approvals().await.unwrap().len() < 50 {
             sleep(Duration::from_millis(1)).await;
         }
     })
     .await
-    .expect("20 pending approvals");
-    // 20 pending requests per environment limits requests, not upstream slots.
-    capacity(f.core.run_tool(&f.client, "write", write(20)).await);
+    .expect("50 pending approvals");
+    // 50 pending requests per environment limits requests, not upstream slots.
+    capacity(f.core.run_tool(&f.client, "write", write(50)).await);
 
     f.sim.counts.hold_database("db-0");
     let reads: Vec<Call> = (0..4).map(|_| spawn(&f, "search_read", read(0))).collect();
-    until("4 in-flight reads with 20 pending approvals", || {
+    until("4 in-flight reads with 50 pending approvals", || {
         f.sim.counts.in_flight("db-0") == 4
     })
     .await;
@@ -288,7 +288,7 @@ async fn reads_proceed_while_approvals_are_pending_without_upstream_slots() {
     for call in reads {
         assert!(call.await.unwrap().is_ok());
     }
-    assert_eq!(f.core.approvals().await.unwrap().len(), 20);
+    assert_eq!(f.core.approvals().await.unwrap().len(), 50);
     assert_eq!(f.sim.counts.writes(), 0);
     for call in writes {
         call.abort();
@@ -834,5 +834,46 @@ async fn a_read_whose_environment_changes_while_queued_closes_its_attempt() {
     assert!(
         events.iter().all(|e| e.outcome != "attempted"),
         "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn meta_reports_queue_time_and_calls_in_flight_per_environment() {
+    let f = fixture(1).await;
+    f.sim.counts.hold_database("db-0");
+    let calls: Vec<Call> = (0..6).map(|_| spawn(&f, "search_read", read(0))).collect();
+    until("4 reads in flight", || f.sim.counts.in_flight("db-0") == 4).await;
+    // Two reads wait in Odx's queue while Odoo holds the first four.
+    sleep(Duration::from_millis(200)).await;
+    f.sim.counts.release_databases();
+    let mut metas = Vec::new();
+    for call in calls {
+        metas.push(call.await.unwrap().unwrap().meta);
+    }
+    let concurrent: Vec<u64> = metas
+        .iter()
+        .map(|m| m["concurrent"].as_u64().unwrap())
+        .collect();
+    assert_eq!(concurrent.iter().max(), Some(&4), "{concurrent:?}");
+    let queued = metas
+        .iter()
+        .filter(|m| m["queue_ms"].as_u64().unwrap() >= 150)
+        .count();
+    assert_eq!(queued, 2, "{metas:?}");
+    for meta in &metas {
+        let (total, queue, odoo) = (
+            meta["upstream_ms"].as_u64().unwrap(),
+            meta["queue_ms"].as_u64().unwrap(),
+            meta["odoo_ms"].as_u64().unwrap(),
+        );
+        assert!(queue + odoo <= total + 1, "{meta:?}");
+    }
+    // The four that reached Odoo first waited there, not in the queue.
+    assert!(
+        metas
+            .iter()
+            .filter(|m| m["odoo_ms"].as_u64().unwrap() >= 150)
+            .count()
+            >= 4
     );
 }

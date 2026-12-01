@@ -90,6 +90,8 @@ async fn jsonrpc(
     }
     let result = if service == "db" && method == "list" {
         json!(["base-a", "base-b"])
+    } else if service == "common" && method == "version" {
+        json!({"server_version": "17.0"})
     } else if service == "common" && method == "login" {
         counts.logins.fetch_add(1, Ordering::SeqCst);
         if counts.pause_next_login.swap(false, Ordering::SeqCst) {
@@ -205,9 +207,116 @@ async fn jsonrpc(
                             || name.to_lowercase().contains(&q))
                         .skip(offset)
                         .take(limit)
-                        .map(|(id, model, name)| json!({"id":id,"model":model,"name":name}))
+                        .map(|(id, model, name)| json!({"id":id,"model":model,"name":name,"transient":model.ends_with(".wizard")}))
                         .collect::<Vec<_>>()
                 )
+            }
+            // nest.*: orders with a many2one partner (which has a country) and one2many lines, for relational paths.
+            "fields_get" if model.starts_with("nest.") => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                json!({"partner_id":{"type":"many2one","relation":"nest.partner"},
+                       "hidden_id":{"type":"many2one","relation":"nest.hidden"},
+                       "denied_id":{"type":"many2one","relation":"nest.denied"},
+                       "country_id":{"type":"many2one","relation":"nest.country"},
+                       "line_ids":{"type":"one2many","relation":"nest.line"},
+                       "name":{"type":"char"}})
+            }
+            "search_read" if model == "nest.order" => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                let fields = kwargs["fields"].as_array().cloned().unwrap_or_default();
+                let rows = json!([{"id":1,"name":"S1","partner_id":[10,"Acme"],"line_ids":[100,101],"hidden_id":[5,"x"],"denied_id":[6,"y"]},
+                       {"id":2,"name":"S2","partner_id":false,"line_ids":[],"hidden_id":false,"denied_id":false}]);
+                Value::Array(
+                    rows.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| {
+                            Value::Object(
+                                row.as_object()
+                                    .unwrap()
+                                    .iter()
+                                    .filter(|(key, _)| fields.contains(&json!(key)))
+                                    .map(|(key, value)| (key.clone(), value.clone()))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            "read" | "search_read" if model.starts_with("nest.") => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                // nest.hidden: a record rule hides every record; nest.denied: no access at all.
+                if model == "nest.denied" {
+                    return odoo_error(
+                        &body["id"],
+                        "odoo.exceptions.AccessError",
+                        "You are not allowed to access 'Denied'",
+                    );
+                }
+                let all = match model {
+                    "nest.partner" => json!([{"id":10,"name":"Acme","country_id":[20,"Spain"]}]),
+                    "nest.country" => json!([{"id":20,"code":"ES"}]),
+                    "nest.hidden" => json!([]),
+                    _ => {
+                        json!([{"id":100,"qty":2,"partner_id":[10,"Acme"]},{"id":101,"qty":5,"partner_id":false}])
+                    }
+                };
+                // read takes ids; search_read a [["id", "in", ids]] domain.
+                let wanted = if m == "read" {
+                    positional.first().cloned().unwrap_or(json!([]))
+                } else {
+                    // Named, or positional as the Terminal sends it.
+                    let domain = kwargs
+                        .get("domain")
+                        .or(positional.first())
+                        .cloned()
+                        .unwrap_or(json!([]));
+                    domain[0][2].clone()
+                };
+                let fields = kwargs["fields"].as_array().cloned().unwrap_or_default();
+                Value::Array(
+                    all.as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|row| {
+                            wanted
+                                .as_array()
+                                .is_some_and(|ids| ids.contains(&row["id"]))
+                        })
+                        .map(|row| {
+                            Value::Object(
+                                row.as_object()
+                                    .unwrap()
+                                    .iter()
+                                    .filter(|(key, _)| fields.contains(&json!(key)))
+                                    .map(|(key, value)| (key.clone(), value.clone()))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            // pages.many: 2500 rows honouring offset and limit, for totals and all_pages.
+            "search_read" if model == "pages.many" => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                let offset = kwargs["offset"].as_u64().unwrap_or(0);
+                let limit = kwargs["limit"].as_u64().unwrap_or(100);
+                // Keyset continuation: ["id", ">", n] first.
+                let after = (kwargs["domain"][0][0] == "id" && kwargs["domain"][0][1] == ">")
+                    .then(|| kwargs["domain"][0][2].as_u64())
+                    .flatten()
+                    .unwrap_or(0);
+                json!(
+                    (after + 1..=2500u64)
+                        .skip(offset as usize)
+                        .take(limit as usize)
+                        .map(|i| json!({"id":i,"display_name":format!("row-{i}")}))
+                        .collect::<Vec<_>>()
+                )
+            }
+            "search_count" if model == "pages.many" => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                json!(2500)
             }
             // Mixed types and long multibyte text for compact output.
             "search_read" if a.get(3) == Some(&json!("x.types")) => {
@@ -223,12 +332,21 @@ async fn jsonrpc(
                     .and_then(|kw| kw["fields"].as_array())
                     .cloned()
                     .unwrap_or_default();
-                let mut row = json!({"id":1,"display_name":format!("contact-{db}"),"context":a.get(6).and_then(|v|v.get("context")).cloned().unwrap_or(json!({}))});
+                // A related-record lookup ([["id", "in", ids]]) gets the first id it asks for.
+                let id = a
+                    .get(6)
+                    .and_then(|kw| kw["domain"][0][2][0].as_i64())
+                    .filter(|_| a.get(6).is_some_and(|kw| kw["domain"][0][0] == "id"))
+                    .unwrap_or(1);
+                let mut row = json!({"id":id,"display_name":format!("contact-{db}"),"context":a.get(6).and_then(|v|v.get("context")).cloned().unwrap_or(json!({}))});
                 if requested.iter().any(|field| field == "password") {
                     row["password"] = json!("fixture-secret-password");
                 }
                 if requested.iter().any(|field| field == "api_token") {
                     row["api_token"] = json!("fixture-secret-token");
+                }
+                if requested.iter().any(|field| field == "parent_id") {
+                    row["parent_id"] = json!([2, "Parent"]);
                 }
                 json!([row])
             }
@@ -300,6 +418,12 @@ async fn jsonrpc(
                 }
                 if kw["allfields"]
                     .as_array()
+                    .is_some_and(|names| names.contains(&json!("parent_id")))
+                {
+                    fields["parent_id"] = json!({"type":"many2one","relation":"res.partner"});
+                }
+                if kw["allfields"]
+                    .as_array()
                     .is_some_and(|names| names.contains(&json!("tag_ids")))
                 {
                     fields["tag_ids"] = json!({"type":"many2many","relation":"res.partner.category","string":"Tags"});
@@ -335,6 +459,13 @@ async fn jsonrpc(
                 } else {
                     json!(7)
                 }
+            }
+            // Odoo 17 onchange: echo what it was asked, plus a filled-in pricelist.
+            "onchange" => {
+                counts.queries.fetch_add(1, Ordering::SeqCst);
+                let mut asked = kwargs.clone();
+                asked.as_object_mut().unwrap().remove("context");
+                json!({"value": {"pricelist_id": {"id": 3, "display_name": "Public"}}, "asked": asked, "ids": positional.first()})
             }
             "unlink" | "action_confirm" => {
                 counts.writes.fetch_add(1, Ordering::SeqCst);

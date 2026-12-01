@@ -9,16 +9,17 @@ use crate::{
     policy::{self},
     tools::{
         args::{
-            Args, common, domain, field_list, fields, ids, kw, model, order, paged, valid_method,
-            with_id,
+            Args, common, domain, field_list, field_paths, ids, kw, model, order, paged,
+            valid_method, with_id,
         },
         files::OutputKind,
         mutations,
+        nested::{self, ClientReader, Selection},
         query::effective_context,
     },
 };
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 const SCHEMAS: &str = include_str!("tools.schema.json");
 
@@ -55,7 +56,7 @@ pub(crate) struct Tool {
 }
 
 /// Every tool, in alphabetical order: the one list MCP, HTTP and run_tool share.
-pub(crate) const TOOLS: [Tool; 31] = [
+pub(crate) const TOOLS: [Tool; 33] = [
     Tool {
         name: "access",
         title: "Permissions",
@@ -63,6 +64,14 @@ pub(crate) const TOOLS: [Tool; 31] = [
         read_only: true,
         destructive: false,
         access: Access::Read,
+    },
+    Tool {
+        name: "approval_status",
+        title: "Approval status",
+        description: "Status of writes sent with wait_approval=false: pending, running, executed (with result), rejected, expired, revoked, cancelled or failed (with error). Only this client's requests; others read as unknown. Outcomes are kept for an hour. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Write,
     },
     Tool {
         name: "call",
@@ -131,7 +140,7 @@ pub(crate) const TOOLS: [Tool; 31] = [
     Tool {
         name: "models",
         title: "Models",
-        description: "Find models whose technical name or label contains q.",
+        description: "Find models whose technical name or label contains q. transient marks wizard models, which keep no data; Odoo does not flag abstract models, which answer search_count with an AccessError.",
         read_only: true,
         destructive: false,
         access: Access::Read,
@@ -140,6 +149,14 @@ pub(crate) const TOOLS: [Tool; 31] = [
         name: "name_search",
         title: "Search by name",
         description: "Search names as in Odoo dropdowns. No offset; refine the query when more matches exist.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "onchange",
+        title: "Simulate a form change",
+        description: "What the Odoo form would fill in when the given fields change, without saving: runs the model's onchange on values (for a new record, or for id) and returns its value and warning. changed=[] gives a new record's defaults. Odoo 16 and later. Refused while field protection applies to the model. Custom onchange code runs on the server as it does in the browser.",
         read_only: true,
         destructive: false,
         access: Access::Read,
@@ -440,6 +457,8 @@ impl Core {
             "views" => self.tool_views(&client, arguments).await,
             "view_run" => self.tool_view_run(&client, arguments).await,
             "view_save" => self.tool_view_save(&client, arguments).await,
+            "approval_status" => self.tool_approval_status(&client, arguments).await,
+            "onchange" => self.tool_onchange(&client, arguments).await,
             _ => Err(ToolError::invalid(format!("unknown tool: {name}"))),
         }
     }
@@ -694,16 +713,11 @@ impl Core {
                     ));
                 }
                 for (index, field) in parts.iter().enumerate() {
-                    let metadata = Box::pin(self.read_call(
+                    let metadata = Box::pin(self.field_types(
                         client,
                         target,
                         &current,
-                        "fields_get",
-                        json!([]),
-                        Map::from_iter([
-                            ("allfields".into(), json!([field])),
-                            ("attributes".into(), json!(["type", "relation"])),
-                        ]),
+                        &[field],
                         call_context,
                         upstream,
                     ))
@@ -1042,19 +1056,27 @@ impl Core {
         let limit = args.int("limit", 50, 1, 1000)? as usize;
         let offset = args.int("offset", 0, 0, i64::MAX)? as usize;
         let to_file = args.bool("to_file")?;
+        let count = args.bool("count")?;
+        let all_pages = args.bool("all_pages")?;
+        let xmlid = args.bool("xmlid")?;
+        if all_pages && (!to_file || args.has("limit")) {
+            return Err(ToolError::invalid(
+                "all_pages requires to_file=true and no limit: every match goes to the file",
+            ));
+        }
         // Validate before accessing environments or the network.
         let plan = match name {
             "whoami" => ReadPlan::Whoami,
             "search_read" => ReadPlan::SearchRead {
                 model: model(&mut args)?,
                 domain: domain(&mut args)?,
-                fields: with_id(fields(&mut args, &["display_name"])?),
+                fields: nested::select(with_id(field_paths(&mut args, &["display_name"])?)),
                 order: order(&mut args, "order")?,
             },
             "read" => ReadPlan::Read {
                 model: model(&mut args)?,
                 ids: ids(&mut args)?,
-                fields: with_id(fields(&mut args, &["display_name"])?),
+                fields: nested::select(with_id(field_paths(&mut args, &["display_name"])?)),
             },
             "search" => ReadPlan::Search {
                 model: model(&mut args)?,
@@ -1123,35 +1145,104 @@ impl Core {
                 fields,
                 order,
             } => {
-                let rows = self
-                    .read_call(
+                // all_pages walks the matches in full pages up to MAX_ALL_ROWS or MAX_ALL_BYTES; otherwise one page of `limit`.
+                // In id order it continues after the last id seen, so rows added or removed meanwhile neither
+                // shift nor repeat the rest, and Odoo never scans a large offset.
+                let page_size = if all_pages { 1000 } else { limit };
+                let by_id = all_pages && order == "id asc";
+                let mut collected: Vec<Value> = Vec::new();
+                let mut has_more;
+                loop {
+                    let (page_domain, at) = match collected.last().map(|row| &row["id"]) {
+                        Some(last) if by_id => {
+                            let mut keyset = vec![json!(["id", ">", last])];
+                            keyset.extend(domain.as_array().cloned().unwrap_or_default());
+                            (Value::Array(keyset), 0)
+                        }
+                        _ => (domain.clone(), offset + collected.len()),
+                    };
+                    let rows = self
+                        .read_call(
+                            client,
+                            &target,
+                            &model,
+                            "search_read",
+                            json!([]),
+                            kw(&[
+                                ("domain", page_domain),
+                                ("fields", json!(fields.upstream)),
+                                ("offset", json!(at)),
+                                ("limit", json!(page_size + 1)),
+                                ("order", json!(order)),
+                            ]),
+                            &call_context,
+                            &mut up,
+                        )
+                        .await?;
+                    let Value::Array(mut rows) = rows else {
+                        return Err(ToolError::new(
+                            "upstream_error",
+                            "search_read did not return a list",
+                            Outcome::Failed,
+                        ));
+                    };
+                    has_more = rows.len() > page_size;
+                    rows.truncate(page_size);
+                    let mut reader = ClientReader {
+                        core: self,
                         client,
-                        &target,
-                        &model,
-                        "search_read",
-                        json!([]),
-                        kw(&[
-                            ("domain", domain),
-                            ("fields", json!(fields)),
-                            ("offset", json!(offset)),
-                            ("limit", json!(limit + 1)),
-                            ("order", json!(order)),
-                        ]),
-                        &call_context,
-                        &mut up,
-                    )
-                    .await?;
-                paged(rows, limit, offset, &mut meta)
+                        target: &target,
+                        context: &call_context,
+                        upstream: &mut up,
+                    };
+                    reader
+                        .read_nested(&model, &mut rows, &fields, &mut meta)
+                        .await?;
+                    if xmlid {
+                        reader.add_xmlids(&model, &mut rows, &mut meta).await?;
+                    }
+                    collected.extend(rows);
+                    if !all_pages
+                        || !has_more
+                        || collected.len() >= MAX_ALL_ROWS
+                        || up.bytes >= MAX_ALL_BYTES
+                    {
+                        break;
+                    }
+                }
+                let mut page = json!({"limit": page_size, "offset": offset, "returned": collected.len(), "has_more": has_more});
+                if has_more {
+                    page["next_offset"] = json!(offset + collected.len());
+                    if count {
+                        page["total"] = self
+                            .read_call(
+                                client,
+                                &target,
+                                &model,
+                                "search_count",
+                                json!([domain]),
+                                Map::new(),
+                                &call_context,
+                                &mut up,
+                            )
+                            .await?;
+                    }
+                } else if offset == 0 || !collected.is_empty() {
+                    // The last page shows where the matches end, at no extra call.
+                    page["total"] = json!(offset + collected.len());
+                }
+                meta.insert("page".into(), page);
+                Value::Array(collected)
             }
             ReadPlan::Read { model, ids, fields } => {
-                let rows = self
+                let mut rows = self
                     .read_call(
                         client,
                         &target,
                         &model,
                         "read",
                         json!([ids]),
-                        kw(&[("fields", json!(fields))]),
+                        kw(&[("fields", json!(fields.upstream))]),
                         &call_context,
                         &mut up,
                     )
@@ -1166,6 +1257,19 @@ impl Core {
                     ids.iter().copied().filter(|i| !found.contains(i)).collect();
                 if !missing.is_empty() {
                     meta.insert("missing_ids".into(), json!(missing));
+                }
+                if let Value::Array(rows) = &mut rows {
+                    let mut reader = ClientReader {
+                        core: self,
+                        client,
+                        target: &target,
+                        context: &call_context,
+                        upstream: &mut up,
+                    };
+                    reader.read_nested(&model, rows, &fields, &mut meta).await?;
+                    if xmlid {
+                        reader.add_xmlids(&model, rows, &mut meta).await?;
+                    }
                 }
                 rows
             }
@@ -1266,7 +1370,7 @@ impl Core {
                                 "domain",
                                 json!(["|", ["model", "ilike", q], ["name", "ilike", q]]),
                             ),
-                            ("fields", json!(["model", "name"])),
+                            ("fields", json!(["model", "name", "transient"])),
                             ("offset", json!(offset)),
                             ("limit", json!(limit + 1)),
                             ("order", json!("model asc, id asc")),
@@ -1279,7 +1383,8 @@ impl Core {
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|r| json!({"model": r["model"], "name": r["name"]}))
+                    // Transient (wizard) models keep no data; Odoo has no flag for abstract ones.
+                    .map(|r| json!({"model": r["model"], "name": r["name"], "transient": r["transient"] == true}))
                     .collect();
                 paged(Value::Array(rows), limit, offset, &mut meta)
             }
@@ -1347,6 +1452,10 @@ impl Core {
         let mut args = Args::for_tool(name, arguments)?;
         let (format, trunc) = common(&mut args)?;
         let to_file = args.bool("to_file")?;
+        let dry_run = args.bool("dry_run")?;
+        let read_back = args.bool("read_back")?;
+        // Absent means wait, as before.
+        let wait_approval = !args.has("wait_approval") || args.bool("wait_approval")?;
         let env_name = args.str("env")?;
         let explicit_context = args.has("context");
         let mut call_context = args.object("context")?;
@@ -1515,6 +1624,32 @@ impl Core {
             }
             effect = mutations::call_effect(&method, args_list, &kwargs, &x2many, nested_deletes)?;
         }
+        if dry_run {
+            let call = policy::EffectiveCall {
+                environment_id: &target.env.id,
+                model: &model,
+                method: &method,
+                args: &positional,
+                kwargs: &kwargs,
+            };
+            let (data, meta) = self
+                .dry_run(
+                    client,
+                    &env_name,
+                    &target,
+                    call,
+                    &effect,
+                    &Value::Object(call_context),
+                )
+                .await?;
+            return Ok(ToolOutput {
+                data,
+                meta,
+                format,
+                trunc,
+            });
+        }
+        let read_context = Value::Object(call_context.clone());
         kwargs.insert(
             "context".into(),
             effective_context(
@@ -1523,7 +1658,16 @@ impl Core {
                 &Value::Object(call_context),
             ),
         );
-        let (data, up, approval_wait) = self
+        // JSON-2 calls name their ids in kwargs; read_back then has none to read.
+        let written_ids = (method == "write").then(|| {
+            positional
+                .first()
+                .or_else(|| kwargs.get("ids"))
+                .cloned()
+                .unwrap_or(json!([]))
+        });
+        let written_fields = mutations::value_fields(&method, &positional);
+        let submitted = self
             .submit(
                 client,
                 &target,
@@ -1532,11 +1676,24 @@ impl Core {
                 Value::Array(positional),
                 Value::Object(kwargs),
                 effect,
+                !wait_approval,
             )
             .await?;
+        let (data, up, approval_wait) = match submitted {
+            crate::approval::Submitted::Done(data, up, wait) => (data, up, wait),
+            crate::approval::Submitted::Pending { id, expires_at } => {
+                let mut meta = Map::new();
+                checked.write_meta(&mut meta);
+                return Ok(ToolOutput {
+                    data: json!({"approval_id": id, "status": "pending", "expires_at": expires_at}),
+                    meta,
+                    format,
+                    trunc,
+                });
+            }
+        };
         let mut up = up;
-        up.calls += checked.calls;
-        up.bytes += checked.bytes;
+        up.absorb(&checked);
         let mut meta = Map::new();
         up.write_meta(&mut meta);
         meta.insert(
@@ -1557,6 +1714,30 @@ impl Core {
             format,
             trunc,
         };
+        if read_back && matches!(method.as_str(), "create" | "write") {
+            // The write already succeeded: a failed read-back is a warning, never an error.
+            let ids = written_ids.unwrap_or_else(|| out.data.clone());
+            match self
+                .read_back(
+                    client,
+                    &env_name,
+                    &model,
+                    ids,
+                    &written_fields,
+                    &read_context,
+                )
+                .await
+            {
+                Ok(rows) => {
+                    out.meta.insert("result".into(), out.data.clone());
+                    out.data = rows;
+                }
+                Err(error) => out.warn(
+                    "read_back_failed",
+                    format!("write succeeded; reading it back failed: {}", error.message),
+                ),
+            }
+        }
         if to_file {
             // The write succeeded; file failure adds a warning with inline or omitted output instead of reporting write failure.
             match self
@@ -1585,18 +1766,213 @@ impl Core {
     }
 }
 
+impl Core {
+    async fn tool_approval_status(
+        &self,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut args = Args::for_tool("approval_status", arguments)?;
+        let (format, trunc) = common(&mut args)?;
+        let ids: Vec<String> = args
+            .array("ids")?
+            .ok_or_else(|| ToolError::invalid("missing ids"))?
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .map(String::from)
+            })
+            .collect::<Option<_>>()
+            .filter(|ids: &Vec<String>| !ids.is_empty() && ids.len() <= 200)
+            .ok_or_else(|| ToolError::invalid("ids must be 1–200 approval_id strings"))?;
+        let wait = Duration::from_secs(args.int("wait_seconds", 0, 0, 300)? as u64);
+        if !client.capabilities.contains(&Capability::OdooWriteRequest) {
+            return Err(ToolError::new(
+                "forbidden",
+                "client lacks odoo:write-request capability",
+                Outcome::NotSent,
+            ));
+        }
+        let deadline = std::time::Instant::now() + wait;
+        let data = loop {
+            let statuses = self.detached_status(&client.client_id, &ids).await;
+            let open = statuses
+                .iter()
+                .any(|s| matches!(s["status"].as_str(), Some("pending" | "running")));
+            if !open || std::time::Instant::now() >= deadline {
+                break statuses;
+            }
+            // shortcut: polls each second; a notify per decision would answer sooner if that ever matters.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+        Ok(ToolOutput {
+            data: Value::Array(data),
+            meta: Map::new(),
+            format,
+            trunc,
+        })
+    }
+
+    /// Records after create/write, with the written fields and display_name, as Odoo now stores them.
+    async fn read_back(
+        &self,
+        client: &ClientIdentity,
+        env_name: &str,
+        model: &str,
+        ids: Value,
+        fields: &[String],
+        call_context: &Value,
+    ) -> Result<Value, ToolError> {
+        let target = self.target(client, env_name, Capability::OdooRead).await?;
+        let mut fields: Vec<String> = fields.to_vec();
+        fields.insert(0, "display_name".into());
+        let ids = match ids {
+            Value::Number(id) => json!([id]),
+            other => other,
+        };
+        self.read_call(
+            client,
+            &target,
+            model,
+            "read",
+            json!([ids]),
+            kw(&[("fields", json!(with_id(fields)))]),
+            call_context,
+            &mut Upstream::start(),
+        )
+        .await
+    }
+
+    /// What create, write or unlink would do, without sending it: how it would be authorized and, for write and
+    /// unlink, the records it touches with their current values. Reads need odoo:read like any read.
+    async fn dry_run(
+        &self,
+        client: &ClientIdentity,
+        env_name: &str,
+        target: &Target,
+        call: policy::EffectiveCall<'_>,
+        effect: &policy::Effect,
+        call_context: &Value,
+    ) -> Result<(Value, Map<String, Value>), ToolError> {
+        let policy::EffectiveCall {
+            model,
+            method,
+            args: positional,
+            ..
+        } = call;
+        if !matches!(method, "create" | "write" | "unlink") {
+            return Err(ToolError::invalid(
+                "dry_run supports create, write and unlink; call methods run code Odx cannot preview",
+            ));
+        }
+        let authorization = {
+            let s = self.inner.lock().await;
+            let v = s.vault()?;
+            let now = v.now();
+            if policy::matching_block(&v.data().rules, &call, effect, now).is_some() {
+                "blocked"
+            } else {
+                match policy::authorize(&target.env, effect.clone(), now) {
+                    Err(_) => "read_only",
+                    Ok(false) => "free",
+                    Ok(true)
+                        if policy::matching_rule(&v.data().rules, &call, effect, now).is_some() =>
+                    {
+                        "rule"
+                    }
+                    Ok(true) => "approval",
+                }
+            }
+        };
+        let mut data = json!({
+            "dry_run": true,
+            "method": method,
+            "authorization": authorization,
+            "effect": if *effect == policy::Effect::Delete { "delete" } else { "write" },
+        });
+        let mut meta = Map::new();
+        let mut up = Upstream::start();
+        if method == "create" {
+            data["values"] = positional[0].clone();
+        } else {
+            let reader = self.target(client, env_name, Capability::OdooRead).await?;
+            let ids: Vec<i64> = positional[0]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .collect();
+            let values = positional.get(1).and_then(Value::as_object);
+            let fields = mutations::value_fields(method, positional);
+            let current = self
+                .read_call(
+                    client,
+                    &reader,
+                    model,
+                    "read",
+                    json!([ids]),
+                    kw(&[(
+                        "fields",
+                        json!(with_id(
+                            [vec!["display_name".to_owned()], fields.clone()].concat()
+                        )),
+                    )]),
+                    call_context,
+                    &mut up,
+                )
+                .await?;
+            let rows = current.as_array().cloned().unwrap_or_default();
+            let found: HashSet<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
+            let missing: Vec<i64> = ids
+                .iter()
+                .copied()
+                .filter(|id| !found.contains(id))
+                .collect();
+            let records: Vec<Value> = rows
+                .iter()
+                .map(|row| {
+                    let mut record = json!({"id": row["id"], "display_name": row["display_name"]});
+                    if let Some(values) = values {
+                        let changes: Map<String, Value> = fields
+                            .iter()
+                            .filter(|field| mutations::differs(&row[field.as_str()], &values[field.as_str()]))
+                            .map(|field| {
+                                (field.clone(), json!({"old": row[field.as_str()], "new": values[field.as_str()]}))
+                            })
+                            .collect();
+                        record["changes"] = Value::Object(changes);
+                    }
+                    record
+                })
+                .collect();
+            data["records"] = json!(records);
+            if !missing.is_empty() {
+                data["missing_ids"] = json!(missing);
+            }
+        }
+        up.write_meta(&mut meta);
+        Ok((data, meta))
+    }
+}
+
+/// Rows one search_read with all_pages writes to a file; the caller continues from next_offset.
+const MAX_ALL_ROWS: usize = 100_000;
+/// Odoo response bytes after which all_pages stops early, since the rows stay in memory until the file is written.
+const MAX_ALL_BYTES: usize = 256 * 1024 * 1024;
+
 enum ReadPlan {
     Whoami,
     SearchRead {
         model: String,
         domain: Value,
-        fields: Vec<String>,
+        fields: Selection,
         order: String,
     },
     Read {
         model: String,
         ids: Vec<i64>,
-        fields: Vec<String>,
+        fields: Selection,
     },
     Search {
         model: String,
@@ -1657,7 +2033,7 @@ mod tests {
     #[test]
     fn published_catalog_is_sorted_complete_and_self_contained() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), 31);
+        assert_eq!(defs.len(), 33);
         assert!(defs.iter().find(|d| d.name == "write").unwrap().destructive);
         let names: Vec<_> = defs.iter().map(|d| d.name).collect();
         let mut sorted = names.clone();

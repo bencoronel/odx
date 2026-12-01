@@ -260,10 +260,11 @@ async fn post(
     }
 }
 
-fn odoo_error_message(error: &Value) -> Option<&str> {
-    error.get("name").and_then(Value::as_str)?;
+fn odoo_error_message(error: &Value) -> Option<String> {
+    let name = error.get("name").and_then(Value::as_str)?;
     error.get("arguments")?;
-    error.get("message").and_then(Value::as_str)
+    let message = error.get("message").and_then(Value::as_str)?;
+    Some(super::jsonrpc::with_exception(Some(name), message))
 }
 
 #[cfg(test)]

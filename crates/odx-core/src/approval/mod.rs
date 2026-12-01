@@ -1,5 +1,7 @@
 mod lifecycle;
-pub(crate) use lifecycle::{ApprovalEnd, revoke_all, revoke_client, revoke_environment};
+pub(crate) use lifecycle::{
+    ApprovalEnd, Detached, Submitted, revoke_all, revoke_client, revoke_environment,
+};
 pub use lifecycle::{ApprovalNotice, PendingApproval};
 
 use crate::{

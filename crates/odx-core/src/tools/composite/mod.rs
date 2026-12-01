@@ -4,7 +4,7 @@ use crate::{
     execution::{Core, Upstream},
     output::{Format, Outcome, ToolError, ToolOutput, not_found, page_of},
     tools::{
-        args::{Args, common, domain, fields, is_identifier, kw, model, paged, record_id},
+        args::{Args, common, domain, is_identifier, kw, model, paged, record_id},
         catalog::{READ_METHODS, Target},
         files::OutputKind,
     },
@@ -156,19 +156,44 @@ pub(crate) fn group_fields(args: &mut Args) -> Result<(Vec<String>, Vec<String>)
     Ok((groupby, aggregates))
 }
 /// Group ordering uses asc/desc without adding id, which is not a group key.
-pub(crate) fn group_order(raw: &str) -> Result<String, ToolError> {
+/// orderby of a grouped read: only what the groups contain, a groupby field or an aggregate (by spec or result
+/// name) or __count. Anything else makes Odoo fail or silently ignore it, so it is refused here. id is refused even
+/// as id:count's result name: Odoo orders by the raw id column, ambiguous once the query joins (use __count).
+pub(crate) fn group_order(
+    raw: &str,
+    groupby: &[String],
+    aggregates: &[String],
+) -> Result<String, ToolError> {
+    let mut allowed: Vec<&str> = vec!["__count"];
+    for spec in groupby {
+        allowed.push(spec);
+        allowed.push(spec.split(':').next().unwrap_or(spec));
+    }
+    for spec in aggregates {
+        let name = spec.split(':').next().unwrap_or(spec);
+        if name != "id" {
+            allowed.push(spec);
+            allowed.push(name);
+        }
+    }
     for part in raw.split(',') {
         let tokens: Vec<&str> = part.split_whitespace().collect();
-        let valid = match tokens.as_slice() {
-            [f] => valid_aggregate(f) || valid_groupby(f),
-            [f, dir] => {
-                (valid_aggregate(f) || valid_groupby(f))
-                    && matches!(dir.to_ascii_lowercase().as_str(), "asc" | "desc")
-            }
-            _ => false,
+        let (field, valid) = match tokens.as_slice() {
+            [f] => (*f, true),
+            [f, dir] => (
+                *f,
+                matches!(dir.to_ascii_lowercase().as_str(), "asc" | "desc"),
+            ),
+            _ => ("", false),
         };
-        if !valid {
+        if !valid || !(valid_aggregate(field) || valid_groupby(field)) {
             return Err(ToolError::invalid(format!("invalid orderby: {raw}")));
+        }
+        if !allowed.contains(&field) {
+            return Err(ToolError::invalid(format!(
+                "orderby {field}: a grouped read can only order by its groupby fields, its aggregates or __count ({})",
+                allowed[1..].join(", ")
+            )));
         }
     }
     Ok(raw.into())
@@ -269,8 +294,7 @@ impl Core {
                     break false;
                 }
             };
-            up.calls += sub.calls;
-            up.bytes += sub.bytes;
+            up.absorb(&sub);
             let n = result?.as_u64().ok_or_else(|| unexpected("search_count"))?;
             count = Some(n);
             if (n > 0) != absent {
@@ -314,7 +338,7 @@ impl Core {
         let offset = args.int("offset", 0, 0, i64::MAX)? as usize;
         let orderby = args
             .str_opt("orderby")?
-            .map(|o| group_order(&o))
+            .map(|o| group_order(&o, &groupby, &aggregates))
             .transpose()?;
         let to_file = args.bool("to_file")?;
         let target = self.target(client, &env_name, Capability::OdooRead).await?;
@@ -347,13 +371,22 @@ impl Core {
             .ok_or_else(|| unexpected("read_group"))?
             .iter()
             .map(|g| {
+                // __range keeps date groups' bounds in ISO next to Odoo's translated label ("noviembre 2026").
                 let clean: Map<String, Value> = g
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .filter(|(k, _)| !k.starts_with("__") || *k == "__count")
+                    .filter(|(k, v)| {
+                        !k.starts_with("__")
+                            || *k == "__count"
+                            || (*k == "__range" && v.as_object().is_some_and(|r| !r.is_empty()))
+                    })
                     .map(|(k, v)| {
-                        let k = if k == "__count" { "count" } else { k.as_str() };
+                        let k = match k.as_str() {
+                            "__count" => "count",
+                            "__range" => "range",
+                            k => k,
+                        };
                         (k.to_string(), v.clone())
                     })
                     .collect();
@@ -1006,8 +1039,28 @@ mod tests {
         for bad in ["amount:sum(", "t:sum(a))", "a:b(c d)", "x:"] {
             assert!(!valid_aggregate(bad), "{bad}");
         }
-        assert!(group_order("partner_id desc, amount:sum").is_ok());
-        assert!(group_order("partner_id; drop").is_err());
+        let (groupby, aggregates) = (
+            vec!["partner_id".to_owned(), "date_order:month".to_owned()],
+            vec![
+                "amount:sum".to_owned(),
+                "total:sum(amount_total)".to_owned(),
+            ],
+        );
+        let order = |raw| group_order(raw, &groupby, &aggregates);
+        for ok in [
+            "partner_id desc, amount:sum",
+            "date_order:month, date_order desc",
+            "amount desc, total, __count desc",
+        ] {
+            assert!(order(ok).is_ok(), "{ok}");
+        }
+        for bad in ["partner_id; drop", "id desc", "name", "amount_total desc"] {
+            assert!(order(bad).is_err(), "{bad}");
+        }
+        // The reported case: counting by id:count still must not order by id.
+        let counted = vec!["id:count".to_owned()];
+        assert!(group_order("id desc", &["channel".to_owned()], &counted).is_err());
+        assert!(group_order("__count desc", &["channel".to_owned()], &counted).is_ok());
     }
 
     #[test]

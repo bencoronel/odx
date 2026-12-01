@@ -89,6 +89,14 @@ impl Limits {
             _ => Err(OdxError::Capacity),
         }
     }
+    /// Calls holding one of the environment's slots right now.
+    pub fn active(&self, environment_id: &str) -> usize {
+        self.slots(environment_id).map_or(0, |slots| {
+            self.per_environment_target
+                .load(Ordering::Acquire)
+                .saturating_sub(slots.active.available_permits())
+        })
+    }
     pub fn queue_depth(&self, environment_id: &str) -> Result<QueueDepth> {
         let slots = self.slots(environment_id)?;
         Ok(QueueDepth {

@@ -72,7 +72,14 @@ fn fault_message(fault: &Value) -> String {
     {
         return line.trim().to_owned();
     }
-    text.trim().to_owned()
+    // odoo.http RPC_FAULT_CODE_*: 2 warning (UserError and subclasses), 3 access denied, 4 access error.
+    let name = match fault.get("faultCode").and_then(Value::as_i64) {
+        Some(2) => Some("odoo.exceptions.UserError"),
+        Some(3) => Some("odoo.exceptions.AccessDenied"),
+        Some(4) => Some("odoo.exceptions.AccessError"),
+        _ => None,
+    };
+    super::jsonrpc::with_exception(name, text.trim())
 }
 
 fn encode_call(method: &str, params: &[Param<'_>]) -> Result<String> {

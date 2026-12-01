@@ -516,7 +516,13 @@ async fn http_api_checks_host_origin_bearer_and_matches_mcp() {
     );
     for v in [&mut a, &mut m] {
         let meta = v["meta"].as_object_mut().unwrap();
-        for key in ["upstream_ms", "upstream_calls", "upstream_bytes"] {
+        for key in [
+            "upstream_ms",
+            "upstream_calls",
+            "upstream_bytes",
+            "odoo_ms",
+            "queue_ms",
+        ] {
             meta.remove(key);
         }
     }

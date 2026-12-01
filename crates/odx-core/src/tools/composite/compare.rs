@@ -24,10 +24,24 @@ struct Side {
     has_more: bool,
     up: Upstream,
     warnings: Warnings,
+    /// Path heads with related records this environment could not read: their nulls are not values.
+    incomplete: HashSet<String>,
 }
 impl Side {
-    /// Cross-database comparison: scalar values unchanged, relations by XML ID.
+    /// Why a path starting at `head` cannot be compared in this environment.
+    fn path_problem(&self, head: &str) -> Option<&'static str> {
+        match self.types.get(head) {
+            None => Some("field does not exist"),
+            Some((t, _)) if !is_relational(t) => Some("not a relational field"),
+            _ if self.incomplete.contains(head) => Some("related records not readable"),
+            _ => None,
+        }
+    }
+    /// Cross-database comparison: scalar values unchanged, relations by XML ID, paths by value.
     fn comparable(&self, field: &str, row: &Value) -> Result<Value, String> {
+        if field.contains('.') {
+            return Ok(path_value(&row[field]));
+        }
         let Some((t, rel)) = self.types.get(field) else {
             return Err("field does not exist".into());
         };
@@ -63,6 +77,20 @@ struct DiffResult {
     ambiguous: Vec<Value>,
     missing_keys: Vec<Value>,
     non_comparable: Vec<Value>,
+}
+/// A path's value without database ids: a many2one [id, name] by its name, a list through an x2many sorted.
+fn path_value(value: &Value) -> Value {
+    match value {
+        Value::Array(pair) if pair.len() == 2 && pair[0].is_i64() && pair[1].is_string() => {
+            pair[1].clone()
+        }
+        Value::Array(items) => {
+            let mut items: Vec<Value> = items.iter().map(path_value).collect();
+            items.sort_by_key(|item| item.to_string());
+            Value::Array(items)
+        }
+        other => other.clone(),
+    }
 }
 fn same(a: &Value, b: &Value) -> bool {
     match (a.as_f64(), b.as_f64()) {
@@ -111,6 +139,13 @@ fn diff(a: &Side, b: &Side, fields: &[String], offset: usize) -> DiffResult {
     for f in fields {
         let reason = if f == "id" {
             Some("IDs are not shared identities across databases".to_string())
+        } else if let Some((head, _)) = f.split_once('.') {
+            [(a, "env_a"), (b, "env_b")]
+                .into_iter()
+                .find_map(|(side, env)| {
+                    side.path_problem(head)
+                        .map(|problem| format!("{head}: {problem} in {env}"))
+                })
         } else {
             match (a.types.get(f), b.types.get(f)) {
                 (None, _) => Some("field does not exist in env_a".into()),
@@ -188,7 +223,7 @@ impl Core {
         if !args.has("fields") {
             return Err(ToolError::invalid("missing fields"));
         }
-        let fields = fields(&mut args, &[])?;
+        let fields = crate::tools::args::field_paths(&mut args, &[])?;
         let domain = domain(&mut args)?;
         let key = args.str_opt("key")?.unwrap_or_else(|| "xmlid".into());
         if key != "xmlid" && (!is_identifier(&key, false) || key == "id") {
@@ -232,8 +267,8 @@ impl Core {
         );
         let (a, b) = (a?, b?);
         let mut up = started;
-        up.calls = a.up.calls + b.up.calls;
-        up.bytes = a.up.bytes + b.up.bytes;
+        up.absorb(&a.up);
+        up.absorb(&b.up);
         let result = diff(&a, &b, &fields, offset);
         let mut warnings: Warnings = a.warnings.iter().chain(&b.warnings).cloned().collect();
         warnings.push((
@@ -301,6 +336,7 @@ impl Core {
         if q.key != "xmlid" && !wanted.iter().any(|f| f == q.key) {
             wanted.push(q.key.into());
         }
+        let heads = crate::tools::nested::select(wanted.clone()).upstream;
         let described = self
             .sub(
                 client,
@@ -309,7 +345,7 @@ impl Core {
                 "fields_get",
                 json!([]),
                 kw(&[
-                    ("allfields", json!(wanted)),
+                    ("allfields", json!(heads)),
                     ("attributes", json!(["type", "relation"])),
                 ]),
                 q.context,
@@ -347,7 +383,13 @@ impl Core {
                 Some(_) => {}
             }
         }
-        let readable: Vec<&String> = wanted.iter().filter(|f| types.contains_key(*f)).collect();
+        // Fields and paths this environment cannot read stay out of the call; diff reports them as non-comparable.
+        wanted.retain(|f| match f.split_once('.') {
+            Some((head, _)) => types.get(head).is_some_and(|(t, _)| is_relational(t)),
+            None => types.contains_key(f),
+        });
+        let selection = crate::tools::nested::select(wanted);
+        let readable = &selection.upstream;
         let order = if q.key == "xmlid" {
             "id asc".to_string()
         } else {
@@ -377,6 +419,27 @@ impl Core {
             .ok_or_else(|| unexpected("search_read"))?;
         let page = page_of(&mut rows, q.limit, q.offset);
         let has_more = page["has_more"] == json!(true);
+        let mut related_meta = Map::new();
+        let incomplete = crate::tools::nested::ClientReader {
+            core: self,
+            client,
+            target,
+            context: q.context,
+            upstream: &mut up,
+        }
+        .read_nested(q.model, &mut rows, &selection, &mut related_meta)
+        .await?;
+        for warning in related_meta
+            .get("warnings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            warnings.push((
+                "related_unreadable",
+                format!("{env}: {}", warning["message"].as_str().unwrap_or_default()),
+            ));
+        }
         let ids: Vec<i64> = rows.iter().filter_map(|r| r["id"].as_i64()).collect();
         let mut keys: Vec<Option<Value>> = Vec::new();
         if q.key == "xmlid" {
@@ -488,6 +551,7 @@ impl Core {
             has_more,
             up,
             warnings,
+            incomplete,
         })
     }
 }
@@ -511,7 +575,52 @@ mod tests {
             has_more: false,
             up: Upstream::start(),
             warnings: vec![],
+            incomplete: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn paths_compare_by_value_without_database_ids() {
+        assert_eq!(path_value(&json!([7, "Spain"])), json!("Spain"));
+        assert_eq!(path_value(&json!(["b", "a"])), json!(["a", "b"]));
+        assert_eq!(
+            path_value(&json!([[3, "Y"], [1, "X"]])),
+            json!(["X", "Y"]),
+            "x2many lists ignore order and ids"
+        );
+        let m2o = [("partner_id", "many2one")];
+        let a = side(json!({"partner_id.country_id.code": "ES"}), &m2o);
+        let b = side(json!({"partner_id.country_id.code": "FR"}), &m2o);
+        let result = diff(&a, &b, &["partner_id.country_id.code".into()], 0);
+        assert_eq!(result.differences.len(), 1);
+        assert!(result.non_comparable.is_empty());
+    }
+
+    #[test]
+    fn paths_one_environment_cannot_resolve_are_not_differences() {
+        let path = ["x_custom_id.name".to_string()];
+        let a = side(
+            json!({"x_custom_id.name": "A"}),
+            &[("x_custom_id", "many2one")],
+        );
+        let missing = side(json!({}), &[]);
+        let out = diff(&a, &missing, &path, 0);
+        assert!(out.differences.is_empty(), "{:?}", out.differences);
+        assert_eq!(
+            out.non_comparable[0]["reason"],
+            "x_custom_id: field does not exist in env_b"
+        );
+        let mut hidden = side(
+            json!({"x_custom_id.name": null}),
+            &[("x_custom_id", "many2one")],
+        );
+        hidden.incomplete.insert("x_custom_id".into());
+        let out = diff(&a, &hidden, &path, 0);
+        assert!(out.differences.is_empty(), "{:?}", out.differences);
+        assert_eq!(
+            out.non_comparable[0]["reason"],
+            "x_custom_id: related records not readable in env_b"
+        );
     }
 
     #[test]

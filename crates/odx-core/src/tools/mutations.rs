@@ -285,6 +285,42 @@ pub fn relational_delete_count(values: &Value) -> usize {
     visit(values)
 }
 
+/// Top-level fields create or write sets, for dry_run and read_back.
+pub(crate) fn value_fields(method: &str, positional: &[Value]) -> Vec<String> {
+    let records: Vec<&Value> = match method {
+        "write" => positional.get(1).into_iter().collect(),
+        "create" => match positional.first() {
+            Some(Value::Array(list)) => list.iter().collect(),
+            other => other.into_iter().collect(),
+        },
+        _ => vec![],
+    };
+    let mut fields: Vec<String> = Vec::new();
+    for key in records
+        .into_iter()
+        .filter_map(Value::as_object)
+        .flat_map(|values| values.keys())
+    {
+        if crate::tools::args::is_identifier(key, false) && !fields.contains(key) {
+            fields.push(key.clone());
+        }
+    }
+    fields
+}
+
+/// Whether writing `new` changes the stored `old` as read returns it: many2one as [id, name], empty as false.
+/// x2many commands always count as a change.
+pub(crate) fn differs(old: &Value, new: &Value) -> bool {
+    let empty = |v: &Value| matches!(v, Value::Null | Value::Bool(false)) || v == "";
+    match (old, new) {
+        (_, Value::Array(_)) => true,
+        (Value::Array(pair), id) if pair.len() == 2 && pair[0].is_i64() => pair[0] != *id,
+        (a, b) if empty(a) && empty(b) => false,
+        (Value::Number(a), Value::Number(b)) => a.as_f64() != b.as_f64(),
+        (a, b) => a != b,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

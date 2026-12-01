@@ -38,6 +38,8 @@ pub(crate) struct Inner {
     pub(crate) pending: HashMap<String, Approval>,
     /// Clients awaiting approval decisions.
     pub(crate) waiters: HashMap<String, oneshot::Sender<ApprovalEnd>>,
+    /// Requests whose client did not wait (wait_approval=false), and their outcome once known.
+    pub(crate) detached: HashMap<String, crate::approval::Detached>,
     pub(crate) audit: Option<Arc<AuditLog>>,
     pub(crate) audit_failed: bool,
     pub(crate) session: u64,
@@ -48,6 +50,12 @@ pub(crate) struct Upstream {
     pub(crate) calls: usize,
     pub(crate) bytes: usize,
     pub(crate) started: Instant,
+    /// Time spent waiting for a concurrency slot before reaching Odoo, over all its Odoo calls.
+    pub(crate) queued: std::time::Duration,
+    /// Most calls in flight on the environment, this one included, when one of its calls got a slot.
+    pub(crate) concurrent: usize,
+    /// Time inside Odoo requests (login included), without Odx's queue, audit or checks.
+    pub(crate) odoo: std::time::Duration,
 }
 impl Upstream {
     pub(crate) fn start() -> Self {
@@ -55,7 +63,18 @@ impl Upstream {
             calls: 0,
             bytes: 0,
             started: Instant::now(),
+            queued: std::time::Duration::ZERO,
+            concurrent: 0,
+            odoo: std::time::Duration::ZERO,
         }
+    }
+    /// Add a sub-operation's calls, bytes and queueing to this one.
+    pub(crate) fn absorb(&mut self, other: &Upstream) {
+        self.calls += other.calls;
+        self.bytes += other.bytes;
+        self.queued += other.queued;
+        self.odoo += other.odoo;
+        self.concurrent = self.concurrent.max(other.concurrent);
     }
     /// Current `upstream_calls`, `upstream_bytes` and `upstream_ms` metadata.
     pub(crate) fn write_meta(&self, meta: &mut serde_json::Map<String, Value>) {
@@ -65,6 +84,12 @@ impl Upstream {
             "upstream_ms".into(),
             json!(self.started.elapsed().as_millis() as u64),
         );
+        // upstream_ms is the whole call; queue_ms and odoo_ms split out the wait for a slot and Odoo itself.
+        if self.concurrent > 0 {
+            meta.insert("queue_ms".into(), json!(self.queued.as_millis() as u64));
+            meta.insert("odoo_ms".into(), json!(self.odoo.as_millis() as u64));
+            meta.insert("concurrent".into(), json!(self.concurrent));
+        }
     }
 }
 impl Inner {
@@ -97,6 +122,7 @@ pub struct Core {
     pub(crate) desktop: std::sync::Mutex<
         Option<tokio::sync::mpsc::UnboundedSender<crate::tools::terminal::DesktopRequest>>,
     >,
+    pub(crate) field_cache: crate::tools::nested::FieldCache,
 }
 impl Core {
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>> {
@@ -109,6 +135,7 @@ impl Core {
                 vault: None,
                 pending: HashMap::new(),
                 waiters: HashMap::new(),
+                detached: HashMap::new(),
                 audit: None,
                 audit_failed: false,
                 session: 0,
@@ -116,6 +143,7 @@ impl Core {
             odoo: OdooClient::new()?,
             limits: Limits::default(),
             desktop: std::sync::Mutex::new(None),
+            field_cache: Default::default(),
         }))
     }
     /// Managed `download`/`to_file` directory beside the vault.
@@ -334,8 +362,13 @@ impl Core {
                 .await;
             Err(error)
         };
+        let waiting = Instant::now();
         let permits = match self.limits.acquire(&env.id).await {
-            Ok(permits) => permits,
+            Ok(permits) => {
+                up.queued += waiting.elapsed();
+                up.concurrent = up.concurrent.max(self.limits.active(&env.id));
+                permits
+            }
             Err(error) if call.recorded => return not_sent(audit, error).await,
             Err(error) => return Err(error),
         };
@@ -356,7 +389,10 @@ impl Core {
         {
             return not_sent(audit, error).await;
         }
-        let uid = match self.odoo.authenticate_measured(env).await {
+        let login_started = Instant::now();
+        let login = self.odoo.authenticate_measured(env).await;
+        up.odoo += login_started.elapsed();
+        let uid = match login {
             Ok((uid, login)) => {
                 // Only the call that logged in counts login in its metrics.
                 if let Some(bytes) = login {
@@ -380,6 +416,7 @@ impl Core {
         let policy_args = sent_args.clone();
         let policy_kwargs = call.kwargs.clone();
         let initial_policy = call.initial_policy;
+        let sent = Instant::now();
         let result = self
             .odoo
             .execute_kw_limited(
@@ -392,6 +429,7 @@ impl Core {
                 call.max_response,
             )
             .await;
+        up.odoo += sent.elapsed();
         let result = if call.write {
             result.map_err(crate::odoo::jsonrpc::sent_error)
         } else {

@@ -591,7 +591,7 @@ async fn models_filters_by_q_and_pages_stably() {
     let res = models("res", json!({})).await;
     assert_eq!(
         res.data,
-        json!([{"model":"res.company","name":"Companies"},{"model":"res.partner","name":"Contact"},{"model":"res.users","name":"Users"}])
+        json!([{"model":"res.company","name":"Companies","transient":false},{"model":"res.partner","name":"Contact","transient":false},{"model":"res.users","name":"Users","transient":false}])
     );
     assert_eq!(
         res.meta["page"],
@@ -599,7 +599,7 @@ async fn models_filters_by_q_and_pages_stably() {
     );
     assert_eq!(
         models("ORDER", json!({})).await.data,
-        json!([{"model":"sale.order","name":"Sales Order"}])
+        json!([{"model":"sale.order","name":"Sales Order","transient":false}])
     );
 
     // Stable limit+1 pagination with explicit continuation.
@@ -612,7 +612,7 @@ async fn models_filters_by_q_and_pages_stably() {
     let second = models("", json!({"limit":2,"offset":2})).await;
     assert_eq!(
         second.data,
-        json!([{"model":"res.users","name":"Users"},{"model":"sale.order","name":"Sales Order"}])
+        json!([{"model":"res.users","name":"Users","transient":false},{"model":"sale.order","name":"Sales Order","transient":false}])
     );
     assert_eq!(second.meta["page"]["has_more"], false);
     let none = models("zzz", json!({})).await;
@@ -1132,4 +1132,508 @@ async fn relational_deletes_in_the_call_context_are_refused() {
     }
     assert_eq!(f.sim.counts.writes(), 0);
     assert!(f.core.approvals().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn relational_paths_are_read_per_hop_and_keyed_by_their_path() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let out = f
+        .core
+        .run_tool(
+            &reader,
+            "search_read",
+            json!({"env":"A","model":"nest.order","format":"json","fields":[
+                "name","partner_id.country_id.code","partner_id.name","line_ids.qty","line_ids.partner_id.name"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out.data,
+        json!([
+            {"id":1,"name":"S1","partner_id.country_id.code":"ES","partner_id.name":"Acme",
+             "line_ids.qty":[2,5],"line_ids.partner_id.name":["Acme",null]},
+            {"id":2,"name":"S2","partner_id.country_id.code":null,"partner_id.name":null,
+             "line_ids.qty":[],"line_ids.partner_id.name":[]},
+        ])
+    );
+    // The last page knows the total without a search_count.
+    assert_eq!(out.meta["page"]["total"], 2);
+    let calls = f.sim.counts.calls();
+    assert!(!calls.iter().any(|call| call[4] == "search_count"));
+    // One read per related model and hop, never one per row.
+    for (model, reads) in [("nest.partner", 2), ("nest.country", 1), ("nest.line", 1)] {
+        let count = calls
+            .iter()
+            .filter(|call| call[3] == model && call[4] == "search_read")
+            .count();
+        assert_eq!(count, reads, "{model}");
+    }
+
+    // A requested head stays in the row; read resolves paths too.
+    let out = f
+        .core
+        .run_tool(
+            &reader,
+            "read",
+            json!({"env":"A","model":"nest.line","ids":[100],"format":"json","fields":["partner_id","partner_id.name"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out.data,
+        json!([{"id":100,"partner_id":[10,"Acme"],"partner_id.name":"Acme"}])
+    );
+
+    let before = f.sim.counts.calls().len();
+    for fields in [json!(["a.b.c.d.e"]), json!(["partner_id..name"])] {
+        let error = f
+            .core
+            .run_tool(
+                &reader,
+                "search_read",
+                json!({"env":"A","model":"nest.order","fields":fields}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid_arguments");
+    }
+    assert_eq!(
+        f.sim.counts.calls().len(),
+        before,
+        "rejected before sending"
+    );
+    let error = f
+        .core
+        .run_tool(
+            &reader,
+            "search_read",
+            json!({"env":"A","model":"nest.order","fields":["name.code"]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_arguments");
+}
+
+#[tokio::test]
+async fn totals_all_pages_and_date_placeholders() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let page = |arguments: Value| {
+        let core = f.core.clone();
+        let reader = reader.clone();
+        async move { core.run_tool(&reader, "search_read", arguments).await }
+    };
+    let out = page(json!({"env":"A","model":"pages.many","limit":10}))
+        .await
+        .unwrap();
+    assert_eq!(out.meta["page"]["has_more"], true);
+    assert!(
+        out.meta["page"].get("total").is_none(),
+        "no extra call unless asked"
+    );
+    let out = page(json!({"env":"A","model":"pages.many","limit":10,"count":true}))
+        .await
+        .unwrap();
+    assert_eq!(out.meta["page"]["total"], 2500);
+    assert!(odx_core::output::render(&out).text.contains("total=2500"));
+    let out = page(json!({"env":"A","model":"pages.many","limit":1000,"offset":2000}))
+        .await
+        .unwrap();
+    assert_eq!(out.meta["page"]["total"], 2500);
+
+    for arguments in [
+        json!({"env":"A","model":"pages.many","all_pages":true}),
+        json!({"env":"A","model":"pages.many","all_pages":true,"to_file":true,"limit":5}),
+    ] {
+        assert_eq!(page(arguments).await.unwrap_err().code, "invalid_arguments");
+    }
+    let out = page(json!({"env":"A","model":"pages.many","all_pages":true,"to_file":true}))
+        .await
+        .unwrap();
+    assert_eq!(out.data["rows"], 2500);
+    assert_eq!(out.meta["page"]["has_more"], false);
+    assert_eq!(out.meta["page"]["total"], 2500);
+    let file = std::fs::read_to_string(out.data["path"].as_str().unwrap()).unwrap();
+    assert_eq!(file.lines().count(), 2501, "header plus every row");
+    assert!(file.ends_with("2500\trow-2500\n"));
+    // In id order every page after the first continues after the last id, at offset 0.
+    let pages: Vec<Value> = f
+        .sim
+        .counts
+        .calls()
+        .into_iter()
+        .filter(|call| call[3] == "pages.many" && call[4] == "search_read")
+        .rev()
+        .take(3)
+        .collect();
+    assert_eq!(pages[0][6]["domain"], json!([["id", ">", 2000]]));
+    assert_eq!(pages[0][6]["offset"], 0);
+    assert_eq!(pages[2][6]["domain"], json!([]));
+
+    page(json!({"env":"A","model":"res.partner","domain":[["create_date",">=","{{days_ago:0}}"],["name","=","{{unknown}}"]]}))
+        .await
+        .unwrap();
+    let sent = f.sim.counts.calls().last().unwrap()[6]["domain"].clone();
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    assert_eq!(
+        sent,
+        json!([["create_date", ">=", today], ["name", "=", "{{unknown}}"]])
+    );
+}
+
+#[tokio::test]
+async fn unreadable_relations_become_null_with_warnings_and_xmlids_are_added() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let out = f
+        .core
+        .run_tool(
+            &reader,
+            "search_read",
+            json!({"env":"A","model":"nest.order","format":"json","xmlid":true,
+                   "fields":["name","hidden_id.name","denied_id.name"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.data[0]["hidden_id.name"], Value::Null);
+    assert_eq!(out.data[0]["denied_id.name"], Value::Null);
+    assert_eq!(
+        out.data[0]["xmlid"], "base.order_one",
+        "the oldest XML ID wins"
+    );
+    assert_eq!(out.data[1]["xmlid"], Value::Null);
+    let warnings = out.meta["warnings"].to_string();
+    assert!(
+        warnings.contains("1 nest.hidden records not visible"),
+        "{warnings}"
+    );
+    assert!(warnings.contains("nest.denied not readable"), "{warnings}");
+
+    // Field metadata is reused: a second call asks fields_get nothing it already knows.
+    let metadata = |f: &Fixture| {
+        f.sim
+            .counts
+            .calls()
+            .iter()
+            .filter(|call| call[4] == "fields_get" && call[3] == "nest.order")
+            .count()
+    };
+    let before = metadata(&f);
+    f.core
+        .run_tool(
+            &reader,
+            "search_read",
+            json!({"env":"A","model":"nest.order","fields":["hidden_id.name"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(metadata(&f), before);
+}
+
+#[tokio::test]
+async fn odoo_errors_reach_clients_with_their_exception() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    f.sim
+        .counts
+        .fail_next_execute("Invalid field 'no_existe' on model 'res.partner'");
+    let error = f
+        .core
+        .run_tool(
+            &reader,
+            "search_read",
+            json!({"env":"A","model":"res.partner","fields":["no_existe"]}),
+        )
+        .await
+        .unwrap_err();
+    let envelope = error.envelope("r")["error"].clone();
+    assert_eq!(
+        envelope["details"]["exception"],
+        "odoo.exceptions.AccessError"
+    );
+    assert_eq!(envelope["details"]["kind"], "access");
+    assert_eq!(
+        envelope["details"]["message"],
+        "Invalid field 'no_existe' on model 'res.partner'"
+    );
+    assert_eq!(envelope["retryable"], false);
+}
+
+#[tokio::test]
+async fn dry_run_previews_detached_writes_wait_and_read_back_returns_records() {
+    let f = fixture().await;
+    let (writer, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    f.core.set_mode(&f.a, WriteMode::Approval).await.unwrap();
+    let preview = f
+        .core
+        .run_tool(
+            &writer,
+            "write",
+            json!({"env":"A","model":"res.partner","ids":[1,9],"values":{"display_name":"record-1","name":"Nuevo"},
+                   "dry_run":true,"format":"json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.data["authorization"], "approval");
+    assert_eq!(preview.data["missing_ids"], json!([9]));
+    assert_eq!(
+        preview.data["records"][0]["changes"],
+        json!({"name": {"old": null, "new": "Nuevo"}}),
+        "unchanged display_name is left out"
+    );
+    assert!(f.core.approvals().await.unwrap().is_empty());
+    assert_eq!(f.sim.counts.writes(), 0);
+    assert_eq!(
+        f.core
+            .run_tool(&writer, "call", json!({"env":"A","model":"res.partner","method":"action_confirm","args":[[1]],"dry_run":true}))
+            .await
+            .unwrap_err()
+            .code,
+        "invalid_arguments"
+    );
+
+    let pending = f
+        .core
+        .run_tool(
+            &writer,
+            "write",
+            json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"Nuevo"},"wait_approval":false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.data["status"], "pending");
+    let id = pending.data["approval_id"].as_str().unwrap().to_owned();
+    let status = |ids: Value| {
+        let core = f.core.clone();
+        let writer = writer.clone();
+        async move {
+            core.run_tool(&writer, "approval_status", json!({"ids": ids}))
+                .await
+                .unwrap()
+                .data
+        }
+    };
+    assert_eq!(status(json!([id])).await[0]["status"], "pending");
+    // Nothing cancels it once the call returned; the human decides later.
+    f.core.decide(&id, true).await.unwrap();
+    let done = f
+        .core
+        .run_tool(
+            &writer,
+            "approval_status",
+            json!({"ids":[id],"wait_seconds":5}),
+        )
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(done[0]["status"], "executed");
+    assert_eq!(done[0]["result"], true);
+    assert_eq!(f.sim.counts.writes(), 1);
+    // Another client sees nothing of it.
+    let (other, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
+    let foreign = f
+        .core
+        .run_tool(&other, "approval_status", json!({"ids":[id]}))
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(foreign[0]["status"], "unknown");
+
+    let rejected = f
+        .core
+        .run_tool(
+            &writer,
+            "write",
+            json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"No"},"wait_approval":false}),
+        )
+        .await
+        .unwrap();
+    let id = rejected.data["approval_id"].as_str().unwrap().to_owned();
+    f.core.reject(&id, Some("no".into())).await.unwrap();
+    let done = f
+        .core
+        .run_tool(
+            &writer,
+            "approval_status",
+            json!({"ids":[id],"wait_seconds":5}),
+        )
+        .await
+        .unwrap()
+        .data;
+    assert_eq!(done[0]["status"], "rejected");
+    assert_eq!(done[0]["error"]["code"], "approval_rejected");
+
+    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    let back = f
+        .core
+        .run_tool(
+            &writer,
+            "write",
+            json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"Nuevo"},"read_back":true,"format":"json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(back.meta["result"], true);
+    assert_eq!(back.data[0]["id"], 1);
+    assert_eq!(back.data[0]["display_name"], "record-1");
+}
+
+/// Block or field rule as the desktop saves it: global, for reads, on one model.
+fn read_rule(model: &str, fields: Option<&[&str]>) -> odx_core::RuleDraft {
+    serde_json::from_value(json!({"environment_id":"", "model":model, "method":"all",
+        "kind": if fields.is_some() { "fields" } else { "method" }, "action":"block",
+        "scope":{"kind":"global"}, "operations":["read"], "model_selector":{"kind":"exact","value":model},
+        "fields":fields, "context":{}, "max_records":0}))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn paths_read_back_and_onchange_respect_block_and_field_rules() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let (writer, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    f.core
+        .save_rule(read_rule("nest.partner", Some(&["name"])))
+        .await
+        .unwrap();
+    f.core
+        .save_rule(read_rule("nest.country", None))
+        .await
+        .unwrap();
+    f.core
+        .save_rule(read_rule("res.partner", Some(&["name"])))
+        .await
+        .unwrap();
+    f.core
+        .save_rule(read_rule("sale.order", Some(&["note"])))
+        .await
+        .unwrap();
+    let run = |client: &ClientIdentity, tool: &'static str, args: Value| {
+        let core = f.core.clone();
+        let client = client.clone();
+        async move { core.run_tool(&client, tool, args).await }
+    };
+    // A protected field of a related model is redacted in the path, like in a direct read.
+    let protected = run(
+        &reader,
+        "search_read",
+        json!({"env":"A","model":"nest.order","format":"json","fields":["partner_id.name"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(protected.data[0]["partner_id.name"], "[REDACTED]");
+    // A blocked related model refuses the whole read.
+    let blocked = run(&reader, "search_read",
+        json!({"env":"A","model":"nest.order","format":"json","fields":["partner_id.country_id.code"]})).await.unwrap_err();
+    assert_eq!(blocked.code, "forbidden");
+    // read_back is a read: the written but protected field comes back redacted.
+    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    let back = run(&writer, "write",
+        json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"Nuevo"},"read_back":true,"format":"json"})).await.unwrap();
+    assert_eq!(back.data[0]["name"], "[REDACTED]");
+    // onchange values cannot be filtered: refused under field protection.
+    let onchange = run(&reader, "onchange",
+        json!({"env":"A","model":"sale.order","values":{"partner_id":7},"changed":["partner_id"],"fields":["note"]})).await.unwrap_err();
+    assert_eq!(onchange.code, "forbidden");
+}
+
+#[tokio::test]
+async fn saved_views_resolve_relational_paths() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    f.core
+        .run_tool(
+            &reader,
+            "view_save",
+            json!({"name":"Pedidos","model":"nest.order","fields":["name","partner_id.country_id.code"]}),
+        )
+        .await
+        .unwrap();
+    let out = f
+        .core
+        .run_tool(
+            &reader,
+            "view_run",
+            json!({"view":"Pedidos","env":"A","format":"json"}),
+        )
+        .await
+        .unwrap();
+    let rows = out.data.clone();
+    assert_eq!(rows[0]["partner_id.country_id.code"], "ES", "{out:?}");
+    assert_eq!(rows[1]["partner_id.country_id.code"], Value::Null);
+    assert!(
+        rows[0].get("partner_id").is_none(),
+        "helper fields are dropped"
+    );
+}
+
+#[tokio::test]
+async fn onchange_runs_as_a_read_with_the_signature_of_the_odoo_version() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let out = f
+        .core
+        .run_tool(
+            &reader,
+            "onchange",
+            json!({"env":"A","model":"sale.order","values":{"partner_id":7},"changed":["partner_id"],
+                   "fields":["pricelist_id"],"format":"json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.data["value"]["pricelist_id"]["display_name"], "Public");
+    let filled = f
+        .core
+        .run_tool(
+            &reader,
+            "onchange",
+            json!({"env":"A","model":"sale.order","values":{"partner_id":7,"note":"x"},"changed":["partner_id"],
+                   "fields":["pricelist_id","payment_term_id","note"],"format":"json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        filled.data["value"]["payment_term_id"], false,
+        "left alone and never given: empty"
+    );
+    assert_eq!(
+        filled.data["value"]["note"], "x",
+        "left alone: keeps the given value"
+    );
+    assert_eq!(filled.meta["unchanged"], json!(["payment_term_id", "note"]));
+    assert_eq!(out.meta["odoo_version"], 17);
+    assert_eq!(
+        out.data["asked"],
+        json!({"values":{"partner_id":7},"field_names":["partner_id"],
+               "fields_spec":{"pricelist_id":{},"partner_id":{}}})
+    );
+    assert_eq!(out.data["ids"], json!([]), "a new record");
+    assert_eq!(f.sim.counts.writes(), 0);
+    let defaults = f
+        .core
+        .run_tool(
+            &reader,
+            "onchange",
+            json!({"env":"A","model":"sale.order","changed":[],"fields":["date_order"],"format":"json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(defaults.data["asked"]["field_names"], json!([]));
+    let error = f
+        .core
+        .run_tool(&reader, "onchange", json!({"env":"A","model":"sale.order"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid_arguments");
 }

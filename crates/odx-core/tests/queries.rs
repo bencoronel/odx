@@ -362,19 +362,28 @@ async fn field_block_filters_upstream_selection_and_marks_rows() {
         .find(|a| a.get(4) == Some(&json!("search_read")))
         .unwrap();
     assert_eq!(positional_call[6]["fields"], json!(["id"]));
+    // A relational path is one more read of the related model, under that model's field rules.
     let relational = core
         .run_tool(
             &client,
             "search_read",
-            json!({"env":"Protected", "model":"res.partner", "fields":["id", "partner_id.password"]}),
+            json!({"env":"Protected", "model":"res.partner", "format":"json", "fields":["id", "parent_id.password"]}),
         )
         .await
-        .unwrap_err();
-    assert_eq!(relational.code, "invalid_arguments");
+        .unwrap();
+    assert_eq!(relational.data[0]["parent_id.password"], "[REDACTED]");
+    let related = sim.counts.calls().split_off(after_default + 3);
     assert_eq!(
-        sim.counts.calls().len(),
-        after_default + 3,
-        "blocked read queries must never reach Odoo"
+        related.iter().map(|call| &call[4]).collect::<Vec<_>>(),
+        ["search_read", "fields_get", "search_read"]
+    );
+    assert_eq!(related[0][6]["fields"], json!(["id", "parent_id"]));
+    assert_eq!(related[2][6]["fields"], json!(["id"]));
+    assert!(
+        !serde_json::to_string(&related)
+            .unwrap()
+            .contains("password"),
+        "a blocked field never reaches Odoo, by name or through a relation"
     );
     // Value-free reads (`search`, `search_count`) keep working on safe domains while still
     // rejecting inference on blocked fields.

@@ -3,28 +3,7 @@
   "title": "Odx: inputs of the 25 tools",
   "description": "Select $defs by name. Additional semantic rules are in tools.md. Not an MCP outputSchema.",
   "$defs": {
-    "envs": {
-      "type": "object",
-      "properties": {
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    },
-    "whoami": {
+    "access": {
       "type": "object",
       "properties": {
         "env": {
@@ -51,48 +30,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        }
-      },
-      "required": [
-        "env"
-      ],
-      "additionalProperties": false
-    },
-    "search_read": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -105,10 +43,194 @@
           "minLength": 1,
           "description": "Technical model name, e.g. res.partner. Find it with models."
         },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to each list (acls, rules) separately."
+        }
+      },
+      "required": [
+        "env",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "approval_status": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "description": "approval_id values returned by calls made with wait_approval=false."
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300,
+          "default": 0,
+          "description": "Wait up to this many seconds until none is pending or running; 0 answers at once."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "additionalProperties": false
+    },
+    "call": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Public Odoo method. Prefer a dedicated tool when one exists. Unknown methods are treated as writes and follow the environment mode."
+        },
+        "args": {
+          "type": "array",
+          "default": [],
+          "description": "Positional method arguments for XML-RPC or legacy JSON-RPC. JSON-2 requires []; use kwargs with the real parameter names.",
+          "examples": [
+            [
+              [
+                42
+              ]
+            ]
+          ]
+        },
+        "kwargs": {
+          "type": "object",
+          "default": {},
+          "description": "Named arguments of the Odoo method, not of this tool. On JSON-2 use ids, vals or vals_list per the signature. Do not repeat positional arguments or both context and kwargs.context.",
+          "examples": [
+            {
+              "ids": [
+                42
+              ]
+            },
+            {
+              "ids": [
+                42
+              ],
+              "vals": {
+                "name": "Nuevo nombre"
+              }
+            }
+          ]
+        },
+        "to_file": {
+          "type": "boolean",
+          "default": false,
+          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: when the call needs a human decision, return at once with approval_id and status pending instead of waiting; check it with approval_status. Free-write and rule-approved calls still run and return their result. Several pending requests can be approved together in the desktop (Ctrl+A, then A)."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "compare": {
+      "type": "object",
+      "properties": {
+        "env_a": {
+          "type": "string",
+          "minLength": 1,
+          "description": "First granted environment name; read independently of env_b."
+        },
+        "env_b": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Another granted environment name, different from env_a."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Technical field names to compare. Relations compare by XML ID. A dotted path such as partner_id.country_id.code compares its value: a many2one at the end by display name, lists through x2many sorted; end paths in a scalar field when possible."
+        },
         "domain": {
           "type": "array",
           "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
           "examples": [
             [
               [
@@ -137,18 +259,322 @@
             ]
           ]
         },
-        "fields": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "default": "xmlid",
+          "description": "xmlid or a stable scalar field used to match records across databases. Never id or display_name by inference; missing or duplicate keys are flagged."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to each environment separately; check both continuations."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "to_file": {
+          "type": "boolean",
+          "default": false,
+          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
+        }
+      },
+      "required": [
+        "env_a",
+        "env_b",
+        "model",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "create": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "values": {
+          "oneOf": [
+            {
+              "type": "object",
+              "minProperties": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "minProperties": 1
+              },
+              "minItems": 1,
+              "maxItems": 1000
+            }
+          ],
+          "description": "One object for one record, or a list of up to 1000 objects. Values by technical field name. x2many fields take Odoo commands: 0 create, 1 update, 4 link. Commands 2/3/5/6 are not allowed on create.",
+          "examples": [
+            {
+              "name": "Ejemplo"
+            },
+            {
+              "category_id": [
+                [
+                  4,
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: when the call needs a human decision, return at once with approval_id and status pending instead of waiting; check it with approval_status. Free-write and rule-approved calls still run and return their result. Several pending requests can be approved together in the desktop (Ctrl+A, then A)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+        },
+        "read_back": {
+          "type": "boolean",
+          "default": false,
+          "description": "After a successful create or write, read the records back with the written fields and display_name, so computed fields and onchange-free defaults show as stored. The original result moves to meta.result. A failed read-back is only a warning."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "download": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Positive record ID in this environment."
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "default": "datas",
+          "description": "Binary field to save locally; default datas. Never returns base64."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "envs": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "export_csv": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 104,
+          "description": "Plain file name without path (e.g. errores-prestashop.csv). Saved to the user's Downloads folder without overwriting."
+        },
+        "columns": {
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
           },
-          "minItems": 1,
-          "uniqueItems": true,
-          "default": [
-            "display_name"
+          "description": "Column names in display order. Optional when rows are objects (inferred from keys)."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Table rows: either arrays of cell values matching columns, or objects keyed by column name (max 10,000 rows).",
+          "items": {}
+        },
+        "delimiter": {
+          "enum": [
+            ",",
+            ";"
           ],
-          "description": "Technical field names to read. Omitted: id and display_name, never all fields."
+          "default": ",",
+          "description": "Column delimiter: ',' (standard RFC 4180) or ';' (recommended for Spanish/European Excel)."
+        }
+      },
+      "required": [
+        "filename",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "q": {
+          "type": "string",
+          "description": "Filter by technical name or label."
         },
         "limit": {
           "type": "integer",
@@ -163,13 +589,88 @@
           "default": 0,
           "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
         },
-        "order": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "Field names whose metadata is requested from Odoo. Omitted: all visible fields. q filters this selection afterward.",
+          "examples": [
+            [
+              "name",
+              "email"
+            ]
+          ]
+        }
+      },
+      "required": [
+        "env",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "history": {
+      "type": "object",
+      "properties": {
+        "env": {
           "type": "string",
           "minLength": 1,
-          "description": "Comma-separated fields with asc/desc. id is appended as a stable tiebreaker.",
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
           "examples": [
-            "name asc, id asc"
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
           ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Positive record ID in this environment."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Counts messages, not tracked changes."
         },
         "to_file": {
           "type": "boolean",
@@ -179,7 +680,265 @@
       },
       "required": [
         "env",
+        "model",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "q": {
+          "type": "string",
+          "description": "Filter by technical name or label."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
+        }
+      },
+      "required": [
+        "env",
+        "q"
+      ],
+      "additionalProperties": false
+    },
+    "name_search": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "name": {
+          "type": "string",
+          "description": "Search text with Odoo name_search semantics. May be empty; refine it when more matches exist."
+        },
+        "domain": {
+          "type": "array",
+          "default": [],
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
+          "examples": [
+            [
+              [
+                "is_company",
+                "=",
+                true
+              ],
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ]
+            ],
+            [
+              "|",
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ],
+              [
+                "email",
+                "ilike",
+                "acme"
+              ]
+            ]
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Max matches (1–1000, default 50). No offset: if refine_query appears, narrow the name or domain."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "onchange": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "values": {
+          "type": "object",
+          "default": {},
+          "description": "Current form values by technical field name, as the form would send them: many2one as an id, x2many as commands.",
+          "examples": [
+            {
+              "partner_id": 7
+            }
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": [],
+          "description": "Fields the user just changed; [] asks for a new record's defaults."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "default": [],
+          "description": "Fields to get back besides values and changed, e.g. pricelist_id or payment_term_id. Each one is always in value: a field the onchange left alone keeps its given value, or false, and is listed in meta.unchanged."
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Existing record the form is editing; omit for a new record."
+        }
+      },
+      "required": [
+        "env",
         "model"
+      ],
+      "additionalProperties": false
+    },
+    "open_record": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional Odoo technical model name (e.g. account.move). Must be paired with id."
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional positive Odoo record ID. Must be paired with model."
+        }
+      },
+      "required": [
+        "env"
       ],
       "additionalProperties": false
     },
@@ -210,7 +969,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -246,296 +1005,30 @@
           "default": [
             "display_name"
           ],
-          "description": "Technical field names to read. Omitted: id and display_name, never all fields."
+          "description": "Technical field names to read. Omitted: id and display_name, never all fields. A dotted path follows relations, up to 4 segments: partner_id.country_id.code returns that value under the same key (null when unset); through a one2many or many2many, e.g. order_line.product_id, it returns a list with one entry per related record. Each hop is one extra read of the related model.",
+          "examples": [
+            [
+              "name",
+              "partner_id.country_id.code",
+              "order_line.price_unit"
+            ]
+          ]
         },
         "to_file": {
           "type": "boolean",
           "default": false,
           "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
+        },
+        "xmlid": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add an xmlid column (module.name or null) from ir.model.data, one extra read per 1000 records."
         }
       },
       "required": [
         "env",
         "model",
         "ids"
-      ],
-      "additionalProperties": false
-    },
-    "search": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "domain": {
-          "type": "array",
-          "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
-          "examples": [
-            [
-              [
-                "is_company",
-                "=",
-                true
-              ],
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ]
-            ],
-            [
-              "|",
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ],
-              [
-                "email",
-                "ilike",
-                "acme"
-              ]
-            ]
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
-        },
-        "order": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Comma-separated fields with asc/desc. id is appended as a stable tiebreaker.",
-          "examples": [
-            "name asc, id asc"
-          ]
-        }
-      },
-      "required": [
-        "env",
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "search_count": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "domain": {
-          "type": "array",
-          "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
-          "examples": [
-            [
-              [
-                "is_company",
-                "=",
-                true
-              ],
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ]
-            ],
-            [
-              "|",
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ],
-              [
-                "email",
-                "ilike",
-                "acme"
-              ]
-            ]
-          ]
-        }
-      },
-      "required": [
-        "env",
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "wait": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "domain": {
-          "type": "array",
-          "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
-          "examples": [
-            [
-              [
-                "is_company",
-                "=",
-                true
-              ],
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ]
-            ],
-            [
-              "|",
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ],
-              [
-                "email",
-                "ilike",
-                "acme"
-              ]
-            ]
-          ]
-        },
-        "absent": {
-          "type": "boolean",
-          "default": false,
-          "description": "false waits for at least one match; true waits for none."
-        },
-        "timeout": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 600,
-          "default": 60,
-          "description": "Maximum wait in seconds (1–600, default 60). Returns matched=false on expiry; not an error."
-        },
-        "interval": {
-          "type": "integer",
-          "minimum": 3,
-          "maximum": 600,
-          "default": 3,
-          "description": "Seconds between poll starts (minimum 3). If another poll does not fit, waits until expiry; count is from the last completed poll."
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "domain"
       ],
       "additionalProperties": false
     },
@@ -566,7 +1059,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -601,7 +1094,7 @@
         "domain": {
           "type": "array",
           "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
           "examples": [
             [
               [
@@ -705,237 +1198,6 @@
         }
       ]
     },
-    "fields": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "q": {
-          "type": "string",
-          "description": "Filter by technical name or label."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
-        },
-        "names": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "description": "Field names whose metadata is requested from Odoo. Omitted: all visible fields. q filters this selection afterward.",
-          "examples": [
-            [
-              "name",
-              "email"
-            ]
-          ]
-        }
-      },
-      "required": [
-        "env",
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "models": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "q": {
-          "type": "string",
-          "description": "Filter by technical name or label."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
-        }
-      },
-      "required": [
-        "env",
-        "q"
-      ],
-      "additionalProperties": false
-    },
-    "name_search": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "name": {
-          "type": "string",
-          "description": "Search text with Odoo name_search semantics. May be empty; refine it when more matches exist."
-        },
-        "domain": {
-          "type": "array",
-          "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
-          "examples": [
-            [
-              [
-                "is_company",
-                "=",
-                true
-              ],
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ]
-            ],
-            [
-              "|",
-              [
-                "name",
-                "ilike",
-                "Acme"
-              ],
-              [
-                "email",
-                "ilike",
-                "acme"
-              ]
-            ]
-          ]
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Max matches (1–1000, default 50). No offset: if refine_query appears, narrow the name or domain."
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "name"
-      ],
-      "additionalProperties": false
-    },
     "ref": {
       "type": "object",
       "properties": {
@@ -963,7 +1225,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -986,7 +1248,7 @@
       ],
       "additionalProperties": false
     },
-    "history": {
+    "search": {
       "type": "object",
       "properties": {
         "env": {
@@ -1013,7 +1275,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -1025,212 +1287,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "id": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "Positive record ID in this environment."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Counts messages, not tracked changes."
-        },
-        "to_file": {
-          "type": "boolean",
-          "default": false,
-          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "id"
-      ],
-      "additionalProperties": false
-    },
-    "view": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "view_type": {
-          "type": "string",
-          "minLength": 1,
-          "default": "form",
-          "description": "Odoo view type, default form; e.g. list in Odoo 18–19 or tree in earlier versions."
-        },
-        "view_id": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "Explicit ir.ui.view ID; omitted, Odoo picks the view that applies to the user."
-        },
-        "q": {
-          "type": "string",
-          "description": "Filter architecture lines by text; matching views are marked."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to the inheritance chain."
-        },
-        "to_file": {
-          "type": "boolean",
-          "default": false,
-          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
-        }
-      },
-      "required": [
-        "env",
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "access": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "default": 50,
-          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to each list (acls, rules) separately."
-        }
-      },
-      "required": [
-        "env",
-        "model"
-      ],
-      "additionalProperties": false
-    },
-    "compare": {
-      "type": "object",
-      "properties": {
-        "env_a": {
-          "type": "string",
-          "minLength": 1,
-          "description": "First granted environment name; read independently of env_b."
-        },
-        "env_b": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Another granted environment name, different from env_a."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "fields": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1,
-          "uniqueItems": true,
-          "description": "Technical field names to compare."
         },
         "domain": {
           "type": "array",
           "default": [],
-          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression.",
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
           "examples": [
             [
               [
@@ -1259,11 +1320,41 @@
             ]
           ]
         },
-        "key": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
+        },
+        "order": {
           "type": "string",
           "minLength": 1,
-          "default": "xmlid",
-          "description": "xmlid or a stable scalar field used to match records across databases. Never id or display_name by inference; missing or duplicate keys are flagged."
+          "description": "Comma-separated fields with asc/desc. id is appended as a stable tiebreaker.",
+          "examples": [
+            "name asc, id asc"
+          ]
+        }
+      },
+      "required": [
+        "env",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "search_count": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
         },
         "context": {
           "type": "object",
@@ -1276,6 +1367,156 @@
                 1
               ]
             }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "domain": {
+          "type": "array",
+          "default": [],
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
+          "examples": [
+            [
+              [
+                "is_company",
+                "=",
+                true
+              ],
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ]
+            ],
+            [
+              "|",
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ],
+              [
+                "email",
+                "ilike",
+                "acme"
+              ]
+            ]
+          ]
+        }
+      },
+      "required": [
+        "env",
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "search_read": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "domain": {
+          "type": "array",
+          "default": [],
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
+          "examples": [
+            [
+              [
+                "is_company",
+                "=",
+                true
+              ],
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ]
+            ],
+            [
+              "|",
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ],
+              [
+                "email",
+                "ilike",
+                "acme"
+              ]
+            ]
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "default": [
+            "display_name"
+          ],
+          "description": "Technical field names to read. Omitted: id and display_name, never all fields. A dotted path follows relations, up to 4 segments: partner_id.country_id.code returns that value under the same key (null when unset); through a one2many or many2many, e.g. order_line.product_id, it returns a list with one entry per related record. Each hop is one extra read of the related model.",
+          "examples": [
+            [
+              "name",
+              "partner_id.country_id.code",
+              "order_line.price_unit"
+            ]
           ]
         },
         "limit": {
@@ -1289,509 +1530,40 @@
           "type": "integer",
           "minimum": 0,
           "default": 0,
-          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to each environment separately; check both continuations."
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot."
         },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "to_file": {
-          "type": "boolean",
-          "default": false,
-          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
-        }
-      },
-      "required": [
-        "env_a",
-        "env_b",
-        "model",
-        "fields"
-      ],
-      "additionalProperties": false
-    },
-    "download": {
-      "type": "object",
-      "properties": {
-        "env": {
+        "order": {
           "type": "string",
           "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "description": "Comma-separated fields with asc/desc. id is appended as a stable tiebreaker.",
           "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "id": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "Positive record ID in this environment."
-        },
-        "field": {
-          "type": "string",
-          "minLength": 1,
-          "default": "datas",
-          "description": "Binary field to save locally; default datas. Never returns base64."
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "id"
-      ],
-      "additionalProperties": false
-    },
-    "create": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "values": {
-          "oneOf": [
-            {
-              "type": "object",
-              "minProperties": 1
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "minProperties": 1
-              },
-              "minItems": 1,
-              "maxItems": 1000
-            }
-          ],
-          "description": "One object for one record, or a list of up to 1000 objects. Values by technical field name. x2many fields take Odoo commands: 0 create, 1 update, 4 link. Commands 2/3/5/6 are not allowed on create.",
-          "examples": [
-            {
-              "name": "Ejemplo"
-            },
-            {
-              "category_id": [
-                [
-                  4,
-                  7,
-                  0
-                ]
-              ]
-            }
-          ]
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "values"
-      ],
-      "additionalProperties": false
-    },
-    "write": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "ids": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
-          },
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "description": "1–1000 unique positive IDs from this environment; IDs are not shared across databases."
-        },
-        "values": {
-          "type": "object",
-          "minProperties": 1,
-          "description": "Values by technical field name. x2many fields take Odoo commands: 0 create, 1 update, 2 delete, 3 unlink, 4 link, 5 clear, 6 replace. Commands 2/3/5/6 need individual approval. A relational delete allows one record and one command per request.",
-          "examples": [
-            {
-              "name": "Ejemplo"
-            },
-            {
-              "category_id": [
-                [
-                  4,
-                  7,
-                  0
-                ]
-              ]
-            }
-          ]
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "ids",
-        "values"
-      ],
-      "additionalProperties": false
-    },
-    "unlink": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "ids": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
-          },
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "description": "1–1000 unique positive IDs from this environment. One human approval covers all of them; deletion cannot be undone."
-        }
-      },
-      "required": [
-        "env",
-        "model",
-        "ids"
-      ],
-      "additionalProperties": false
-    },
-    "call": {
-      "type": "object",
-      "properties": {
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs."
-        },
-        "context": {
-          "type": "object",
-          "default": {},
-          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
-          "examples": [
-            {
-              "lang": "es_ES",
-              "allowed_company_ids": [
-                1
-              ]
-            }
-          ]
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Technical model name, e.g. res.partner. Find it with models."
-        },
-        "method": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Public Odoo method. Prefer a dedicated tool when one exists. Unknown methods are treated as writes and follow the environment mode."
-        },
-        "args": {
-          "type": "array",
-          "default": [],
-          "description": "Positional method arguments for XML-RPC or legacy JSON-RPC. JSON-2 requires []; use kwargs with the real parameter names.",
-          "examples": [
-            [
-              [
-                42
-              ]
-            ]
-          ]
-        },
-        "kwargs": {
-          "type": "object",
-          "default": {},
-          "description": "Named arguments of the Odoo method, not of this tool. On JSON-2 use ids, vals or vals_list per the signature. Do not repeat positional arguments or both context and kwargs.context.",
-          "examples": [
-            {
-              "ids": [
-                42
-              ]
-            },
-            {
-              "ids": [
-                42
-              ],
-              "vals": {
-                "name": "Nuevo nombre"
-              }
-            }
+            "name asc, id asc"
           ]
         },
         "to_file": {
           "type": "boolean",
           "default": false,
-          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
+          "description": "Save the requested page to a managed local TSV file and return its descriptor instead of the rows. With all_pages it saves every match. Never accepts client paths."
+        },
+        "count": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also return meta.page.total when more pages exist, at the cost of one search_count. The last page always reports total for free."
+        },
+        "all_pages": {
+          "type": "boolean",
+          "default": false,
+          "description": "With to_file=true, fetch every match from offset in pages of 1000 and save them all to one file, up to 100000 rows or 256 MiB from Odoo; beyond that meta.page.next_offset continues. Omit limit. Pages are not a transactional snapshot."
+        },
+        "xmlid": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add an xmlid column (module.name or null) from ir.model.data, one extra read per 1000 records."
         }
       },
       "required": [
         "env",
-        "model",
-        "method"
-      ],
-      "additionalProperties": false
-    },
-    "terminals": {
-      "type": "object",
-      "properties": {
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        }
-      },
-      "required": [],
-      "additionalProperties": false
-    },
-    "terminal_read": {
-      "type": "object",
-      "properties": {
-        "terminal": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Terminal tab id from terminals."
-        },
-        "last": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50,
-          "default": 5,
-          "description": "How many of the latest commands to return."
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        }
-      },
-      "required": [
-        "terminal"
-      ],
-      "additionalProperties": false
-    },
-    "terminal_run": {
-      "type": "object",
-      "properties": {
-        "terminal": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Terminal tab id from terminals."
-        },
-        "env": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Exact environment name from envs; runs in a tab of it, opening one if needed. Give terminal or env, not both."
-        },
-        "command": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "description": "One Terminal command, as the user would type it.",
-          "examples": [
-            "search res.partner -d [('is_company','=',True)] -f name,email -l 5",
-            "count sale.order -d [('state','=','sale')]"
-          ]
-        },
-        "timeout": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 600,
-          "default": 120,
-          "description": "Seconds to wait, including the user's confirmation of a write."
-        },
-        "format": {
-          "enum": [
-            "compact",
-            "json"
-          ],
-          "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
-        },
-        "trunc": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 200,
-          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
-        }
-      },
-      "required": [
-        "command"
+        "model"
       ],
       "additionalProperties": false
     },
@@ -1851,68 +1623,92 @@
       ],
       "additionalProperties": false
     },
-    "open_record": {
+    "terminal_read": {
       "type": "object",
       "properties": {
+        "terminal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Terminal tab id from terminals."
+        },
+        "last": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 5,
+          "description": "How many of the latest commands to return."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "terminal"
+      ],
+      "additionalProperties": false
+    },
+    "terminal_run": {
+      "type": "object",
+      "properties": {
+        "terminal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Terminal tab id from terminals."
+        },
         "env": {
           "type": "string",
           "minLength": 1,
-          "description": "Exact environment name from envs."
+          "description": "Exact environment name from envs; runs in a tab of it, opening one if needed. Give terminal or env, not both."
         },
-        "model": {
+        "command": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional Odoo technical model name (e.g. account.move). Must be paired with id."
+          "maxLength": 4096,
+          "description": "One Terminal command, as the user would type it.",
+          "examples": [
+            "search res.partner -d [('is_company','=',True)] -f name,email -l 5",
+            "count sale.order -d [('state','=','sale')]"
+          ]
         },
-        "id": {
+        "timeout": {
           "type": "integer",
           "minimum": 1,
-          "description": "Optional positive Odoo record ID. Must be paired with model."
-        }
-      },
-      "required": [
-        "env"
-      ],
-      "additionalProperties": false
-    },
-    "export_csv": {
-      "type": "object",
-      "properties": {
-        "filename": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 104,
-          "description": "Plain file name without path (e.g. errores-prestashop.csv). Saved to the user's Downloads folder without overwriting."
+          "maximum": 600,
+          "default": 120,
+          "description": "Seconds to wait, including the user's confirmation of a write."
         },
-        "columns": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Column names in display order. Optional when rows are objects (inferred from keys)."
-        },
-        "rows": {
-          "type": "array",
-          "description": "Table rows: either arrays of cell values matching columns, or objects keyed by column name (max 10,000 rows).",
-          "items": {}
-        },
-        "delimiter": {
+        "format": {
           "enum": [
-            ",",
-            ";"
+            "compact",
+            "json"
           ],
-          "default": ",",
-          "description": "Column delimiter: ',' (standard RFC 4180) or ';' (recommended for Spanish/European Excel)."
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
         }
       },
       "required": [
-        "filename",
-        "rows"
+        "command"
       ],
       "additionalProperties": false
     },
-    "views": {
+    "terminals": {
       "type": "object",
       "properties": {
         "format": {
@@ -1921,7 +1717,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -1931,6 +1727,157 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    },
+    "unlink": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "1–1000 unique positive IDs from this environment. One human approval covers all of them; deletion cannot be undone."
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: when the call needs a human decision, return at once with approval_id and status pending instead of waiting; check it with approval_status. Free-write and rule-approved calls still run and return their result. Several pending requests can be approved together in the desktop (Ctrl+A, then A)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "ids"
+      ],
+      "additionalProperties": false
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "view_type": {
+          "type": "string",
+          "minLength": 1,
+          "default": "form",
+          "description": "Odoo view type, default form; e.g. list in Odoo 18–19 or tree in earlier versions."
+        },
+        "view_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Explicit ir.ui.view ID; omitted, Odoo picks the view that applies to the user."
+        },
+        "q": {
+          "type": "string",
+          "description": "Filter architecture lines by text; matching views are marked."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 50,
+          "description": "Page size, 1–1000, default 50. meta.page tells whether more exist."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Items to skip. Use next_offset from the response; pages are not a transactional snapshot. Applies to the inheritance chain."
+        },
+        "to_file": {
+          "type": "boolean",
+          "default": false,
+          "description": "Save only the requested page or scope to a managed local file and return its descriptor. Does not fetch every page or accept client paths."
+        }
+      },
+      "required": [
+        "env",
+        "model"
+      ],
       "additionalProperties": false
     },
     "view_run": {
@@ -1952,7 +1899,7 @@
             "json"
           ],
           "default": "compact",
-          "description": "compact: plain text; json: typed values plus structuredContent."
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
         },
         "trunc": {
           "type": "integer",
@@ -2002,7 +1949,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Optional list of fields to fetch."
+          "description": "Optional list of fields to fetch. Dotted relational paths such as partner_id.country_id.code are resolved as in search_read."
         },
         "order": {
           "type": "string",
@@ -2019,6 +1966,262 @@
       "required": [
         "name",
         "model"
+      ],
+      "additionalProperties": false
+    },
+    "views": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "wait": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "domain": {
+          "type": "array",
+          "default": [],
+          "description": "Odoo domain as a JSON list of [field, operator, value] conditions. Consecutive conditions are ANDed; |, & and ! are prefix operators. Never a string expression. Text values may use the UTC placeholders {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}.",
+          "examples": [
+            [
+              [
+                "is_company",
+                "=",
+                true
+              ],
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ]
+            ],
+            [
+              "|",
+              [
+                "name",
+                "ilike",
+                "Acme"
+              ],
+              [
+                "email",
+                "ilike",
+                "acme"
+              ]
+            ]
+          ]
+        },
+        "absent": {
+          "type": "boolean",
+          "default": false,
+          "description": "false waits for at least one match; true waits for none."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600,
+          "default": 60,
+          "description": "Maximum wait in seconds (1–600, default 60). Returns matched=false on expiry; not an error."
+        },
+        "interval": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 600,
+          "default": 3,
+          "description": "Seconds between poll starts (minimum 3). If another poll does not fit, waits until expiry; count is from the last completed poll."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "domain"
+      ],
+      "additionalProperties": false
+    },
+    "whoami": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "env"
+      ],
+      "additionalProperties": false
+    },
+    "write": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "minItems": 1,
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "1–1000 unique positive IDs from this environment; IDs are not shared across databases."
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Values by technical field name. x2many fields take Odoo commands: 0 create, 1 update, 2 delete, 3 unlink, 4 link, 5 clear, 6 replace. Commands 2/3/5/6 need individual approval. A relational delete allows one record and one command per request.",
+          "examples": [
+            {
+              "name": "Ejemplo"
+            },
+            {
+              "category_id": [
+                [
+                  4,
+                  7,
+                  0
+                ]
+              ]
+            }
+          ]
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: when the call needs a human decision, return at once with approval_id and status pending instead of waiting; check it with approval_status. Free-write and rule-approved calls still run and return their result. Several pending requests can be approved together in the desktop (Ctrl+A, then A)."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+        },
+        "read_back": {
+          "type": "boolean",
+          "default": false,
+          "description": "After a successful create or write, read the records back with the written fields and display_name, so computed fields and onchange-free defaults show as stored. The original result moves to meta.result. A failed read-back is only a warning."
+        }
+      },
+      "required": [
+        "env",
+        "model",
+        "ids",
+        "values"
       ],
       "additionalProperties": false
     }

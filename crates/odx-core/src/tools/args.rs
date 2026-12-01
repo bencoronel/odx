@@ -127,6 +127,20 @@ pub(crate) fn field_list(
     key: &'static str,
     default: &[&str],
 ) -> Result<Vec<String>, ToolError> {
+    parse_fields(args, key, default, 1)
+}
+/// Longest relational path read and search_read resolve: partner_id.country_id.code is three segments.
+pub(crate) const MAX_PATH: usize = 4;
+/// Fields of read and search_read: plain names or relational paths of up to MAX_PATH segments.
+pub(crate) fn field_paths(args: &mut Args, default: &[&str]) -> Result<Vec<String>, ToolError> {
+    parse_fields(args, "fields", default, MAX_PATH)
+}
+fn parse_fields(
+    args: &mut Args,
+    key: &'static str,
+    default: &[&str],
+    max_segments: usize,
+) -> Result<Vec<String>, ToolError> {
     let Some(list) = args.array(key)? else {
         return Ok(default.iter().map(|s| s.to_string()).collect());
     };
@@ -135,7 +149,10 @@ pub(crate) fn field_list(
     }
     let mut out: Vec<String> = Vec::new();
     for f in list {
-        let Some(name) = f.as_str().filter(|n| is_identifier(n, false)) else {
+        let Some(name) = f.as_str().filter(|n| {
+            n.split('.').count() <= max_segments
+                && n.split('.').all(|segment| is_identifier(segment, false))
+        }) else {
             return Err(ToolError::invalid(format!("invalid field: {f}")));
         };
         if out.iter().any(|x| x == name) {
@@ -169,7 +186,11 @@ pub(crate) fn domain(args: &mut Args) -> Result<Value, ToolError> {
             )));
         }
     }
-    Ok(Value::Array(items))
+    // {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}, as in saved views.
+    Ok(crate::views::expand_domain_placeholders(
+        &Value::Array(items),
+        chrono::Utc::now(),
+    ))
 }
 /// Append id as a stable tie-breaker if missing.
 pub(crate) fn order(args: &mut Args, key: &'static str) -> Result<String, ToolError> {
