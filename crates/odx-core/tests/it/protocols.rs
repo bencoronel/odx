@@ -1,5 +1,5 @@
 //! XML-RPC/JSON-2 against simulated Odoo 16–19: authentication, errors, types, limits, redaction, uncertain writes and shared policy across protocols.
-mod support;
+use crate::support;
 use odx_core::{
     ActivityFilter, Capability, ClientIdentity, Core, EnvironmentDraft, Protocol, RuleDraft,
     ToolError, ToolOutput, WriteMode, headers::HeaderEntry,
@@ -136,7 +136,7 @@ async fn field_rules_filter_and_deny_inference_on_every_transport() {
             )
             .await
             .unwrap_err();
-        assert_eq!(err.code, "forbidden", "{protocol:?}");
+        assert_eq!(err.code.as_str(), "forbidden", "{protocol:?}");
         assert_eq!(
             f.sim.counts.queries(),
             before,
@@ -323,7 +323,7 @@ async fn first_automatic_call_resolves_before_validating_named_arguments() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
     assert!(error.message.contains("named arguments"));
     assert_eq!(f.sim.counts.queries(), 0);
     let read = f.run("call", json!({"model":"res.partner","method":"read","kwargs":{"ids":[1],"fields":["display_name"]}})).await.unwrap();
@@ -340,7 +340,7 @@ async fn forbidden_credentials_do_not_even_trigger_automatic_detection() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "forbidden");
+    assert_eq!(error.code.as_str(), "forbidden");
     assert_eq!(f.sim.bytes.load(Ordering::SeqCst), 0);
     assert_eq!(
         f.upstream_requests() + f.sim.counts.logins() + f.sim.counts.queries(),
@@ -518,7 +518,10 @@ async fn automatic_keeps_write_policy_and_does_not_retry_uncertain_writes() {
         "forbidden"
     );
     assert_eq!(f.sim.counts.writes(), 0);
-    f.core.set_mode(&f.env, WriteMode::Approval).await.unwrap();
+    f.core
+        .set_write_mode(&f.env, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (core, client) = (f.core.clone(), f.client.clone());
     let task = tokio::spawn(async move {
         core.run_tool(
@@ -542,7 +545,10 @@ async fn automatic_keeps_write_policy_and_does_not_retry_uncertain_writes() {
     f.core.decide(&pending.id, true).await.unwrap();
     assert!(task.await.unwrap().is_ok());
     assert_eq!(f.sim.counts.writes(), 1);
-    f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.env, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     f.sim.counts.lose_next_response();
     let error = f
         .run(
@@ -551,7 +557,7 @@ async fn automatic_keeps_write_policy_and_does_not_retry_uncertain_writes() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "uncertain_result");
+    assert_eq!(error.code.as_str(), "uncertain_result");
     assert_eq!(f.sim.counts.writes(), 2, "send the write only once");
     assert_eq!(
         f.core.environments().await.unwrap()[0].detected_protocol,
@@ -598,7 +604,11 @@ async fn authentication_per_protocol_and_cached_identity() {
     for protocol in PROTOCOLS {
         let bad = fixture(19, protocol, "wrong-secret").await;
         let error = bad.run("whoami", json!({})).await.unwrap_err();
-        assert_eq!(error.code, "upstream_auth", "{protocol:?} {error:?}");
+        assert_eq!(
+            error.code.as_str(),
+            "upstream_auth",
+            "{protocol:?} {error:?}"
+        );
         assert!(!format!("{error:?}").contains("wrong-secret"));
         // Rejected credentials prevent the query from being sent.
         assert_eq!(bad.sim.counts.queries(), 0, "{protocol:?}");
@@ -630,7 +640,10 @@ async fn same_tool_results_on_every_protocol() {
     let mut results: Vec<Vec<Value>> = vec![];
     for protocol in PROTOCOLS {
         let f = fixture(19, protocol, "fixture-secret").await;
-        f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+        f.core
+            .set_write_mode(&f.env, WriteMode::Permanent, None)
+            .await
+            .unwrap();
         let mut row = vec![];
         for (tool, args) in [
             (
@@ -673,7 +686,10 @@ async fn same_tool_results_on_every_protocol() {
 async fn xmlrpc_write_returning_none_is_uncertain_not_failed() {
     // Odoo commits before XML-RPC fails to marshal None: the write may have applied.
     let f = fixture(19, Protocol::Xmlrpc, "fixture-secret").await;
-    f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.env, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let error = f
         .run(
             "call",
@@ -681,7 +697,7 @@ async fn xmlrpc_write_returning_none_is_uncertain_not_failed() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "uncertain_result", "{}", error.message);
+    assert_eq!(error.code.as_str(), "uncertain_result", "{}", error.message);
     assert_eq!(f.sim.counts.writes(), 1);
 }
 
@@ -695,7 +711,7 @@ async fn xmlrpc_cannot_return_none_but_json_protocols_can() {
             .await;
         if protocol == Protocol::Xmlrpc {
             let error = out.unwrap_err();
-            assert_eq!(error.code, "upstream_error");
+            assert_eq!(error.code.as_str(), "upstream_error");
             assert!(
                 error.message.contains("cannot marshal None"),
                 "{}",
@@ -721,7 +737,7 @@ async fn logical_errors_are_errors_and_never_leak_the_secret() {
             .run("search_read", json!({"model":"res.partner"}))
             .await
             .unwrap_err();
-        assert_eq!(error.code, "upstream_error", "{protocol:?}");
+        assert_eq!(error.code.as_str(), "upstream_error", "{protocol:?}");
         assert!(
             error.message.contains("Access denied to [redacted]"),
             "{}",
@@ -764,7 +780,7 @@ async fn logical_errors_are_errors_and_never_leak_the_secret() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
     assert_eq!(error.message, "unknown field: bogus");
     assert_eq!(f.upstream_requests(), requests_before_invalid_kwargs);
     // Send the key in headers only, never the body.
@@ -786,7 +802,7 @@ async fn responses_over_16_mib_are_rejected() {
             .run("search_read", json!({"model":"limits.huge"}))
             .await
             .unwrap_err();
-        assert_eq!(error.code, "output_too_large", "{protocol:?}");
+        assert_eq!(error.code.as_str(), "output_too_large", "{protocol:?}");
         assert!(
             error.message.contains("16 MiB"),
             "{protocol:?} {}",
@@ -799,7 +815,10 @@ async fn responses_over_16_mib_are_rejected() {
 async fn uncertain_writes_are_not_repeated_nor_retried_on_another_protocol() {
     for protocol in [Protocol::Xmlrpc, Protocol::Json2] {
         let f = fixture(19, protocol, "fixture-secret").await;
-        f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+        f.core
+            .set_write_mode(&f.env, WriteMode::Permanent, None)
+            .await
+            .unwrap();
         f.run("whoami", json!({})).await.unwrap();
         let before = f.upstream_requests();
         f.sim.counts.lose_next_response();
@@ -810,7 +829,11 @@ async fn uncertain_writes_are_not_repeated_nor_retried_on_another_protocol() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, "uncertain_result", "{protocol:?} {error:?}");
+        assert_eq!(
+            error.code.as_str(),
+            "uncertain_result",
+            "{protocol:?} {error:?}"
+        );
         assert_eq!(f.sim.counts.writes(), 1);
         // Dispatch once through the configured protocol; no retry or JSON-RPC fallback.
         assert_eq!(f.upstream_requests(), before + 1);
@@ -824,7 +847,10 @@ async fn uncertain_writes_are_not_repeated_nor_retried_on_another_protocol() {
 #[tokio::test]
 async fn json2_call_needs_named_arguments() {
     let f = fixture(19, Protocol::Json2, "fixture-secret").await;
-    f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.env, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     for (method, args) in [("read", json!([[1]])), ("action_confirm", json!([[1]]))] {
         let error = f
             .run(
@@ -833,7 +859,7 @@ async fn json2_call_needs_named_arguments() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, "invalid_arguments", "{method}");
+        assert_eq!(error.code.as_str(), "invalid_arguments", "{method}");
         assert!(error.message.contains("JSON-2"), "{}", error.message);
         assert!(error.message.contains("kwargs"), "{}", error.message);
     }
@@ -882,7 +908,7 @@ async fn policy_is_the_same_on_every_protocol() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, "forbidden", "{protocol:?}");
+        assert_eq!(error.code.as_str(), "forbidden", "{protocol:?}");
         let error = f
             .run(
                 "call",
@@ -890,7 +916,7 @@ async fn policy_is_the_same_on_every_protocol() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, "forbidden", "{protocol:?}");
+        assert_eq!(error.code.as_str(), "forbidden", "{protocol:?}");
         assert_eq!(f.sim.counts.writes(), 0);
         assert_eq!(f.upstream_requests(), 0);
     }
@@ -911,7 +937,7 @@ async fn json2_owns_its_authorization_and_database_headers() {
         .await
         .unwrap();
     let error = f.run("whoami", json!({})).await.unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
     assert!(error.message.contains("Authorization"), "{}", error.message);
     assert_eq!(f.upstream_requests(), 0);
 }
@@ -943,7 +969,7 @@ async fn changing_secret_or_protocol_drops_the_cached_identity() {
         .await
         .unwrap();
     let error = f.run("whoami", json!({})).await.unwrap_err();
-    assert_eq!(error.code, "upstream_auth", "{error:?}");
+    assert_eq!(error.code.as_str(), "upstream_auth", "{error:?}");
     assert!(!format!("{error:?}").contains("rotated-secret"));
     // Switching back to XML-RPC with a valid key requires a new login.
     f.core
@@ -988,7 +1014,10 @@ async fn untrusted_tls_certificates_are_rejected_before_sending() {
 async fn unlink_needs_individual_approval_on_every_protocol() {
     for protocol in PROTOCOLS {
         let f = Arc::new(fixture(19, protocol, "fixture-secret").await);
-        f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+        f.core
+            .set_write_mode(&f.env, WriteMode::Permanent, None)
+            .await
+            .unwrap();
         let runner = f.clone();
         let pending = tokio::spawn(async move {
             runner

@@ -1,7 +1,5 @@
-//! Matrix: all 21 tools across legacy JSON-RPC, XML-RPC and JSON-2 against simulated Odoo 19. Cover success/error per tool/protocol, diagnostics, paging, truncation, to_file paths and secret redaction. Fixtures: tests/support/composite.rs and tests/four_envs/mod.rs::fixture_with.
-mod flow;
-mod four_envs;
-mod support;
+//! Matrix: all 21 tools across legacy JSON-RPC, XML-RPC and JSON-2 against simulated Odoo 19. Cover success/error per tool/protocol, diagnostics, paging, truncation, to_file paths and secret redaction. Fixtures: tests/support/composite.rs and tests/it/four_envs/mod.rs::fixture_with.
+use crate::{flow, four_envs};
 use odx_core::{Outcome, Protocol, ToolError, ToolOutput, WriteMode, output, tool_definitions};
 use serde_json::{Value, json};
 
@@ -27,7 +25,7 @@ async fn known_call_reads_are_bounded_and_preserve_native_results_on_all_protoco
             args.insert("model".into(), json!("res.partner"));
             let err = f.run("call", Value::Object(args)).await.unwrap_err();
             assert_eq!(
-                (err.code, err.outcome),
+                (err.code.as_str(), err.outcome),
                 ("invalid_arguments", Outcome::NotSent),
                 "{protocol:?}: {bad}"
             );
@@ -394,7 +392,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
     for protocol in PROTOCOLS {
         let f = four_envs::fixture_with(protocol).await;
         f.core
-            .set_mode(&f.id("sim-a"), WriteMode::Permanent)
+            .set_write_mode(&f.id("sim-a"), WriteMode::Permanent, None)
             .await
             .unwrap();
         let mut outputs = vec![];
@@ -412,7 +410,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
             }
             let e = run(&f, c.tool, c.err.clone()).await.unwrap_err();
             assert_eq!(
-                (e.code, e.outcome),
+                (e.code.as_str(), e.outcome),
                 (c.code, c.outcome),
                 "{protocol:?} {}: {e:?}",
                 c.tool
@@ -468,7 +466,10 @@ async fn protocol_specific_diagnostics_are_fixed() {
         match protocol {
             Protocol::Json2 => {
                 let e = positional.unwrap_err();
-                assert_eq!((e.code, e.outcome), ("invalid_arguments", Outcome::NotSent));
+                assert_eq!(
+                    (e.code.as_str(), e.outcome),
+                    ("invalid_arguments", Outcome::NotSent)
+                );
                 assert!(e.message.contains("named arguments"), "{}", e.message);
                 assert_eq!(f.sim.counts.queries(), queries);
             }
@@ -499,7 +500,7 @@ async fn protocol_specific_diagnostics_are_fixed() {
         if protocol == Protocol::Xmlrpc {
             let e = by_xmlid.unwrap_err();
             assert_eq!(
-                (e.code, e.outcome, e.http_status()),
+                (e.code.as_str(), e.outcome, e.http_status()),
                 ("incompatible_protocol", Outcome::NotSent, 409)
             );
             assert!(e.message.contains("get_external_id"), "{}", e.message);
@@ -605,7 +606,7 @@ async fn to_file_paths_are_chosen_by_the_server_on_every_protocol() {
                 args[k] = v.clone();
             }
             let e = f.run("search_read", args).await.unwrap_err();
-            assert_eq!(e.code, "invalid_arguments", "{protocol:?} {extra}");
+            assert_eq!(e.code.as_str(), "invalid_arguments", "{protocol:?} {extra}");
         }
         assert_eq!(f.files(), vec!["notes.txt".to_string()], "{protocol:?}");
         for (tool, args, ext) in [

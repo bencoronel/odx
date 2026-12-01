@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use odx_core::{ActivityFilter, Core, EnvironmentDraft, Protocol, ShellCall, WriteMode};
 use serde_json::{Map, json};
 
@@ -82,7 +82,9 @@ async fn shell_requires_confirmation_and_respects_read_only() {
     assert_eq!(read_only.code, "forbidden");
     assert_eq!(sim.counts.writes(), 0);
     // Confirmation stands in for individual approval.
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let done = core
         .shell_call(call(
             &env.id,
@@ -312,7 +314,7 @@ async fn shell_never_generates_or_shows_api_keys() {
             .shell_call(call(&env.id, model, method, json!([]), true))
             .await
             .unwrap_err();
-        assert_eq!(err.code, "forbidden");
+        assert_eq!(err.code.as_str(), "forbidden");
     }
     assert_eq!(sim.counts.logins(), 0);
     let activity = core
@@ -346,7 +348,9 @@ async fn a_shell_write_rejected_before_sending_is_failed_not_uncertain() {
         })
         .await
         .unwrap();
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     // XML-RPC cannot carry control characters: the call fails while encoding, before it is sent.
     let error = core
         .shell_call(call(
@@ -358,7 +362,7 @@ async fn a_shell_write_rejected_before_sending_is_failed_not_uncertain() {
         ))
         .await
         .unwrap_err();
-    assert_ne!(error.code, "uncertain_result");
+    assert_ne!(error.code.as_str(), "uncertain_result");
     assert_eq!(sim.counts.writes(), 0);
     let events = core
         .activity(None, ActivityFilter::default())
@@ -381,7 +385,9 @@ async fn a_confirmed_write_whose_response_is_lost_is_uncertain() {
         .save_environment(support::draft("Prod", &sim.url))
         .await
         .unwrap();
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     // Log in first so the lost response is the call itself.
     core.shell_call(call(
         &env.id,

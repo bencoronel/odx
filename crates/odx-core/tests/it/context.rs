@@ -1,6 +1,5 @@
-mod flow;
-mod support;
-use odx_core::{Core, EnvironmentDraft, ShellCall, WriteMode, context::ContextEntry};
+use crate::{flow, support};
+use odx_core::{Core, ShellCall, WriteMode, context::ContextEntry};
 use serde_json::{Value, json};
 
 fn entry(name: &str, value: Value, enabled: bool) -> ContextEntry {
@@ -10,10 +9,6 @@ fn entry(name: &str, value: Value, enabled: bool) -> ContextEntry {
         enabled,
     }
 }
-fn draft(url: &str) -> EnvironmentDraft {
-    support::draft("A", url)
-}
-
 #[tokio::test]
 async fn typed_global_environment_and_call_contexts_are_merged_and_disabled_entries_persist() {
     let tmp = tempfile::tempdir().unwrap();
@@ -22,7 +17,10 @@ async fn typed_global_environment_and_call_contexts_are_merged_and_disabled_entr
     let core = Core::new(&path).unwrap();
     assert!(core.context_settings(None).await.is_err());
     core.create("fictional master password").await.unwrap();
-    let env = core.save_environment(draft(&sim.url)).await.unwrap();
+    let env = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
     core.set_context(
         None,
         vec![
@@ -83,7 +81,7 @@ async fn typed_global_environment_and_call_contexts_are_merged_and_disabled_entr
         .unwrap();
     assert_eq!(shell.data[0]["context"]["lang"], "de_DE");
     // Connection edits preserve context, including disabled rows.
-    let mut updated = draft(&sim.url);
+    let mut updated = support::draft("A", &sim.url);
     updated.secret.clear();
     updated.context = json!({"stale":true});
     core.update_environment(&env.id, updated).await.unwrap();
@@ -125,7 +123,10 @@ async fn invalid_context_is_atomic_and_changes_revoke_pending_approvals() {
     let tmp = tempfile::tempdir().unwrap();
     let sim = support::simulator().await;
     let core = support::unlocked_core(&tmp).await;
-    let env = core.save_environment(draft(&sim.url)).await.unwrap();
+    let env = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
     core.set_context(
         None,
         vec![
@@ -146,7 +147,9 @@ async fn invalid_context_is_atomic_and_changes_revoke_pending_approvals() {
         assert!(core.set_context(None, invalid).await.is_err());
         assert_eq!(core.context_settings(None).await.unwrap().entries.len(), 2);
     }
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let client = flow::client(&core).await;
     let request = || json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"fixture"}});
     let (call, pending) = flow::queue(&core, &client, "write", request()).await;

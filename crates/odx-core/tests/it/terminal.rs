@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use odx_core::{
     ActivityFilter, Capability, ClientScope, Core, DesktopRequest, ShellCall, WriteMode,
 };
@@ -189,7 +189,9 @@ async fn agents_see_terminals_of_their_environments_and_run_commands_through_the
             .code,
         "forbidden"
     );
-    core.set_mode(&prod, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&prod, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     assert_eq!(
         core.shell_call(call(&prod, "write"))
             .await

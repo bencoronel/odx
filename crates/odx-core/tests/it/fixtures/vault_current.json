@@ -1,0 +1,101 @@
+{
+  "global_disabled_context": {},
+  "global_headers": [],
+  "environments": [
+    {
+      "disabled_context": {
+        "tz": "UTC"
+      },
+      "headers": [
+        {
+          "name": "X-Fixture",
+          "value": "one",
+          "enabled": true
+        },
+        {
+          "name": "X-Off",
+          "value": "two",
+          "enabled": false
+        }
+      ],
+      "id": "11615446-3426-430f-b45d-b3fbe1089ab7",
+      "name": "full",
+      "url": "http://127.0.0.1:46395",
+      "database": "base-a",
+      "login": "fixture-user",
+      "protocol": "auto",
+      "detected_protocol": "json2",
+      "context": {
+        "lang": "es_ES"
+      },
+      "write_mode": "temporary",
+      "write_until": "2026-12-01T18:21:37.355265Z",
+      "tags": [
+        "alpha",
+        "beta"
+      ],
+      "project": "fixture-project",
+      "stage": "pre",
+      "revision": 4,
+      "secret": "fixture-secret",
+      "proxy": {
+        "mode": "direct"
+      }
+    },
+    {
+      "disabled_context": {},
+      "headers": [],
+      "id": "6f88e7af-4fe5-4487-a9b4-2a6e11ef59ec",
+      "name": "plain",
+      "url": "http://127.0.0.1:46395",
+      "database": "base-a",
+      "login": "fixture-user",
+      "protocol": "legacy_jsonrpc",
+      "detected_protocol": null,
+      "context": {},
+      "write_mode": "read_only",
+      "write_until": null,
+      "tags": [],
+      "revision": 1,
+      "secret": "fixture-secret",
+      "proxy": {
+        "mode": "inherit"
+      }
+    }
+  ],
+  "global_context": {},
+  "clients": [
+    {
+      "id": "local-mcp-stdio",
+      "label": "MCP local",
+      "token_hash": "",
+      "environment_ids": [],
+      "all_environments": true,
+      "capabilities": [
+        "odoo:read",
+        "odoo:write-request"
+      ],
+      "revision": 1,
+      "revoked": false,
+      "created_at": "2026-12-01T17:51:37.172994873Z",
+      "token_issued_at": "2026-12-01T17:51:37.172994873Z"
+    }
+  ],
+  "rules": [],
+  "views": [],
+  "settings": {
+    "global_concurrency": 16,
+    "environment_concurrency": 4,
+    "upstream_timeout_secs": 60,
+    "approval_minutes": 5,
+    "activity_days": 30,
+    "activity_mib": 256,
+    "output_hours": 24,
+    "output_mib": 512
+  },
+  "mcp_json": false,
+  "proxies": [],
+  "default_proxy": null,
+  "tag_colors": {},
+  "clock_floor": "2026-12-01T17:51:37.355270Z"
+}

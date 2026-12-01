@@ -1,5 +1,5 @@
 //! MCP stdio (connector→socket→app) and HTTP share the core.
-mod support;
+use crate::support;
 use odx_core::{
     Capability, Core,
     transports::{connector, http, socket},
@@ -310,7 +310,7 @@ async fn cancelling_or_disconnecting_during_approval_sends_nothing() {
     let (mut stdin, mut out, task) = connect(&app).await;
     let env_a = app.core.environments().await.unwrap()[0].id.clone();
     app.core
-        .set_mode(&env_a, odx_core::WriteMode::Approval)
+        .set_write_mode(&env_a, odx_core::WriteMode::Approval, None)
         .await
         .unwrap();
     let write = |id: u32| {
@@ -631,7 +631,7 @@ async fn mcp_tools_follow_the_current_grant_without_reconnecting() {
     };
     let env_a = app.core.environments().await.unwrap()[0].id.clone();
     app.core
-        .set_mode(&env_a, odx_core::WriteMode::Permanent)
+        .set_write_mode(&env_a, odx_core::WriteMode::Permanent, None)
         .await
         .unwrap();
     grant(vec![OdooRead, OdooWriteRequest]).await;
@@ -885,7 +885,7 @@ async fn local_profile_write_request(app: &App) {
         .unwrap();
     let env_a = app.core.environments().await.unwrap()[0].id.clone();
     app.core
-        .set_mode(&env_a, odx_core::WriteMode::Approval)
+        .set_write_mode(&env_a, odx_core::WriteMode::Approval, None)
         .await
         .unwrap();
 }

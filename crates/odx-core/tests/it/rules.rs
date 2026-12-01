@@ -1,12 +1,10 @@
 //! Automatic approval rules and write modes: pure validation/matching and run_tool integration against simulated Odoo.
-mod flow;
-mod support;
+use crate::{flow, support};
 use chrono::{Duration, Utc};
 use odx_core::{
     ActivityFilter, Authorization, ClientIdentity, Core, EnvironmentDraft, Protocol, Rule,
-    RuleDraft, WriteMode,
+    RuleDraft, WriteMode, call_effect,
     policy::{Effect, EffectiveCall},
-    tools::mutations::call_effect,
 };
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -138,7 +136,10 @@ fn unrepresentable_rules_are_rejected_instead_of_broadened() {
         assert!(rejected(patch.clone()), "{patch}");
     }
     let fields = rule(json!({"kind":"fields","fields":["name","email"]}));
-    assert_eq!(fields.fields, Some(vec!["email".into(), "name".into()]));
+    assert_eq!(
+        serde_json::to_value(&fields.field_selectors).unwrap(),
+        json!([{"kind":"exact","value":"email"},{"kind":"exact","value":"name"}])
+    );
     assert_eq!(fields.revision, 1);
     assert!(fields.values.is_none());
 }
@@ -443,8 +444,11 @@ async fn fixture(mode: WriteMode) -> Fixture {
         .id;
     match mode {
         WriteMode::ReadOnly => {}
-        WriteMode::Temporary => core.set_temporary_write(&env, 5).await.unwrap(),
-        mode => core.set_mode(&env, mode).await.unwrap(),
+        WriteMode::Temporary => core
+            .set_write_mode(&env, WriteMode::Temporary, Some(5))
+            .await
+            .unwrap(),
+        mode => core.set_write_mode(&env, mode, None).await.unwrap(),
     }
     let client = flow::client(&core).await;
     Fixture {
@@ -562,7 +566,7 @@ async fn global_block_overrides_free_and_human_approval_before_dispatch() {
             assert!(f.core.decide(&pending.id, true).await.is_err());
             let error = call.await.unwrap().unwrap_err();
             assert!(
-                matches!(error.code, "forbidden" | "approval_revoked"),
+                matches!(error.code.as_str(), "forbidden" | "approval_revoked"),
                 "unexpected outcome after policy change: {error:?}"
             );
         } else {
@@ -571,7 +575,7 @@ async fn global_block_overrides_free_and_human_approval_before_dispatch() {
                 .run_tool(&f.client, "write", write(json!({"name":"x"})))
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, "forbidden");
+            assert_eq!(error.code.as_str(), "forbidden");
         }
         assert_eq!(f.sim.counts.writes(), 0, "{mode:?}");
         if mode == WriteMode::Approval {
@@ -631,7 +635,7 @@ async fn block_rules_override_global_or_local_approvals_in_either_storage_order(
             .run_tool(&f.client, "write", write(json!({"name":"x"})))
             .await
             .unwrap_err();
-        assert_eq!(error.code, "forbidden");
+        assert_eq!(error.code.as_str(), "forbidden");
         assert_eq!(f.sim.counts.writes(), 0);
         assert!(f.core.approvals().await.unwrap().is_empty());
     }
@@ -671,7 +675,7 @@ async fn field_blocks_reject_mixed_and_relational_writes_without_stripping_paylo
             .run_tool(&f.client, "write", write(payload))
             .await
             .unwrap_err();
-        assert_eq!(error.code, "forbidden");
+        assert_eq!(error.code.as_str(), "forbidden");
         assert_eq!(error.outcome, odx_core::Outcome::NotSent);
     }
     let denied = f
@@ -691,7 +695,7 @@ async fn field_blocks_reject_mixed_and_relational_writes_without_stripping_paylo
         .unwrap();
     assert_eq!(
         details.policy_rules.unwrap(),
-        vec![odx_core::policy::RuleTrace {
+        vec![odx_core::RuleTrace {
             rule_id: blocked_rule.rule.id,
             rule_revision: 1
         }]
@@ -709,7 +713,7 @@ async fn field_blocks_reject_mixed_and_relational_writes_without_stripping_paylo
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "forbidden");
+    assert_eq!(error.code.as_str(), "forbidden");
     assert_eq!(error.outcome, odx_core::Outcome::NotSent);
     assert_eq!(f.sim.counts.writes(), 1, "blocked writes must not be sent");
 }
@@ -845,7 +849,7 @@ async fn delete_blocks_cover_unlink_and_relational_delete_commands() {
         ("write", write(json!({"tag_ids":[[2, 7, 0]]}))),
     ] {
         let error = f.core.run_tool(&f.client, tool, args).await.unwrap_err();
-        assert_eq!(error.code, "forbidden", "{tool}");
+        assert_eq!(error.code.as_str(), "forbidden", "{tool}");
         assert_eq!(error.outcome, odx_core::Outcome::NotSent, "{tool}");
     }
     assert_eq!(f.sim.counts.writes(), 0);
@@ -974,7 +978,10 @@ async fn rules_do_not_open_read_only_and_free_mode_is_audited_as_free() {
         .await
         .unwrap_err();
     assert_eq!(denied.code, "forbidden");
-    f.core.set_mode(&f.env, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.env, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     f.core
         .run_tool(&f.client, "write", write(json!({"name":"x"})))
         .await
@@ -1133,8 +1140,18 @@ async fn temporary_mode_writes_freely_but_unlink_stays_individual() {
         .run_tool(&f.client, "write", write(json!({"name":"x"})))
         .await
         .unwrap();
-    assert!(f.core.set_temporary_write(&f.env, 0).await.is_err());
-    assert!(f.core.set_mode(&f.env, WriteMode::Temporary).await.is_err());
+    assert!(
+        f.core
+            .set_write_mode(&f.env, WriteMode::Temporary, Some(0))
+            .await
+            .is_err()
+    );
+    assert!(
+        f.core
+            .set_write_mode(&f.env, WriteMode::Temporary, None)
+            .await
+            .is_err()
+    );
     let unlink = flow::queue(
         &f.core,
         &f.client,

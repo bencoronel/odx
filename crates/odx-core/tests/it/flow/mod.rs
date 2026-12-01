@@ -75,7 +75,7 @@ pub async fn queue(
 
 /// Error code from a call launched with queue.
 pub async fn error_code(call: Call) -> &'static str {
-    call.await.unwrap().unwrap_err().code
+    call.await.unwrap().unwrap_err().code.as_str()
 }
 
 /// Abandon the wait, as in MCP cancellation; the request must cancel.

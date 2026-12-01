@@ -1,5 +1,4 @@
-mod flow;
-mod support;
+use crate::{flow, support};
 use odx_core::{ActivityFilter, Core, EnvironmentDraft, Protocol, RuleDraft, WriteMode};
 use serde_json::json;
 
@@ -433,7 +432,7 @@ async fn field_block_filters_upstream_selection_and_marks_rows() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "forbidden");
+    assert_eq!(error.code.as_str(), "forbidden");
     assert_eq!(sim.counts.calls().len(), before_fully_blocked);
     assert_eq!(error.outcome, odx_core::Outcome::NotSent);
     let denied_events = core
@@ -680,7 +679,7 @@ async fn two_simulated_environments_are_isolated_and_locked_core_sends_nothing()
     assert_eq!(sim.counts.writes(), 0);
     core.unlock("fictional master password").await.unwrap();
     assert_eq!(core.status().await, "unlocked");
-    core.set_mode(&envs[0].id, WriteMode::ReadOnly)
+    core.set_write_mode(&envs[0].id, WriteMode::ReadOnly, None)
         .await
         .unwrap();
 }

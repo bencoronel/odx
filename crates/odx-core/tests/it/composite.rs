@@ -1,8 +1,6 @@
 //! wait, read_group, ref, history, view and access against simulated Odoo.
-mod flow;
-mod four_envs;
-mod support;
-use four_envs::fixture;
+use crate::four_envs;
+use crate::four_envs::fixture;
 use odx_core::{ActivityFilter, Outcome};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -99,7 +97,7 @@ async fn wait_timeout_is_a_normal_result_and_limits_are_validated() {
     ] {
         let e = f.run("wait", bad.clone()).await.unwrap_err();
         assert_eq!(
-            (e.code, e.outcome),
+            (e.code.as_str(), e.outcome),
             ("invalid_arguments", Outcome::NotSent),
             "{bad}"
         );
@@ -160,7 +158,7 @@ async fn wait_revalidates_the_grant_before_each_poll() {
     let polled = f.sim.counts.queries();
     f.core.revoke_client(&f.client.client_id).await.unwrap();
     let e = call.await.unwrap().unwrap_err();
-    assert_eq!(e.code, "unauthenticated");
+    assert_eq!(e.code.as_str(), "unauthenticated");
     assert_eq!(
         f.sim.counts.queries(),
         polled,
@@ -206,7 +204,7 @@ async fn read_group_pages_groups_with_lazy_false() {
         json!({"env":"sim-a","model":"res.partner","groupby":["parent_id"],"orderby":"id desc"}),
     ] {
         let e = f.run("read_group", bad.clone()).await.unwrap_err();
-        assert_eq!(e.code, "invalid_arguments", "{bad}");
+        assert_eq!(e.code.as_str(), "invalid_arguments", "{bad}");
     }
     assert_eq!(f.sim.counts.queries(), queries);
     let months = f
@@ -242,7 +240,11 @@ async fn ref_resolves_without_fallback() {
             .run("ref", json!({"env":"sim-a","xmlid":xmlid}))
             .await
             .unwrap_err();
-        assert_eq!((e.code, e.outcome), (code, Outcome::Failed), "{xmlid}");
+        assert_eq!(
+            (e.code.as_str(), e.outcome),
+            (code, Outcome::Failed),
+            "{xmlid}"
+        );
         assert_eq!(e.http_status(), 404);
     }
     // Unverifiable targets return with a warning.
@@ -257,7 +259,7 @@ async fn ref_resolves_without_fallback() {
             .run("ref", json!({"env":"sim-a","xmlid":bad}))
             .await
             .unwrap_err();
-        assert_eq!(e.code, "invalid_arguments", "{bad}");
+        assert_eq!(e.code.as_str(), "invalid_arguments", "{bad}");
     }
 }
 
@@ -436,7 +438,7 @@ async fn view_with_unreadable_chain_or_large_arch_is_flagged() {
         .run("view", json!({"env":"sim-a","model":"x.unknown"}))
         .await
         .unwrap_err();
-    assert_eq!(e.code, "upstream_error");
+    assert_eq!(e.code.as_str(), "upstream_error");
 }
 
 // access

@@ -1,5 +1,4 @@
-mod flow;
-mod support;
+use crate::{flow, support};
 use odx_core::error::OdxError;
 use odx_core::{ClientIdentity, Core, EnvironmentDraft, EnvironmentView, Protocol, WriteMode};
 use serde_json::{Value, json};
@@ -59,7 +58,9 @@ async fn rejected_writes_never_reach_odoo_and_approved_request_is_single_use() {
     };
     let denied = core.run_tool(&client, "write", req()).await.unwrap_err();
     assert_eq!(denied.code, "forbidden");
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, rejected) = flow::queue(&core, &client, "write", req()).await;
     assert_eq!(sim.counts.writes(), 0);
     let listed = core.approvals().await.unwrap();
@@ -82,7 +83,7 @@ async fn rejected_writes_never_reach_odoo_and_approved_request_is_single_use() {
         .await
         .unwrap();
     let error = call.await.unwrap().unwrap_err();
-    assert_eq!(error.code, "approval_rejected");
+    assert_eq!(error.code.as_str(), "approval_rejected");
     assert!(
         error.message.ends_with("Reason: use the staging copy"),
         "{}",
@@ -108,7 +109,9 @@ async fn destructive_operations_are_individual_and_never_auto_approved() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
 
     let unlink = |ids: Value| json!({"env":"A","model":"res.partner","ids":ids});
 
@@ -142,7 +145,9 @@ async fn lost_write_response_is_uncertain_and_is_never_retried() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, approval) = flow::queue(
         &core,
         &client,
@@ -170,7 +175,9 @@ async fn locking_after_sent_does_not_cancel_the_in_flight_write() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, approval) = flow::queue(
         &core,
         &client,
@@ -202,7 +209,9 @@ async fn exit_drain_waits_for_the_sent_write_within_its_deadline() {
         tmp: _tmp,
     } = fixture(json!({})).await;
     assert!(core.drain(std::time::Duration::from_millis(10)).await);
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, approval) = flow::queue(&core, &client, "write", write(json!({"name":"x"}))).await;
     sim.counts.pause_next_write();
     let decision = {
@@ -240,7 +249,9 @@ async fn cancellation_and_environment_revision_revoke_unsent_approvals() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let request = || write(json!({"name":"fixture"}));
     let (call, cancelled) = flow::queue(&core, &client, "write", request()).await;
     flow::abandon(&core, call, &cancelled.id).await;
@@ -261,7 +272,9 @@ async fn audit_persistence_failure_blocks_approved_write_before_send() {
         client,
         tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, approval) = flow::queue(
         &core,
         &client,
@@ -312,7 +325,9 @@ async fn free_modes_execute_writes_but_always_queue_deletions_and_revoke_on_chan
             .code,
         "forbidden"
     );
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     assert_eq!(
         run(write(json!({"name":"fixture"}))).await.unwrap().data,
         json!(true)
@@ -327,7 +342,9 @@ async fn free_modes_execute_writes_but_always_queue_deletions_and_revoke_on_chan
     )
     .await;
     assert_eq!(sim.counts.writes(), 1);
-    core.set_temporary_write(&env.id, 1).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Temporary, Some(1))
+        .await
+        .unwrap();
     assert!(core.decide(&deletion.id, true).await.is_err());
     assert_eq!(flow::error_code(call).await, "approval_revoked");
     let (call, relational) =
@@ -352,9 +369,19 @@ async fn free_modes_execute_writes_but_always_queue_deletions_and_revoke_on_chan
     let restored = &core.environments().await.unwrap()[0];
     assert_eq!(restored.write_mode, WriteMode::Temporary);
     assert_eq!(restored.write_until, Some(deadline));
-    assert!(core.set_temporary_write(&env.id, 0).await.is_err());
-    assert!(core.set_mode(&env.id, WriteMode::Temporary).await.is_err());
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    assert!(
+        core.set_write_mode(&env.id, WriteMode::Temporary, Some(0))
+            .await
+            .is_err()
+    );
+    assert!(
+        core.set_write_mode(&env.id, WriteMode::Temporary, None)
+            .await
+            .is_err()
+    );
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     core.lock().await;
     core.unlock("fictional master password").await.unwrap();
     assert_eq!(
@@ -393,7 +420,9 @@ async fn odoo_errors_fail_known_and_unsent_attempts_are_closed() {
             .outcome
             .clone()
     };
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     // Connection changes during login close the recorded attempt without dispatch.
     let (call, pending) = flow::queue(&core, &client, "write", request("res.partner")).await;
     sim.counts.pause_next_login();
@@ -403,7 +432,9 @@ async fn odoo_errors_fail_known_and_unsent_attempts_are_closed() {
         tokio::spawn(async move { core.decide(&id, true).await })
     };
     sim.counts.wait_for_login().await;
-    core.set_mode(&env.id, WriteMode::ReadOnly).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::ReadOnly, None)
+        .await
+        .unwrap();
     sim.counts.release_login();
     assert!(matches!(
         decision.await.unwrap(),
@@ -413,7 +444,9 @@ async fn odoo_errors_fail_known_and_unsent_attempts_are_closed() {
     assert_eq!(last_outcome().await, "not_sent");
     assert_eq!(sim.counts.writes(), 0);
     // An Odoo error response is a known failure.
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, pending) = flow::queue(&core, &client, "write", request("broken.model")).await;
     assert!(matches!(
         core.decide(&pending.id, true).await,
@@ -443,7 +476,9 @@ async fn a_request_arriving_during_an_approved_send_does_not_revoke_it() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call_a, a) = flow::queue(&core, &client, "write", write(json!({"name":"a"}))).await;
     sim.counts.pause_next_write();
     let decision = {
@@ -471,10 +506,14 @@ async fn revocations_close_pending_requests_in_the_activity() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let request = || write(json!({"name":"fixture"}));
     let (call, by_mode) = flow::queue(&core, &client, "write", request()).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     assert_eq!(flow::error_code(call).await, "approval_revoked");
     let other = flow::client(&core).await;
     let (call, by_client) = flow::queue(&core, &other, "write", request()).await;
@@ -493,7 +532,9 @@ async fn revocations_close_pending_requests_in_the_activity() {
 #[tokio::test]
 async fn a_failed_save_keeps_the_client_and_its_pending_requests() {
     let Fixture { core, env, tmp, .. } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let other = flow::client(&core).await;
     let (call, pending) =
         flow::queue(&core, &other, "write", write(json!({"name":"fixture"}))).await;
@@ -528,7 +569,9 @@ async fn a_call_cancelled_while_its_request_is_being_recorded_leaves_nothing_pen
     let Fixture {
         core, env, client, ..
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     for yields in 0..16 {
         let call = {
             let (core, client) = (core.clone(), client.clone());
@@ -570,7 +613,9 @@ async fn changing_only_the_protocol_revokes_unsent_approvals() {
         client,
         tmp: _tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, pending) =
         flow::queue(&core, &client, "write", write(json!({"name":"fixture"}))).await;
     core.update_environment(
@@ -602,7 +647,9 @@ async fn audit_failure_after_send_keeps_the_real_result_and_blocks_new_operation
         client,
         tmp,
     } = fixture(json!({})).await;
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     // Fail only the closing record of a successful call; "attempted" is still written before the send.
     let database = rusqlite::Connection::open(tmp.path().join("vault.sqlite3")).unwrap();
     database

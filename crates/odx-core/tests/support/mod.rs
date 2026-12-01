@@ -65,6 +65,22 @@ pub fn draft(name: &str, url: &str) -> odx_core::EnvironmentDraft {
     }
 }
 
+pub fn draft_with_secret(name: &str, url: &str, secret: &str) -> odx_core::EnvironmentDraft {
+    let mut draft = draft(name, url);
+    draft.secret = secret.into();
+    draft
+}
+
+pub fn draft_with_protocol(
+    name: &str,
+    url: &str,
+    protocol: odx_core::Protocol,
+) -> odx_core::EnvironmentDraft {
+    let mut draft = draft(name, url);
+    draft.protocol = protocol;
+    draft
+}
+
 pub struct Simulator {
     pub url: String,
     // Shared by all test binaries, including those that do not read counters.

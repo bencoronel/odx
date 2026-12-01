@@ -1,8 +1,6 @@
 //! Compare two simulated environments.
-mod flow;
-mod four_envs;
-mod support;
-use four_envs::fixture;
+use crate::four_envs;
+use crate::four_envs::fixture;
 use odx_core::{Capability, ClientScope, Outcome};
 use serde_json::{Value, json};
 
@@ -149,7 +147,11 @@ async fn invalid_keys_and_same_environment_are_rejected_before_odoo() {
             args[k] = v.clone();
         }
         let e = f.run("compare", args).await.unwrap_err();
-        assert_eq!((e.code, e.outcome), (code, Outcome::NotSent), "{patch}");
+        assert_eq!(
+            (e.code.as_str(), e.outcome),
+            (code, Outcome::NotSent),
+            "{patch}"
+        );
     }
     assert_eq!(f.sim.counts.queries(), queries);
     // Detect relational/missing keys through Odoo metadata.
@@ -157,7 +159,7 @@ async fn invalid_keys_and_same_environment_are_rejected_before_odoo() {
         let mut args = base.clone();
         args["key"] = json!(key);
         let e = f.run("compare", args).await.unwrap_err();
-        assert_eq!(e.code, "invalid_arguments", "{key}");
+        assert_eq!(e.code.as_str(), "invalid_arguments", "{key}");
     }
 }
 
@@ -186,7 +188,7 @@ async fn each_environment_is_authorised_separately_before_any_call() {
             .await
             .unwrap_err();
         assert_eq!(
-            (e.code, e.outcome),
+            (e.code.as_str(), e.outcome),
             ("environment_unavailable", Outcome::NotSent)
         );
     }

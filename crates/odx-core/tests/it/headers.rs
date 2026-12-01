@@ -1,9 +1,5 @@
-mod flow;
-mod support;
-use odx_core::{
-    Capability, ClientScope, Core, EnvironmentDraft, Protocol, ShellCall, WriteMode,
-    headers::HeaderEntry,
-};
+use crate::{flow, support};
+use odx_core::{Capability, ClientScope, Core, ShellCall, WriteMode, headers::HeaderEntry};
 use serde_json::json;
 
 fn header(name: &str, value: &str) -> HeaderEntry {
@@ -11,17 +7,6 @@ fn header(name: &str, value: &str) -> HeaderEntry {
         name: name.into(),
         value: value.into(),
         enabled: true,
-    }
-}
-fn draft(url: &str, name: &str) -> EnvironmentDraft {
-    EnvironmentDraft {
-        name: name.into(),
-        url: url.into(),
-        database: "base-a".into(),
-        login: "fixture-user".into(),
-        secret: "fixture-secret".into(),
-        protocol: Protocol::LegacyJsonrpc,
-        context: json!({}),
     }
 }
 fn write() -> serde_json::Value {
@@ -33,7 +18,10 @@ async fn short_sensitive_headers_are_redacted_in_client_errors_and_audit_details
     let tmp = tempfile::tempdir().unwrap();
     let core = support::unlocked_core(&tmp).await;
     let sim = support::simulator().await;
-    let env = core.save_environment(draft(&sim.url, "A")).await.unwrap();
+    let env = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
     let issued = core
         .create_client("reader", vec![env.id.clone()], vec![Capability::OdooRead])
         .await
@@ -81,8 +69,13 @@ async fn headers_reach_every_upstream_path_and_remain_private_and_encrypted() {
     let core = Core::new(&path).unwrap();
     assert!(core.header_settings(None).await.is_err());
     core.create("fictional master password").await.unwrap();
-    let a = core.save_environment(draft(&sim.url, "A")).await.unwrap();
-    core.save_environment(draft(&sim.url, "B")).await.unwrap();
+    let a = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
+    core.save_environment(support::draft("B", &sim.url))
+        .await
+        .unwrap();
     assert!(core.header_settings(None).await.unwrap().headers.is_empty());
     assert!(
         core.header_settings(Some(&a.id))
@@ -174,7 +167,9 @@ async fn headers_reach_every_upstream_path_and_remain_private_and_encrypted() {
     );
     let listed = core.run_tool(&client, "envs", json!({})).await.unwrap();
     assert!(!listed.data.to_string().contains("fixture-global-secret"));
-    core.set_mode(&a.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&a.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let (call, pending) = flow::queue(&core, &writer, "write", write()).await;
     core.set_headers(None, vec![header("User-Agent", "fixture-new-agent")])
         .await
@@ -217,7 +212,7 @@ async fn headers_reach_every_upstream_path_and_remain_private_and_encrypted() {
         "fixture-local-secret"
     );
     // Connection/context edits preserve separately managed headers.
-    let mut changed = draft(&sim.url, "A");
+    let mut changed = support::draft("A", &sim.url);
     changed.secret.clear();
     core.update_environment(&a.id, changed).await.unwrap();
     let copy = core.clone_environment(&a.id, "Copy").await.unwrap();
@@ -258,7 +253,10 @@ async fn sensitive_header_values_are_masked_and_kept_when_saved_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     let sim = support::simulator().await;
     let core = support::unlocked_core(&tmp).await;
-    let a = core.save_environment(draft(&sim.url, "A")).await.unwrap();
+    let a = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
     core.set_headers(None, vec![header("X-Api-Key", "fixture-global-key")])
         .await
         .unwrap();

@@ -1,8 +1,6 @@
 //! download/to_file server-selected paths, limits and atomic publication.
-mod flow;
-mod four_envs;
-mod support;
-use four_envs::fixture;
+use crate::four_envs;
+use crate::four_envs::fixture;
 use odx_core::Protocol;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
@@ -54,7 +52,7 @@ async fn download_errors_create_no_file() {
             full[k] = v.clone();
         }
         let e = f.run("download", full).await.unwrap_err();
-        assert_eq!(e.code, code, "{args}");
+        assert_eq!(e.code.as_str(), code, "{args}");
         assert!(f.files().is_empty(), "{args}: {:?}", f.files());
     }
 }
@@ -98,7 +96,11 @@ async fn download_over_the_binary_limits_fails_clearly_without_file() {
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(e.code, "output_too_large", "{protocol:?} {id}: {e:?}");
+            assert_eq!(
+                e.code.as_str(),
+                "output_too_large",
+                "{protocol:?} {id}: {e:?}"
+            );
             assert_eq!(e.http_status(), 413);
             assert_eq!(e.outcome, odx_core::Outcome::Failed);
             assert!(
@@ -123,7 +125,7 @@ async fn ordinary_reads_keep_the_16_mib_response_limit() {
             )
             .await
             .unwrap_err();
-        assert_eq!(e.code, "output_too_large", "{protocol:?}: {e:?}");
+        assert_eq!(e.code.as_str(), "output_too_large", "{protocol:?}: {e:?}");
         assert_eq!(e.outcome, odx_core::Outcome::Failed);
         assert!(e.message.contains("16 MiB"), "{protocol:?}: {}", e.message);
     }
@@ -200,7 +202,7 @@ async fn a_symlinked_output_directory_is_refused() {
         )
         .await
         .unwrap_err();
-    assert_eq!(e.code, "output_storage_error");
+    assert_eq!(e.code.as_str(), "output_storage_error");
     assert_eq!(e.http_status(), 507);
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }

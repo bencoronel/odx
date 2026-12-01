@@ -1,13 +1,14 @@
 //! Global/environment outbound proxies against test HTTP and SOCKS5 servers.
-mod flow;
-mod support;
+use crate::support::proxy::{
+    HIDDEN_HOST, TestProxy, closed_port, digest_proxy, http_proxy, socks_proxy,
+};
+use crate::{flow, support};
 use odx_core::{
-    ActivityFilter, Core, EnvironmentDraft, Protocol, WriteMode,
+    ActivityFilter, Core, Protocol, WriteMode,
     proxy::{EnvironmentProxyInput, ProxyInput, ProxyMode},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-use support::proxy::{HIDDEN_HOST, TestProxy, closed_port, digest_proxy, http_proxy, socks_proxy};
 
 /// Save the proxy called `name`, creating it if needed; returns its id.
 pub async fn named(
@@ -67,17 +68,6 @@ fn proxy_with_auth(url: &str, user: &str, password: &str) -> ProxyInput {
         password: password.into(),
     }
 }
-fn draft(name: &str, url: &str, protocol: Protocol) -> EnvironmentDraft {
-    EnvironmentDraft {
-        name: name.into(),
-        url: url.into(),
-        database: "base-a".into(),
-        login: "fixture-user".into(),
-        protocol,
-        context: json!({}),
-        secret: "fixture-secret".into(),
-    }
-}
 /// Simulator URL with a hostname resolved only by test proxies.
 fn hidden(sim_url: &str) -> String {
     sim_url.replace("127.0.0.1", HIDDEN_HOST)
@@ -106,7 +96,7 @@ async fn assert_all_egress_through(general: &TestProxy, scheme: &str) {
     for protocol in PROTOCOLS {
         let name = format!("{protocol:?}");
         ids.push(
-            core.save_environment(draft(&name, &url, protocol))
+            core.save_environment(support::draft_with_protocol(&name, &url, protocol))
                 .await
                 .unwrap()
                 .id,
@@ -208,7 +198,7 @@ async fn https_destinations_tunnel_through_connect_and_socks_and_keep_tls_verifi
     ] {
         let (core, _tmp) = core().await;
         let env = core
-            .save_environment(draft(
+            .save_environment(support::draft_with_protocol(
                 "A",
                 &format!("https://{HIDDEN_HOST}:{port}"),
                 Protocol::LegacyJsonrpc,
@@ -236,15 +226,27 @@ async fn custom_environment_proxy_overrides_the_general_one_and_direct_bypasses_
     let own = socks_proxy(None).await;
     let (core, _tmp) = core().await;
     let inherit = core
-        .save_environment(draft("inherit", &hidden(&sim.url), Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "inherit",
+            &hidden(&sim.url),
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     let custom = core
-        .save_environment(draft("custom", &hidden(&sim.url), Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "custom",
+            &hidden(&sim.url),
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     let direct = core
-        .save_environment(draft("direct", &sim.url, Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "direct",
+            &sim.url,
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     // Without a global proxy, inherited access is direct.
@@ -329,11 +331,15 @@ async fn proxy_authentication_is_required_and_rejections_are_proxy_errors() {
     let socks = socks_proxy(Some((USER, PASSWORD))).await;
     let (core, _tmp) = core().await;
     let plain = core
-        .save_environment(draft("plain", &hidden(&sim.url), Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "plain",
+            &hidden(&sim.url),
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     let tls = core
-        .save_environment(draft(
+        .save_environment(support::draft_with_protocol(
             "tls",
             &format!("https://{HIDDEN_HOST}:{tls_port}"),
             Protocol::LegacyJsonrpc,
@@ -367,7 +373,7 @@ async fn proxy_authentication_is_required_and_rejections_are_proxy_errors() {
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, "upstream_network", "{error:?}");
+            assert_eq!(error.code.as_str(), "upstream_network", "{error:?}");
             assert!(error.message.contains("proxy"), "{error:?}");
             assert!(!error.message.contains("fixture-wrong-pass"), "{error:?}");
         }
@@ -404,10 +410,16 @@ async fn an_unreachable_proxy_fails_without_falling_back_to_a_direct_connection(
     let sim = support::simulator().await;
     let (core, _tmp) = core().await;
     let env = core
-        .save_environment(draft("A", &sim.url, Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "A",
+            &sim.url,
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let client = flow::client(&core).await;
     let port = closed_port().await;
     for scheme in ["http", "socks5h"] {
@@ -441,7 +453,7 @@ async fn an_unreachable_proxy_fails_without_falling_back_to_a_direct_connection(
         ] {
             let error = core.run_tool(&client, tool, args).await.unwrap_err();
             // Pre-send proxy connection failure is a known failure.
-            assert_eq!(error.code, "upstream_network", "{tool} {error:?}");
+            assert_eq!(error.code.as_str(), "upstream_network", "{tool} {error:?}");
             assert!(error.message.contains("proxy"), "{error:?}");
         }
     }
@@ -458,15 +470,25 @@ async fn changing_a_proxy_revokes_pending_requests_and_invalidates_authenticatio
     let own = http_proxy(None).await;
     let (core, _tmp) = core().await;
     let a = core
-        .save_environment(draft("A", &sim.url, Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "A",
+            &sim.url,
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     let b = core
-        .save_environment(draft("B", &sim.url, Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "B",
+            &sim.url,
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     for id in [&a.id, &b.id] {
-        core.set_mode(id, WriteMode::Approval).await.unwrap();
+        core.set_write_mode(id, WriteMode::Approval, None)
+            .await
+            .unwrap();
     }
     core.set_environment_proxy(&b.id, EnvironmentProxyInput::Direct)
         .await
@@ -528,7 +550,11 @@ async fn proxy_credentials_never_leave_the_backend() {
     core.create("fictional master password").await.unwrap();
     assert!(core.proxies().await.unwrap().proxies.is_empty());
     let env = core
-        .save_environment(draft("A", &hidden(&sim.url), Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "A",
+            &hidden(&sim.url),
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     let url = proxy_server.url("http");
@@ -693,7 +719,11 @@ async fn proxy_urls_are_validated_without_echoing_credentials() {
 async fn proxies_in_use_cannot_be_deleted_and_the_default_can_be_cleared() {
     let (core, _tmp) = core().await;
     let env = core
-        .save_environment(draft("A", "https://a.test", Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "A",
+            "https://a.test",
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     set_own(&core, &env.id, proxy("http://own.test:3128"))
@@ -746,7 +776,7 @@ async fn proxies_in_use_cannot_be_deleted_and_the_default_can_be_cleared() {
 async fn editing_the_connection_keeps_the_environment_proxy() {
     let (core, _tmp) = core().await;
     let custom = core
-        .save_environment(draft(
+        .save_environment(support::draft_with_protocol(
             "custom",
             "https://custom.test",
             Protocol::LegacyJsonrpc,
@@ -754,7 +784,7 @@ async fn editing_the_connection_keeps_the_environment_proxy() {
         .await
         .unwrap();
     let direct = core
-        .save_environment(draft(
+        .save_environment(support::draft_with_protocol(
             "direct",
             "https://direct.test",
             Protocol::LegacyJsonrpc,
@@ -775,7 +805,7 @@ async fn editing_the_connection_keeps_the_environment_proxy() {
         (&custom, "custom", "https://custom.test"),
         (&direct, "direct", "https://direct.test"),
     ] {
-        let mut changed = draft(name, url, Protocol::LegacyJsonrpc);
+        let mut changed = support::draft_with_protocol(name, url, Protocol::LegacyJsonrpc);
         changed.login = "another-user".into();
         core.update_environment(&env.id, changed).await.unwrap();
     }
@@ -801,7 +831,11 @@ async fn a_digest_only_proxy_is_reached_through_a_relay_started_on_demand() {
     let digest = digest_proxy(USER, PASSWORD).await;
     let (core, _tmp) = core().await;
     let env = core
-        .save_environment(draft("A", &hidden(&sim.url), Protocol::LegacyJsonrpc))
+        .save_environment(support::draft_with_protocol(
+            "A",
+            &hidden(&sim.url),
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     // Accepted Basic credentials never probe for Digest.
@@ -855,7 +889,7 @@ async fn a_digest_only_proxy_is_reached_through_a_relay_started_on_demand() {
     // HTTPS destinations detect the rejection from the CONNECT tunnel instead of a 407 response.
     let (tls_port, _) = support::untrusted_tls_server().await;
     let tls = core
-        .save_environment(draft(
+        .save_environment(support::draft_with_protocol(
             "tls",
             &format!("https://{HIDDEN_HOST}:{tls_port}"),
             Protocol::LegacyJsonrpc,
@@ -955,7 +989,11 @@ async fn a_draft_is_checked_through_the_proxy_chosen_for_it() {
     .await
     .unwrap();
     let inherited = core
-        .check_draft(draft("New", &sim.url, Protocol::LegacyJsonrpc))
+        .check_draft(support::draft_with_protocol(
+            "New",
+            &sim.url,
+            Protocol::LegacyJsonrpc,
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -965,7 +1003,7 @@ async fn a_draft_is_checked_through_the_proxy_chosen_for_it() {
     );
     let direct = core
         .check_draft_with_proxy(
-            draft("New", &sim.url, Protocol::LegacyJsonrpc),
+            support::draft_with_protocol("New", &sim.url, Protocol::LegacyJsonrpc),
             EnvironmentProxyInput::Direct,
         )
         .await
@@ -973,7 +1011,7 @@ async fn a_draft_is_checked_through_the_proxy_chosen_for_it() {
     assert_eq!(direct.status, "ok", "{direct:?}");
     let unknown = core
         .check_draft_with_proxy(
-            draft("New", &sim.url, Protocol::LegacyJsonrpc),
+            support::draft_with_protocol("New", &sim.url, Protocol::LegacyJsonrpc),
             EnvironmentProxyInput::Profile {
                 id: "missing".into(),
             },

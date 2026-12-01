@@ -1,5 +1,5 @@
 //! Client tool integration: validation, grants, policy and approvals.
-mod support;
+use crate::support;
 use odx_core::{Capability, ClientIdentity, Core, EnvironmentDraft, Protocol, WriteMode};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -90,7 +90,7 @@ async fn reads_respect_grant_validate_before_sending_and_page() {
             )
             .await
             .unwrap_err();
-        assert_eq!(err.code, "environment_unavailable");
+        assert_eq!(err.code.as_str(), "environment_unavailable");
     }
     for bad in [
         json!({"env":"A","model":"res.partner","extra":1}),
@@ -100,7 +100,7 @@ async fn reads_respect_grant_validate_before_sending_and_page() {
         json!({"env":"A","model":"res.partner","limit":1001}),
     ] {
         let err = f.core.run_tool(&reader, "search", bad).await.unwrap_err();
-        assert_eq!(err.code, "invalid_arguments");
+        assert_eq!(err.code.as_str(), "invalid_arguments");
     }
     assert_eq!(f.sim.counts.queries(), 0);
     assert_eq!(f.sim.counts.logins(), 0);
@@ -277,7 +277,10 @@ async fn writes_follow_mode_and_wait_for_human_decisions() {
     assert_eq!(f.sim.counts.writes(), 0);
 
     // Free-write executes without approval; create normalizes to ID lists.
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     assert_eq!(
         f.core
             .run_tool(&writer, "write", write.clone())
@@ -328,7 +331,10 @@ async fn writes_follow_mode_and_wait_for_human_decisions() {
     assert_eq!(f.sim.counts.writes(), 3);
 
     // call also waits in approval mode; rejection sends nothing.
-    f.core.set_mode(&f.a, WriteMode::Approval).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let core = f.core.clone();
     let w = writer.clone();
     let pending = tokio::spawn(async move {
@@ -345,11 +351,14 @@ async fn writes_follow_mode_and_wait_for_human_decisions() {
         .await
         .unwrap();
     let err = pending.await.unwrap().unwrap_err();
-    assert_eq!(err.code, "approval_rejected");
+    assert_eq!(err.code.as_str(), "approval_rejected");
     assert_eq!(f.sim.counts.writes(), 3);
 
     // Abandoning approval waits removes requests without dispatch.
-    f.core.set_mode(&f.a, WriteMode::Approval).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let core = f.core.clone();
     let w = writer.clone();
     let write2 = write.clone();
@@ -402,9 +411,12 @@ async fn call_in_free_modes_only_queues_known_deletions_and_unlinks() {
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
     for mode in [WriteMode::Permanent, WriteMode::Temporary] {
         if mode == WriteMode::Temporary {
-            f.core.set_temporary_write(&f.a, 5).await.unwrap();
+            f.core
+                .set_write_mode(&f.a, WriteMode::Temporary, Some(5))
+                .await
+                .unwrap();
         } else {
-            f.core.set_mode(&f.a, mode).await.unwrap();
+            f.core.set_write_mode(&f.a, mode, None).await.unwrap();
         }
         for arguments in [
             json!({"env":"A","model":"sale.order","method":"action_confirm","args":[[3,5]]}),
@@ -477,7 +489,7 @@ async fn concurrent_reads_share_one_login_and_a_failed_login_is_retried() {
                 served += 1;
                 with_login += usize::from(out.meta["upstream_calls"] == 2);
             }
-            Err(e) => assert_eq!(e.code, "capacity_exceeded"),
+            Err(e) => assert_eq!(e.code.as_str(), "capacity_exceeded"),
         }
     }
     assert!(served >= 20, "{served}");
@@ -493,7 +505,7 @@ async fn concurrent_reads_share_one_login_and_a_failed_login_is_retried() {
         .run_tool(&reader, "whoami", json!({"env":"A"}))
         .await
         .unwrap_err();
-    assert_eq!(err.code, "upstream_auth");
+    assert_eq!(err.code.as_str(), "upstream_auth");
     let me = f
         .core
         .run_tool(&reader, "whoami", json!({"env":"A"}))
@@ -521,7 +533,10 @@ async fn concurrent_reads_share_one_login_and_a_failed_login_is_retried() {
 async fn relational_deletions_get_the_same_code_through_tools_and_call() {
     let f = fixture().await;
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let code = |name: &'static str, arguments: Value| {
         let (core, writer) = (f.core.clone(), writer.clone());
         async move {
@@ -571,6 +586,7 @@ async fn code_of(
         .await
         .unwrap_err()
         .code
+        .as_str()
 }
 
 #[tokio::test]
@@ -649,7 +665,7 @@ async fn models_filters_by_q_and_pages_stably() {
         .await
         .unwrap_err();
     assert_eq!(
-        (err.code, err.outcome),
+        (err.code.as_str(), err.outcome),
         ("upstream_error", odx_core::Outcome::Failed)
     );
     assert!(err.message.contains("ir.model"));
@@ -794,7 +810,7 @@ async fn read_metadata_and_whoami_report_their_own_errors() {
         .await
         .unwrap_err();
     assert_eq!(
-        (broken.code, broken.outcome),
+        (broken.code.as_str(), broken.outcome),
         ("upstream_error", odx_core::Outcome::Failed)
     );
     assert!(broken.message.contains("broken.model"));
@@ -811,7 +827,7 @@ async fn read_metadata_and_whoami_report_their_own_errors() {
             .fail_next_execute("Access Denied by ACLs for operation: read");
         let err = f.core.run_tool(&reader, tool, arguments).await.unwrap_err();
         assert_eq!(
-            (err.code, err.outcome),
+            (err.code.as_str(), err.outcome),
             ("upstream_error", odx_core::Outcome::Failed),
             "{tool}"
         );
@@ -836,7 +852,10 @@ async fn create_validates_values_before_policy_and_sending() {
         "forbidden"
     );
 
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let batch: Vec<Value> = (0..1001).map(|i| json!({"name": i})).collect();
     for bad in [
         json!({"env":"A","model":"res.partner"}),
@@ -945,7 +964,7 @@ async fn compact_output_truncates_long_text_by_default_and_json_keeps_types() {
         .await
         .unwrap_err();
     assert_eq!(
-        (err.code, err.outcome),
+        (err.code.as_str(), err.outcome),
         ("upstream_error", odx_core::Outcome::Failed)
     );
     assert!(err.message.contains("not JSON serializable"));
@@ -955,8 +974,53 @@ async fn compact_output_truncates_long_text_by_default_and_json_keeps_types() {
         .await
         .unwrap_err();
     assert_eq!(err.outcome, odx_core::Outcome::Failed);
-    assert_eq!(err.code, "upstream_network");
+    assert_eq!(err.code.as_str(), "upstream_network");
     assert!(err.message.contains("invalid"));
+}
+
+#[tokio::test]
+async fn every_published_tool_is_routed_and_enforces_its_access() {
+    let f = fixture().await;
+    let (all, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    // A grant needs at least one capability, so each single-capability client stands for "lacks the other".
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
+    let write_only = ["approval_status", "create", "unlink", "write"];
+    let forbidden = |r: &Result<odx_core::ToolOutput, odx_core::ToolError>| matches!(r, Err(e) if e.code == "forbidden");
+    for def in odx_core::tool_definitions() {
+        let routed = tokio::time::timeout(
+            Duration::from_secs(5),
+            f.core.run_tool(&all, def.name, json!({})),
+        )
+        .await
+        .expect(def.name);
+        assert!(
+            !matches!(&routed, Err(e) if e.message.starts_with("unknown tool")),
+            "{}",
+            def.name
+        );
+        // envs (Access::Any) and call (read or write) never require one specific grant.
+        let any = ["envs", "call"].contains(&def.name);
+        let by_reader = f.core.run_tool(&reader, def.name, json!({})).await;
+        let by_writer = f.core.run_tool(&writer, def.name, json!({})).await;
+        assert_eq!(
+            forbidden(&by_reader),
+            write_only.contains(&def.name),
+            "{}",
+            def.name
+        );
+        assert_eq!(
+            forbidden(&by_writer),
+            !any && !write_only.contains(&def.name),
+            "{}",
+            def.name
+        );
+    }
 }
 
 #[tokio::test]
@@ -1003,9 +1067,12 @@ async fn credential_methods_are_forbidden_in_every_mode_without_approval() {
     ];
     for mode in modes {
         if mode == WriteMode::Temporary {
-            f.core.set_temporary_write(&f.a, 5).await.unwrap();
+            f.core
+                .set_write_mode(&f.a, WriteMode::Temporary, Some(5))
+                .await
+                .unwrap();
         } else {
-            f.core.set_mode(&f.a, mode).await.unwrap();
+            f.core.set_write_mode(&f.a, mode, None).await.unwrap();
         }
         for (tool, arguments) in &attempts {
             let err = tokio::time::timeout(
@@ -1016,7 +1083,7 @@ async fn credential_methods_are_forbidden_in_every_mode_without_approval() {
             .expect("reject without awaiting approval")
             .unwrap_err();
             assert_eq!(
-                (err.code, err.outcome),
+                (err.code.as_str(), err.outcome),
                 ("forbidden", odx_core::Outcome::NotSent),
                 "{tool} {arguments}"
             );
@@ -1044,7 +1111,10 @@ async fn credential_methods_are_forbidden_in_every_mode_without_approval() {
 async fn x2many_shorthand_clear_or_set_needs_approval_even_in_free_write_mode() {
     let f = fixture().await;
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     // A plain false on a scalar field is an ordinary write.
     f.core
         .run_tool(
@@ -1108,14 +1178,17 @@ async fn x2many_shorthand_clear_or_set_needs_approval_even_in_free_write_mode() 
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
 }
 
 #[tokio::test]
 async fn relational_deletes_in_the_call_context_are_refused() {
     let f = fixture().await;
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     // Odoo's default_get would apply this DELETE to the partner being created.
     for (tool, arguments) in [
         (
@@ -1128,7 +1201,7 @@ async fn relational_deletes_in_the_call_context_are_refused() {
         ),
     ] {
         let error = f.core.run_tool(&writer, tool, arguments).await.unwrap_err();
-        assert_eq!(error.code, "invalid_arguments", "{tool}");
+        assert_eq!(error.code.as_str(), "invalid_arguments", "{tool}");
     }
     assert_eq!(f.sim.counts.writes(), 0);
     assert!(f.core.approvals().await.unwrap().is_empty());
@@ -1196,7 +1269,7 @@ async fn relational_paths_are_read_per_hop_and_keyed_by_their_path() {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.code, "invalid_arguments");
+        assert_eq!(error.code.as_str(), "invalid_arguments");
     }
     assert_eq!(
         f.sim.counts.calls().len(),
@@ -1212,7 +1285,7 @@ async fn relational_paths_are_read_per_hop_and_keyed_by_their_path() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
 }
 
 #[tokio::test]
@@ -1369,7 +1442,10 @@ async fn dry_run_previews_detached_writes_wait_and_read_back_returns_records() {
         &[Capability::OdooRead, Capability::OdooWriteRequest],
     )
     .await;
-    f.core.set_mode(&f.a, WriteMode::Approval).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let preview = f
         .core
         .run_tool(
@@ -1469,7 +1545,10 @@ async fn dry_run_previews_detached_writes_wait_and_read_back_returns_records() {
     assert_eq!(done[0]["status"], "rejected");
     assert_eq!(done[0]["error"]["code"], "approval_rejected");
 
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let back = f
         .core
         .run_tool(
@@ -1538,7 +1617,10 @@ async fn paths_read_back_and_onchange_respect_block_and_field_rules() {
         json!({"env":"A","model":"nest.order","format":"json","fields":["partner_id.country_id.code"]})).await.unwrap_err();
     assert_eq!(blocked.code, "forbidden");
     // read_back is a read: the written but protected field comes back redacted.
-    f.core.set_mode(&f.a, WriteMode::Permanent).await.unwrap();
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     let back = run(&writer, "write",
         json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"Nuevo"},"read_back":true,"format":"json"})).await.unwrap();
     assert_eq!(back.data[0]["name"], "[REDACTED]");
@@ -1635,5 +1717,5 @@ async fn onchange_runs_as_a_read_with_the_signature_of_the_odoo_version() {
         .run_tool(&reader, "onchange", json!({"env":"A","model":"sale.order"}))
         .await
         .unwrap_err();
-    assert_eq!(error.code, "invalid_arguments");
+    assert_eq!(error.code.as_str(), "invalid_arguments");
 }

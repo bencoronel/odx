@@ -1,18 +1,4 @@
-mod support;
-use odx_core::{EnvironmentDraft, Protocol};
-use serde_json::json;
-
-fn draft(name: &str, url: &str, secret: &str) -> EnvironmentDraft {
-    EnvironmentDraft {
-        name: name.into(),
-        url: url.into(),
-        database: "base-a".into(),
-        login: "fixture-user".into(),
-        protocol: Protocol::LegacyJsonrpc,
-        context: json!({}),
-        secret: secret.into(),
-    }
-}
+use crate::support;
 
 #[tokio::test]
 async fn health_check_reports_reachability_and_credentials_without_leaking_secrets() {
@@ -23,15 +9,23 @@ async fn health_check_reports_reachability_and_credentials_without_leaking_secre
     drop(closed);
     let core = support::unlocked_core(&tmp).await;
     let ok = core
-        .save_environment(draft("Ok", &sim.url, "fixture-secret"))
+        .save_environment(support::draft_with_secret("Ok", &sim.url, "fixture-secret"))
         .await
         .unwrap();
     let bad = core
-        .save_environment(draft("Bad", &sim.url, "wrong-fixture-secret"))
+        .save_environment(support::draft_with_secret(
+            "Bad",
+            &sim.url,
+            "wrong-fixture-secret",
+        ))
         .await
         .unwrap();
     let down = core
-        .save_environment(draft("Down", &closed_url, "fixture-secret"))
+        .save_environment(support::draft_with_secret(
+            "Down",
+            &closed_url,
+            "fixture-secret",
+        ))
         .await
         .unwrap();
 
@@ -65,7 +59,11 @@ async fn health_check_reports_reachability_and_credentials_without_leaking_secre
         axum::serve(busy, app).await.unwrap();
     });
     let unavailable = core
-        .save_environment(draft("Busy", &busy_url, "fixture-secret"))
+        .save_environment(support::draft_with_secret(
+            "Busy",
+            &busy_url,
+            "fixture-secret",
+        ))
         .await
         .unwrap();
     let report = core.check_environment(&unavailable.id).await.unwrap();
@@ -100,12 +98,20 @@ async fn draft_check_and_database_list_persist_nothing() {
     );
     assert!(xml_only.requests.lock().unwrap()[0].contains("<methodName>list</methodName>"));
     let report = core
-        .check_draft(draft("Draft", &sim.url, "fixture-secret"))
+        .check_draft(support::draft_with_secret(
+            "Draft",
+            &sim.url,
+            "fixture-secret",
+        ))
         .await
         .unwrap();
     assert_eq!(report.status, "ok");
     let report = core
-        .check_draft(draft("Draft", &sim.url, "wrong-fixture-secret"))
+        .check_draft(support::draft_with_secret(
+            "Draft",
+            &sim.url,
+            "wrong-fixture-secret",
+        ))
         .await
         .unwrap();
     assert_eq!(report.status, "auth_failed");
@@ -119,7 +125,11 @@ async fn tags_are_normalized_and_persisted() {
     let sim = support::simulator().await;
     let core = support::unlocked_core(&tmp).await;
     let env = core
-        .save_environment(draft("Tagged", &sim.url, "fixture-secret"))
+        .save_environment(support::draft_with_secret(
+            "Tagged",
+            &sim.url,
+            "fixture-secret",
+        ))
         .await
         .unwrap();
     let tags = [" Cliente A ", "prod", "cliente a", ""].map(String::from);
@@ -141,7 +151,7 @@ async fn tags_are_normalized_and_persisted() {
     );
     // Connection edits keep tags.
     let updated = core
-        .update_environment(&env.id, draft("Renamed", &sim.url, ""))
+        .update_environment(&env.id, support::draft_with_secret("Renamed", &sim.url, ""))
         .await
         .unwrap();
     assert_eq!(updated.tags, ["Cliente A", "prod"]);

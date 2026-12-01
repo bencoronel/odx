@@ -1,11 +1,9 @@
 //! Limits: 16/4 upstream slots, 64/16 queues with 10 s deadlines, I/O sizes and connection/operation timeouts. Core cases use run_tool against simulated Odoo.
-mod flow;
-mod support;
+use crate::{flow, support};
 use odx_core::{
-    Capability, ClientIdentity, ClientScope, Core, EnvironmentDraft, Format, Outcome, Protocol,
-    ToolError, ToolOutput, WriteMode,
+    Capability, ClientIdentity, ClientScope, Core, EnvironmentDraft, Format, Limits, Outcome,
+    Protocol, ToolError, ToolOutput, WriteMode,
     error::OdxError,
-    limits::Limits,
     output::{self, MAX_OUTPUT},
     transports::http,
 };
@@ -182,7 +180,7 @@ async fn settle() {
 fn capacity(result: Result<ToolOutput, ToolError>) {
     let err = result.expect_err("expected capacity_exceeded");
     assert_eq!(
-        (err.code, err.outcome, err.http_status()),
+        (err.code.as_str(), err.outcome, err.http_status()),
         ("capacity_exceeded", Outcome::NotSent, 429)
     );
 }
@@ -262,7 +260,7 @@ async fn global_cap_16_and_queue_64_reject_the_next_without_upstream_calls() {
 async fn reads_proceed_while_approvals_are_pending_without_upstream_slots() {
     let f = fixture(1).await;
     f.core
-        .set_mode(&f.envs[0], WriteMode::Approval)
+        .set_write_mode(&f.envs[0], WriteMode::Approval, None)
         .await
         .unwrap();
     let write = |n: usize| json!({"env":"E0","model":"res.partner","ids":[1],"values":{"name":format!("w{n}")}});
@@ -336,7 +334,7 @@ async fn silent_operation_ends_at_60s_with_upstream_timeout() {
     let elapsed = started.elapsed();
     tokio::time::resume();
     assert_eq!(
-        (err.code, err.outcome),
+        (err.code.as_str(), err.outcome),
         ("upstream_timeout", Outcome::Failed)
     );
     assert!(
@@ -364,7 +362,7 @@ async fn connection_attempt_ends_at_5s() {
         .unwrap_err();
     let elapsed = started.elapsed();
     assert_eq!(
-        (err.code, err.outcome),
+        (err.code.as_str(), err.outcome),
         ("upstream_timeout", Outcome::Failed)
     );
     assert!(
@@ -406,7 +404,7 @@ async fn argument_bounds_are_checked_before_any_upstream_call() {
     ] {
         let err = f.core.run_tool(&f.client, tool, args).await.unwrap_err();
         assert_eq!(
-            (err.code, err.outcome),
+            (err.code.as_str(), err.outcome),
             ("invalid_arguments", Outcome::NotSent)
         );
     }
@@ -493,7 +491,10 @@ async fn output_is_cut_by_whole_rows_at_256_kib_and_marked() {
     assert_eq!(rendered.text.len() * 2 + 6, MAX_OUTPUT);
     assert!(kept.meta.get("truncated").is_none());
     let err = output::fit(sized(exact + 1)).unwrap_err();
-    assert_eq!((err.code, err.http_status()), ("output_too_large", 413));
+    assert_eq!(
+        (err.code.as_str(), err.http_status()),
+        ("output_too_large", 413)
+    );
 }
 
 #[tokio::test]
@@ -509,7 +510,10 @@ async fn upstream_response_over_16_mib_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(err.outcome, Outcome::Failed);
-    assert_eq!((err.code, err.http_status()), ("output_too_large", 413));
+    assert_eq!(
+        (err.code.as_str(), err.http_status()),
+        ("output_too_large", 413)
+    );
     assert!(err.message.contains("16 MiB"), "{}", err.message);
 }
 
@@ -578,7 +582,7 @@ async fn approve_after(f: &Fixture, wait: Duration) {
 async fn mutation_meta_reports_upstream_metrics_and_separates_approval_wait() {
     let f = fixture(1).await;
     f.core
-        .set_mode(&f.envs[0], WriteMode::Approval)
+        .set_write_mode(&f.envs[0], WriteMode::Approval, None)
         .await
         .unwrap();
     let human = Duration::from_millis(300);
@@ -638,7 +642,7 @@ async fn mutation_meta_reports_upstream_metrics_and_separates_approval_wait() {
         );
     }
     f.core
-        .set_mode(&f.envs[0], WriteMode::Permanent)
+        .set_write_mode(&f.envs[0], WriteMode::Permanent, None)
         .await
         .unwrap();
     for (round, tool, args) in [
@@ -709,7 +713,7 @@ async fn timeout_setting_shortens_the_operation_deadline_without_restart() {
     let elapsed = started.elapsed();
     tokio::time::resume();
     assert_eq!(
-        (err.code, err.outcome),
+        (err.code.as_str(), err.outcome),
         ("upstream_timeout", Outcome::Failed)
     );
     assert!(
@@ -776,7 +780,7 @@ async fn a_write_waiting_for_a_slot_does_not_log_in_after_lock() {
         .await
         .unwrap();
     f.core
-        .set_mode(&f.envs[0], WriteMode::Permanent)
+        .set_write_mode(&f.envs[0], WriteMode::Permanent, None)
         .await
         .unwrap();
     f.sim.counts.hold_database("db-0");

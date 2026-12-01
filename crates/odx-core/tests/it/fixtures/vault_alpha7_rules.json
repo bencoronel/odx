@@ -1,0 +1,356 @@
+{
+  "environments": [
+    {
+      "id": "env-a",
+      "name": "a",
+      "url": "http://localhost:1",
+      "database": "db",
+      "login": "u",
+      "protocol": "legacy_jsonrpc",
+      "context": {
+        "lang": "es_ES"
+      },
+      "write_mode": "approval",
+      "revision": 3,
+      "secret": "s"
+    },
+    {
+      "id": "env-b",
+      "name": "b",
+      "url": "http://localhost:1",
+      "database": "db",
+      "login": "u",
+      "protocol": "legacy_jsonrpc",
+      "context": {
+        "lang": "es_ES"
+      },
+      "write_mode": "approval",
+      "revision": 3,
+      "secret": "s"
+    }
+  ],
+  "global_context": {},
+  "rules": [
+    {
+      "id": "a7-method",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "write",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 2,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "a7-fields",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "write",
+      "kind": "fields",
+      "fields": [
+        "email",
+        "name"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 3,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "a7-values",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "create",
+      "kind": "values",
+      "values": {
+        "name": "x"
+      },
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 4,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "a7-expired",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "write",
+      "kind": "fields",
+      "fields": [
+        "name"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": "2026-01-20T00:00:00Z",
+      "revision": 5,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "a7-env-b",
+      "environment_id": "env-b",
+      "model": "product.product",
+      "method": "write",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 6,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "a7-unlink",
+      "environment_id": "env-a",
+      "model": "res.partner.category",
+      "method": "unlink",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 7,
+      "created_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "id": "c-approve-global",
+      "environment_id": "env-a",
+      "model": "res.country",
+      "method": "write",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 8,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "approve",
+      "scope": {
+        "kind": "global"
+      },
+      "name": "g"
+    },
+    {
+      "id": "c-approve-all",
+      "environment_id": "env-a",
+      "model": "res.country",
+      "method": "all",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 9,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "approve"
+    },
+    {
+      "id": "c-block-model",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "all",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 10,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-read-method",
+      "environment_id": "env-a",
+      "model": "res.users",
+      "method": "read",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 11,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-global-fields",
+      "environment_id": "env-a",
+      "model": "sale.order",
+      "method": "all",
+      "kind": "fields",
+      "fields": [
+        "password",
+        "token"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 12,
+      "created_at": "2026-01-15T10:00:00Z",
+      "scope": {
+        "kind": "global"
+      },
+      "action": "block"
+    },
+    {
+      "id": "c-block-fields-null",
+      "environment_id": "env-a",
+      "model": "res.company",
+      "method": "all",
+      "kind": "fields",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 13,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-fields-empty",
+      "environment_id": "env-a",
+      "model": "res.bank",
+      "method": "all",
+      "kind": "fields",
+      "fields": [],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 14,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-write-fields",
+      "environment_id": "env-b",
+      "model": "product.product",
+      "method": "write",
+      "kind": "fields",
+      "fields": [
+        "list_price"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 15,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-unlink",
+      "environment_id": "env-a",
+      "model": "res.partner.category",
+      "method": "unlink",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 16,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "c-block-expired",
+      "environment_id": "env-a",
+      "model": "res.users",
+      "method": "all",
+      "kind": "method",
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": "2026-01-20T00:00:00Z",
+      "revision": 17,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "block"
+    },
+    {
+      "id": "d-approve-dual",
+      "environment_id": "env-a",
+      "model": "res.partner",
+      "method": "write",
+      "kind": "fields",
+      "fields": [
+        "name"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 18,
+      "created_at": "2026-01-15T10:00:00Z",
+      "action": "approve",
+      "operations": [
+        "write"
+      ],
+      "model_selector": {
+        "kind": "exact",
+        "value": "res.partner"
+      },
+      "field_selectors": [
+        {
+          "kind": "exact",
+          "value": "name"
+        }
+      ]
+    },
+    {
+      "id": "d-block-regex",
+      "environment_id": "env-a",
+      "model": "",
+      "method": "all",
+      "kind": "fields",
+      "fields": [
+        "secret"
+      ],
+      "context": {
+        "lang": "es_ES"
+      },
+      "max_records": 5,
+      "expires_at": null,
+      "revision": 19,
+      "created_at": "2026-01-15T10:00:00Z",
+      "operations": [
+        "read"
+      ],
+      "model_selector": {
+        "kind": "regex",
+        "pattern": "^res\\.(users|bank)$"
+      },
+      "field_selectors": [
+        {
+          "kind": "regex",
+          "pattern": "(?i)pass"
+        }
+      ],
+      "action": "block"
+    }
+  ]
+}

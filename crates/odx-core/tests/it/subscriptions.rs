@@ -1,5 +1,5 @@
 //! subscriptions/listen has a separate per-connection cap; capability changes trigger notifications/tools/list_changed.
-mod support;
+use crate::support;
 use odx_core::{
     Capability::{OdooRead, OdooWriteRequest},
     Core, WriteMode,
@@ -52,7 +52,9 @@ async fn listen_is_capped_apart_from_calls_and_notifies_only_changed_lists() {
         .save_environment(support::draft("A", &sim.url))
         .await
         .unwrap();
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let writer = core
         .create_client(
             "escritor",

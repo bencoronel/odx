@@ -1,20 +1,10 @@
-mod flow;
-mod support;
-use odx_core::{ActivityFilter, Capability, Core, EnvironmentDraft, Protocol, WriteMode};
+use crate::{flow, support};
+use odx_core::{ActivityFilter, Capability, Core, WriteMode};
 use serde_json::json;
 use std::sync::Arc;
 
-fn draft(name: &str) -> EnvironmentDraft {
-    EnvironmentDraft {
-        name: name.into(),
-        url: "http://127.0.0.1:9".into(),
-        database: "base".into(),
-        login: "fixture-user".into(),
-        protocol: Protocol::LegacyJsonrpc,
-        context: json!({}),
-        secret: "fixture-secret".into(),
-    }
-}
+/// Nothing listens here: these tests never reach an Odoo.
+const URL: &str = "http://127.0.0.1:9";
 
 /// What an authenticated client may do: the capability in a granted environment.
 fn allows(
@@ -35,8 +25,14 @@ async fn client_tokens_are_shown_once_replaceable_revocable_and_bound_to_environ
     let path = tmp.path().join("vault.sqlite3");
     let core = Core::new(&path).unwrap();
     core.create("fictional master password").await.unwrap();
-    let a = core.save_environment(draft("A")).await.unwrap();
-    let b = core.save_environment(draft("B")).await.unwrap();
+    let a = core
+        .save_environment(support::draft("A", URL))
+        .await
+        .unwrap();
+    let b = core
+        .save_environment(support::draft("B", URL))
+        .await
+        .unwrap();
 
     // Grant validation.
     assert!(
@@ -125,7 +121,10 @@ async fn client_tokens_are_shown_once_replaceable_revocable_and_bound_to_environ
 
     // Deleting an environment removes grants; recreation does not inherit them.
     core.delete_environment(&a.id, true).await.unwrap();
-    let a2 = core.save_environment(draft("A")).await.unwrap();
+    let a2 = core
+        .save_environment(support::draft("A", URL))
+        .await
+        .unwrap();
     let identity = core.authenticate_client(&replaced.token).await.unwrap();
     assert!(identity.environment_ids.is_empty());
     assert!(!allows(&identity, &a2.id, Capability::OdooRead));
@@ -158,7 +157,10 @@ async fn local_stdio_profile_is_permanent_and_preserves_edited_permissions_on_un
     assert!(local.capabilities.contains(&Capability::OdooWriteRequest));
     assert!(core.revoke_client(&local.id).await.is_err());
     assert!(core.replace_client_token(&local.id).await.is_err());
-    let env = core.save_environment(draft("A")).await.unwrap();
+    let env = core
+        .save_environment(support::draft("A", URL))
+        .await
+        .unwrap();
     assert!(
         core.update_client(
             &local.id,
@@ -196,7 +198,10 @@ async fn all_environments_scope_includes_environments_created_later() {
     use odx_core::ClientScope;
     let tmp = tempfile::tempdir().unwrap();
     let core = support::unlocked_core(&tmp).await;
-    let a = core.save_environment(draft("A")).await.unwrap();
+    let a = core
+        .save_environment(support::draft("A", URL))
+        .await
+        .unwrap();
     let all = core
         .create_client("all", ClientScope::All, vec![Capability::OdooRead])
         .await
@@ -217,7 +222,9 @@ async fn all_environments_scope_includes_environments_created_later() {
             .map(|e| e["name"].as_str().unwrap().to_string())
             .collect::<Vec<_>>()
     };
-    core.save_environment(draft("B")).await.unwrap();
+    core.save_environment(support::draft("B", URL))
+        .await
+        .unwrap();
     assert_eq!(
         names(core.run_tool(&all_id, "envs", json!({})).await.unwrap()),
         ["A", "B"]
@@ -248,8 +255,13 @@ async fn editing_a_client_changes_scope_and_capabilities_without_new_token() {
     use odx_core::ClientScope;
     let tmp = tempfile::tempdir().unwrap();
     let core = support::unlocked_core(&tmp).await;
-    let a = core.save_environment(draft("A")).await.unwrap();
-    core.save_environment(draft("B")).await.unwrap();
+    let a = core
+        .save_environment(support::draft("A", URL))
+        .await
+        .unwrap();
+    core.save_environment(support::draft("B", URL))
+        .await
+        .unwrap();
     let issued = core
         .create_client("agente", ClientScope::All, vec![Capability::OdooRead])
         .await
@@ -317,11 +329,13 @@ async fn replacing_a_token_revokes_only_that_clients_pending_requests() {
     let sim = support::simulator().await;
     let core = Arc::new(Core::new(tmp.path().join("vault.sqlite3")).unwrap());
     core.create("fictional master password").await.unwrap();
-    let mut env = draft("A");
+    let mut env = support::draft("A", URL);
     env.url = sim.url.clone();
     env.database = "base-a".into();
     let a = core.save_environment(env).await.unwrap();
-    core.set_mode(&a.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&a.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let caps = vec![Capability::OdooRead, Capability::OdooWriteRequest];
     let issued = core
         .create_client("rotado", vec![a.id.clone()], caps.clone())

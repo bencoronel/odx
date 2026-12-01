@@ -1,5 +1,4 @@
-mod flow;
-mod support;
+use crate::{flow, support};
 use odx_core::{ActivityFilter, Capability, EnvironmentDraft, Protocol, WriteMode};
 use serde_json::json;
 
@@ -38,7 +37,9 @@ async fn activity_spans_sessions_names_clients_and_filters_without_secrets() {
         "locked vault prevents queries"
     );
     core.unlock("fictional master password").await.unwrap();
-    core.set_mode(&env.id, WriteMode::Permanent).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
     core.run_tool(
         &client,
         "write",
@@ -189,7 +190,9 @@ async fn concurrent_calls_and_approval_transitions_keep_one_row_per_request() {
         "identical concurrent calls remain separate"
     );
     assert!(page.events.iter().all(|e| e.outcome == "succeeded"));
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     for decision in ["succeeded", "rejected", "cancelled"] {
         let (call, pending) = flow::queue(
             &core,

@@ -1,6 +1,5 @@
 //! Settings: core validation, encrypted persistence and live application. Fixed limits are not settings.
-mod flow;
-mod support;
+use crate::{flow, support};
 use odx_core::{Core, Settings, WriteMode, error::OdxError};
 use serde_json::json;
 
@@ -102,7 +101,9 @@ async fn approval_expiry_setting_applies_to_new_requests_only() {
         .save_environment(support::draft("A", &sim.url))
         .await
         .unwrap();
-    core.set_mode(&env.id, WriteMode::Approval).await.unwrap();
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
     let client = flow::client(&core).await;
     let write = || json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"fictional"}});
     let (first_call, first) = flow::queue(&core, &client, "write", write()).await;

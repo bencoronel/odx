@@ -1,4 +1,5 @@
 //! Ignore system proxy variables. Isolate this test in its own binary because it mutates process environment.
+#[path = "support/mod.rs"]
 mod support;
 use odx_core::{EnvironmentDraft, Protocol, proxy::ProxyInput};
 use serde_json::json;

@@ -1,7 +1,7 @@
 use chrono::Utc;
 use odx_core::{
+    Vault,
     audit::{AuditEvent, AuditLog},
-    vault::Vault,
 };
 use std::collections::HashMap;
 

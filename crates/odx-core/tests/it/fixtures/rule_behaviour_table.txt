@@ -1,0 +1,957 @@
+a7-method | write_name | rule:a7-method@2 matches=true inference=false read_model=false any_field=false
+a7-method | write_email_name | rule:a7-method@2 matches=true inference=false read_model=false any_field=false
+a7-method | write_phone | rule:a7-method@2 matches=true inference=false read_model=false any_field=false
+a7-method | write_command | rule:a7-method@2 matches=true inference=false read_model=false any_field=false
+a7-method | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-method | create_name | individual matches=false inference=false read_model=false any_field=false
+a7-method | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-method | create_dict | individual matches=false inference=false read_model=false any_field=false
+a7-method | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-method | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-method | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-method | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+a7-method | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-method | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-method | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-method | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-method | search_users | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-method | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-method | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-method | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-method | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-method | fields env-a res.partner | 00000000
+a7-method | fields env-b res.partner | 00000000
+a7-method | fields env-a sale.order | 00000000
+a7-method | fields env-b sale.order | 00000000
+a7-method | fields env-a res.company | 00000000
+a7-method | fields env-b res.company | 00000000
+a7-method | fields env-a res.bank | 00000000
+a7-method | fields env-b res.bank | 00000000
+a7-method | fields env-a res.users | 00000000
+a7-method | fields env-b res.users | 00000000
+a7-method | fields env-a product.product | 00000000
+a7-method | fields env-b product.product | 00000000
+a7-fields | write_name | rule:a7-fields@3 matches=true inference=false read_model=false any_field=false
+a7-fields | write_email_name | rule:a7-fields@3 matches=true inference=false read_model=false any_field=false
+a7-fields | write_phone | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_command | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-fields | create_name | individual matches=false inference=false read_model=false any_field=false
+a7-fields | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-fields | create_dict | individual matches=false inference=false read_model=false any_field=false
+a7-fields | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-fields | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-fields | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-fields | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+a7-fields | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-fields | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-fields | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-fields | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_users | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-fields | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-fields | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-fields | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-fields | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-fields | fields env-a res.partner | 00000000
+a7-fields | fields env-b res.partner | 00000000
+a7-fields | fields env-a sale.order | 00000000
+a7-fields | fields env-b sale.order | 00000000
+a7-fields | fields env-a res.company | 00000000
+a7-fields | fields env-b res.company | 00000000
+a7-fields | fields env-a res.bank | 00000000
+a7-fields | fields env-b res.bank | 00000000
+a7-fields | fields env-a res.users | 00000000
+a7-fields | fields env-b res.users | 00000000
+a7-fields | fields env-a product.product | 00000000
+a7-fields | fields env-b product.product | 00000000
+a7-values | write_name | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_email_name | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_phone | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_command | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-values | create_name | rule:a7-values@4 matches=true inference=false read_model=false any_field=false
+a7-values | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-values | create_dict | rule:a7-values@4 matches=true inference=false read_model=false any_field=false
+a7-values | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-values | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-values | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-values | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+a7-values | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-values | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-values | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-values | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-values | search_users | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-values | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-values | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-values | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-values | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-values | fields env-a res.partner | 00000000
+a7-values | fields env-b res.partner | 00000000
+a7-values | fields env-a sale.order | 00000000
+a7-values | fields env-b sale.order | 00000000
+a7-values | fields env-a res.company | 00000000
+a7-values | fields env-b res.company | 00000000
+a7-values | fields env-a res.bank | 00000000
+a7-values | fields env-b res.bank | 00000000
+a7-values | fields env-a res.users | 00000000
+a7-values | fields env-b res.users | 00000000
+a7-values | fields env-a product.product | 00000000
+a7-values | fields env-b product.product | 00000000
+a7-expired | write_name | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_email_name | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_phone | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_command | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-expired | create_name | individual matches=false inference=false read_model=false any_field=false
+a7-expired | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-expired | create_dict | individual matches=false inference=false read_model=false any_field=false
+a7-expired | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-expired | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-expired | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-expired | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+a7-expired | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-expired | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-expired | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-expired | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_users | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-expired | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-expired | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-expired | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-expired | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-expired | fields env-a res.partner | 00000000
+a7-expired | fields env-b res.partner | 00000000
+a7-expired | fields env-a sale.order | 00000000
+a7-expired | fields env-b sale.order | 00000000
+a7-expired | fields env-a res.company | 00000000
+a7-expired | fields env-b res.company | 00000000
+a7-expired | fields env-a res.bank | 00000000
+a7-expired | fields env-b res.bank | 00000000
+a7-expired | fields env-a res.users | 00000000
+a7-expired | fields env-b res.users | 00000000
+a7-expired | fields env-a product.product | 00000000
+a7-expired | fields env-b product.product | 00000000
+a7-env-b | write_name | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_email_name | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_phone | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_command | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | create_name | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | create_dict | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | write_list_price_b | rule:a7-env-b@6 matches=true inference=false read_model=false any_field=false
+a7-env-b | write_product_name_b | rule:a7-env-b@6 matches=true inference=false read_model=false any_field=false
+a7-env-b | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-env-b | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-env-b | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-env-b | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_users | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-env-b | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-env-b | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-env-b | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-env-b | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-env-b | fields env-a res.partner | 00000000
+a7-env-b | fields env-b res.partner | 00000000
+a7-env-b | fields env-a sale.order | 00000000
+a7-env-b | fields env-b sale.order | 00000000
+a7-env-b | fields env-a res.company | 00000000
+a7-env-b | fields env-b res.company | 00000000
+a7-env-b | fields env-a res.bank | 00000000
+a7-env-b | fields env-b res.bank | 00000000
+a7-env-b | fields env-a res.users | 00000000
+a7-env-b | fields env-b res.users | 00000000
+a7-env-b | fields env-a product.product | 00000000
+a7-env-b | fields env-b product.product | 00000000
+a7-unlink | write_name | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_email_name | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_phone | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_command | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_no_context | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_other_context | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | create_name | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | create_other | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | create_dict | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | unlink_category | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_category | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_country | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | create_country | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | action_confirm | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_order_password | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_order_name | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+a7-unlink | read_partner_name | free matches=false inference=false read_model=false any_field=false
+a7-unlink | read_partner_password | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_partner | free matches=false inference=false read_model=false any_field=false
+a7-unlink | read_users_name | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_users | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_company | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_bank | free matches=false inference=false read_model=false any_field=false
+a7-unlink | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+a7-unlink | read_order_relational | free matches=false inference=false read_model=false any_field=false
+a7-unlink | read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-unlink | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+a7-unlink | fields env-a res.partner | 00000000
+a7-unlink | fields env-b res.partner | 00000000
+a7-unlink | fields env-a sale.order | 00000000
+a7-unlink | fields env-b sale.order | 00000000
+a7-unlink | fields env-a res.company | 00000000
+a7-unlink | fields env-b res.company | 00000000
+a7-unlink | fields env-a res.bank | 00000000
+a7-unlink | fields env-b res.bank | 00000000
+a7-unlink | fields env-a res.users | 00000000
+a7-unlink | fields env-b res.users | 00000000
+a7-unlink | fields env-a product.product | 00000000
+a7-unlink | fields env-b product.product | 00000000
+c-approve-global | write_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_command | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | create_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | create_other | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_category | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_country | rule:c-approve-global@8 matches=true inference=false read_model=false any_field=false
+c-approve-global | create_country | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-global | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-approve-global | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-approve-global | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_users | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-approve-global | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-approve-global | read_order_relational | free matches=false inference=false read_model=false any_field=false
+c-approve-global | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-approve-global | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-approve-global | fields env-a res.partner | 00000000
+c-approve-global | fields env-b res.partner | 00000000
+c-approve-global | fields env-a sale.order | 00000000
+c-approve-global | fields env-b sale.order | 00000000
+c-approve-global | fields env-a res.company | 00000000
+c-approve-global | fields env-b res.company | 00000000
+c-approve-global | fields env-a res.bank | 00000000
+c-approve-global | fields env-b res.bank | 00000000
+c-approve-global | fields env-a res.users | 00000000
+c-approve-global | fields env-b res.users | 00000000
+c-approve-global | fields env-a product.product | 00000000
+c-approve-global | fields env-b product.product | 00000000
+c-approve-all | write_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_command | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | create_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | create_other | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_category | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_country | rule:c-approve-all@9 matches=true inference=false read_model=false any_field=false
+c-approve-all | create_country | rule:c-approve-all@9 matches=true inference=false read_model=false any_field=false
+c-approve-all | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-approve-all | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-approve-all | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-approve-all | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_users | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-approve-all | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-approve-all | read_order_relational | free matches=false inference=false read_model=false any_field=false
+c-approve-all | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-approve-all | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-approve-all | fields env-a res.partner | 00000000
+c-approve-all | fields env-b res.partner | 00000000
+c-approve-all | fields env-a sale.order | 00000000
+c-approve-all | fields env-b sale.order | 00000000
+c-approve-all | fields env-a res.company | 00000000
+c-approve-all | fields env-b res.company | 00000000
+c-approve-all | fields env-a res.bank | 00000000
+c-approve-all | fields env-b res.bank | 00000000
+c-approve-all | fields env-a res.users | 00000000
+c-approve-all | fields env-b res.users | 00000000
+c-approve-all | fields env-a product.product | 00000000
+c-approve-all | fields env-b product.product | 00000000
+c-block-model | write_name | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_email_name | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_phone | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_command | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_6_ids | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_no_context | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_other_context | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | write_relational_delete | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | create_name | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | create_other | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | create_dict | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | unlink_partner | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-model | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-model | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-model | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-model | read_partner_name | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | read_partner_password | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | search_read_partner | blocked:c-block-model matches=false inference=false read_model=true any_field=false
+c-block-model | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-model | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-model | read_order_relational | blocked:c-block-model matches=false inference=false read_model=false any_field=false
+c-block-model | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-model | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-model | fields env-a res.partner | 00000000
+c-block-model | fields env-b res.partner | 00000000
+c-block-model | fields env-a sale.order | 00000000
+c-block-model | fields env-b sale.order | 00000000
+c-block-model | fields env-a res.company | 00000000
+c-block-model | fields env-b res.company | 00000000
+c-block-model | fields env-a res.bank | 00000000
+c-block-model | fields env-b res.bank | 00000000
+c-block-model | fields env-a res.users | 00000000
+c-block-model | fields env-b res.users | 00000000
+c-block-model | fields env-a product.product | 00000000
+c-block-model | fields env-b product.product | 00000000
+c-block-read-method | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_command | blocked:c-block-read-method matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_relational_delete | blocked:c-block-read-method matches=false inference=false read_model=false any_field=false
+c-block-read-method | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-read-method | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | read_users_name | blocked:c-block-read-method matches=false inference=false read_model=true any_field=false
+c-block-read-method | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | read_order_relational | blocked:c-block-read-method matches=false inference=false read_model=false any_field=false
+c-block-read-method | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-read-method | fields env-a res.partner | 00000000
+c-block-read-method | fields env-b res.partner | 00000000
+c-block-read-method | fields env-a sale.order | 00000000
+c-block-read-method | fields env-b sale.order | 00000000
+c-block-read-method | fields env-a res.company | 00000000
+c-block-read-method | fields env-b res.company | 00000000
+c-block-read-method | fields env-a res.bank | 00000000
+c-block-read-method | fields env-b res.bank | 00000000
+c-block-read-method | fields env-a res.users | 00000000
+c-block-read-method | fields env-b res.users | 00000000
+c-block-read-method | fields env-a product.product | 00000000
+c-block-read-method | fields env-b product.product | 00000000
+c-block-global-fields | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_command | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_relational_delete | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=false
+c-block-global-fields | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | action_confirm | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | write_order_password | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | write_order_name | individual matches=false inference=false read_model=false any_field=true
+c-block-global-fields | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-global-fields | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | search_read_order_domain | blocked:c-block-global-fields matches=false inference=true read_model=false any_field=true
+c-block-global-fields | search_read_order_name | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | search_read_order_token | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | search_read_order_all | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | search_read_order_sort | blocked:c-block-global-fields matches=false inference=true read_model=false any_field=true
+c-block-global-fields | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | read_order_relational | blocked:c-block-global-fields matches=false inference=false read_model=false any_field=true
+c-block-global-fields | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-global-fields | fields env-a res.partner | 00000000
+c-block-global-fields | fields env-b res.partner | 00000000
+c-block-global-fields | fields env-a sale.order | 01100001
+c-block-global-fields | fields env-b sale.order | 01100001
+c-block-global-fields | fields env-a res.company | 00000000
+c-block-global-fields | fields env-b res.company | 00000000
+c-block-global-fields | fields env-a res.bank | 00000000
+c-block-global-fields | fields env-b res.bank | 00000000
+c-block-global-fields | fields env-a res.users | 00000000
+c-block-global-fields | fields env-b res.users | 00000000
+c-block-global-fields | fields env-a product.product | 00000000
+c-block-global-fields | fields env-b product.product | 00000000
+c-block-fields-null | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_command | blocked:c-block-fields-null matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_relational_delete | blocked:c-block-fields-null matches=false inference=false read_model=false any_field=false
+c-block-fields-null | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-null | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_company | blocked:c-block-fields-null matches=false inference=false read_model=true any_field=true
+c-block-fields-null | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | read_order_relational | blocked:c-block-fields-null matches=false inference=false read_model=false any_field=false
+c-block-fields-null | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-fields-null | fields env-a res.partner | 00000000
+c-block-fields-null | fields env-b res.partner | 00000000
+c-block-fields-null | fields env-a sale.order | 00000000
+c-block-fields-null | fields env-b sale.order | 00000000
+c-block-fields-null | fields env-a res.company | 11111111
+c-block-fields-null | fields env-b res.company | 00000000
+c-block-fields-null | fields env-a res.bank | 00000000
+c-block-fields-null | fields env-b res.bank | 00000000
+c-block-fields-null | fields env-a res.users | 00000000
+c-block-fields-null | fields env-b res.users | 00000000
+c-block-fields-null | fields env-a product.product | 00000000
+c-block-fields-null | fields env-b product.product | 00000000
+c-block-fields-empty | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_command | blocked:c-block-fields-empty matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_relational_delete | blocked:c-block-fields-empty matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_bank | blocked:c-block-fields-empty matches=false inference=false read_model=true any_field=true
+c-block-fields-empty | fields_get_bank | blocked:c-block-fields-empty matches=false inference=false read_model=false any_field=true
+c-block-fields-empty | read_order_relational | blocked:c-block-fields-empty matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-fields-empty | fields env-a res.partner | 00000000
+c-block-fields-empty | fields env-b res.partner | 00000000
+c-block-fields-empty | fields env-a sale.order | 00000000
+c-block-fields-empty | fields env-b sale.order | 00000000
+c-block-fields-empty | fields env-a res.company | 00000000
+c-block-fields-empty | fields env-b res.company | 00000000
+c-block-fields-empty | fields env-a res.bank | 11111111
+c-block-fields-empty | fields env-b res.bank | 00000000
+c-block-fields-empty | fields env-a res.users | 00000000
+c-block-fields-empty | fields env-b res.users | 00000000
+c-block-fields-empty | fields env-a product.product | 00000000
+c-block-fields-empty | fields env-b product.product | 00000000
+c-block-write-fields | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_command | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | write_list_price_b | blocked:c-block-write-fields matches=false inference=false read_model=false any_field=true
+c-block-write-fields | write_product_name_b | individual matches=false inference=false read_model=false any_field=true
+c-block-write-fields | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-write-fields | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | read_order_relational | free matches=false inference=false read_model=false any_field=false
+c-block-write-fields | read_product_b | free matches=false inference=false read_model=false any_field=true
+c-block-write-fields | search_read_product_b | free matches=false inference=false read_model=false any_field=true
+c-block-write-fields | fields env-a res.partner | 00000000
+c-block-write-fields | fields env-b res.partner | 00000000
+c-block-write-fields | fields env-a sale.order | 00000000
+c-block-write-fields | fields env-b sale.order | 00000000
+c-block-write-fields | fields env-a res.company | 00000000
+c-block-write-fields | fields env-b res.company | 00000000
+c-block-write-fields | fields env-a res.bank | 00000000
+c-block-write-fields | fields env-b res.bank | 00000000
+c-block-write-fields | fields env-a res.users | 00000000
+c-block-write-fields | fields env-b res.users | 00000000
+c-block-write-fields | fields env-a product.product | 00000000
+c-block-write-fields | fields env-b product.product | 00000000
+c-block-unlink | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_command | blocked:c-block-unlink matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_relational_delete | blocked:c-block-unlink matches=false inference=false read_model=false any_field=false
+c-block-unlink | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | unlink_category | blocked:c-block-unlink matches=false inference=false read_model=true any_field=false
+c-block-unlink | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-unlink | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | read_order_relational | blocked:c-block-unlink matches=false inference=false read_model=false any_field=false
+c-block-unlink | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-unlink | fields env-a res.partner | 00000000
+c-block-unlink | fields env-b res.partner | 00000000
+c-block-unlink | fields env-a sale.order | 00000000
+c-block-unlink | fields env-b sale.order | 00000000
+c-block-unlink | fields env-a res.company | 00000000
+c-block-unlink | fields env-b res.company | 00000000
+c-block-unlink | fields env-a res.bank | 00000000
+c-block-unlink | fields env-b res.bank | 00000000
+c-block-unlink | fields env-a res.users | 00000000
+c-block-unlink | fields env-b res.users | 00000000
+c-block-unlink | fields env-a product.product | 00000000
+c-block-unlink | fields env-b product.product | 00000000
+c-block-expired | write_name | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_email_name | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_phone | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_command | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_no_context | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_other_context | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | create_name | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | create_other | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | create_dict | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | unlink_category | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_category | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_country | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | create_country | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | action_confirm | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_order_password | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_order_name | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+c-block-expired | read_partner_name | free matches=false inference=false read_model=false any_field=false
+c-block-expired | read_partner_password | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_partner | free matches=false inference=false read_model=false any_field=false
+c-block-expired | read_users_name | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_users | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_company | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_bank | free matches=false inference=false read_model=false any_field=false
+c-block-expired | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+c-block-expired | read_order_relational | free matches=false inference=false read_model=false any_field=false
+c-block-expired | read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-expired | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+c-block-expired | fields env-a res.partner | 00000000
+c-block-expired | fields env-b res.partner | 00000000
+c-block-expired | fields env-a sale.order | 00000000
+c-block-expired | fields env-b sale.order | 00000000
+c-block-expired | fields env-a res.company | 00000000
+c-block-expired | fields env-b res.company | 00000000
+c-block-expired | fields env-a res.bank | 00000000
+c-block-expired | fields env-b res.bank | 00000000
+c-block-expired | fields env-a res.users | 00000000
+c-block-expired | fields env-b res.users | 00000000
+c-block-expired | fields env-a product.product | 00000000
+c-block-expired | fields env-b product.product | 00000000
+d-approve-dual | write_name | rule:d-approve-dual@18 matches=true inference=false read_model=false any_field=false
+d-approve-dual | write_email_name | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_phone | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_command | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_no_context | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_other_context | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | create_name | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | create_other | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | create_dict | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | unlink_category | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_category | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_country | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | create_country | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | action_confirm | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_order_password | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_order_name | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+d-approve-dual | read_partner_name | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | read_partner_password | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_partner | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | read_users_name | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_users | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_company | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_bank | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | fields_get_bank | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | read_order_relational | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | read_product_b | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+d-approve-dual | fields env-a res.partner | 00000000
+d-approve-dual | fields env-b res.partner | 00000000
+d-approve-dual | fields env-a sale.order | 00000000
+d-approve-dual | fields env-b sale.order | 00000000
+d-approve-dual | fields env-a res.company | 00000000
+d-approve-dual | fields env-b res.company | 00000000
+d-approve-dual | fields env-a res.bank | 00000000
+d-approve-dual | fields env-b res.bank | 00000000
+d-approve-dual | fields env-a res.users | 00000000
+d-approve-dual | fields env-b res.users | 00000000
+d-approve-dual | fields env-a product.product | 00000000
+d-approve-dual | fields env-b product.product | 00000000
+d-block-regex | write_name | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_email_name | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_phone | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_command | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_6_ids | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_no_context | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_other_context | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_relational_delete | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | create_name | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | create_other | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | create_dict | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | unlink_partner | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | unlink_category | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_category | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_country | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | create_country | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | action_confirm | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_order_password | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_order_name | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_list_price_a | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_list_price_b | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_product_name_b | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | write_name_env_b | individual matches=false inference=false read_model=false any_field=false
+d-block-regex | read_partner_name | free matches=false inference=false read_model=false any_field=false
+d-block-regex | read_partner_password | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_partner | free matches=false inference=false read_model=false any_field=false
+d-block-regex | read_users_name | blocked:d-block-regex matches=false inference=false read_model=false any_field=true
+d-block-regex | search_users | blocked:d-block-regex matches=false inference=false read_model=false any_field=true
+d-block-regex | search_read_order_domain | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_order_name | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_order_token | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_order_all | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_order_sort | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_company | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_bank | blocked:d-block-regex matches=false inference=false read_model=false any_field=true
+d-block-regex | fields_get_bank | blocked:d-block-regex matches=false inference=false read_model=false any_field=true
+d-block-regex | read_order_relational | blocked:d-block-regex matches=false inference=false read_model=false any_field=false
+d-block-regex | read_product_b | free matches=false inference=false read_model=false any_field=false
+d-block-regex | search_read_product_b | free matches=false inference=false read_model=false any_field=false
+d-block-regex | fields env-a res.partner | 00000000
+d-block-regex | fields env-b res.partner | 00000000
+d-block-regex | fields env-a sale.order | 00000000
+d-block-regex | fields env-b sale.order | 00000000
+d-block-regex | fields env-a res.company | 00000000
+d-block-regex | fields env-b res.company | 00000000
+d-block-regex | fields env-a res.bank | 01001011
+d-block-regex | fields env-b res.bank | 00000000
+d-block-regex | fields env-a res.users | 01001011
+d-block-regex | fields env-b res.users | 00000000
+d-block-regex | fields env-a product.product | 00000000
+d-block-regex | fields env-b product.product | 00000000
+ALL | write_name | blocked:c-block-model
+ALL | write_email_name | blocked:c-block-model
+ALL | write_phone | blocked:c-block-model
+ALL | write_command | blocked:c-block-model
+ALL | write_6_ids | blocked:c-block-model
+ALL | write_no_context | blocked:c-block-model
+ALL | write_other_context | blocked:c-block-model
+ALL | write_relational_delete | blocked:c-block-model
+ALL | create_name | blocked:c-block-model
+ALL | create_other | blocked:c-block-model
+ALL | create_dict | blocked:c-block-model
+ALL | unlink_partner | blocked:c-block-model
+ALL | unlink_category | blocked:c-block-unlink
+ALL | write_category | individual
+ALL | write_country | rule:c-approve-global@8
+ALL | create_country | rule:c-approve-all@9
+ALL | action_confirm | blocked:c-block-global-fields
+ALL | write_order_password | blocked:c-block-global-fields
+ALL | write_order_name | individual
+ALL | write_list_price_a | individual
+ALL | write_list_price_b | blocked:c-block-write-fields
+ALL | write_product_name_b | rule:a7-env-b@6
+ALL | write_name_env_b | individual
+ALL | read_partner_name | blocked:c-block-model
+ALL | read_partner_password | blocked:c-block-model
+ALL | search_read_partner | blocked:c-block-model
+ALL | read_users_name | blocked:c-block-read-method
+ALL | search_users | blocked:d-block-regex
+ALL | search_read_order_domain | blocked:c-block-global-fields
+ALL | search_read_order_name | blocked:c-block-global-fields
+ALL | search_read_order_token | blocked:c-block-global-fields
+ALL | search_read_order_all | blocked:c-block-global-fields
+ALL | search_read_order_sort | blocked:c-block-global-fields
+ALL | search_read_company | blocked:c-block-fields-null
+ALL | search_read_bank | blocked:c-block-fields-empty
+ALL | fields_get_bank | blocked:c-block-fields-empty
+ALL | read_order_relational | blocked:c-block-model
+ALL | read_product_b | free
+ALL | search_read_product_b | free
