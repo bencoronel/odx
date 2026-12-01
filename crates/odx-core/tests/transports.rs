@@ -1054,3 +1054,45 @@ async fn oversized_echo_is_bounded_and_the_connection_keeps_answering() {
     send(&mut stdin, r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#).await;
     assert_eq!(next(&mut out).await["id"], 2);
 }
+
+#[tokio::test]
+async fn the_json_setting_makes_json_the_default_for_calls_without_format() {
+    let app = app().await;
+    let (mut stdin, mut out, _task) = connect(&app).await;
+    let search = |id: u32, format: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{{META},"name":"search_count","arguments":{{"env":"A","model":"res.partner"{format}}}}}}}"#
+        )
+    };
+    send(&mut stdin, &search(1, "")).await;
+    let compact = next(&mut out).await;
+    assert!(compact["result"].get("structuredContent").is_none());
+    app.core.set_mcp_json(true).await.unwrap();
+    send(&mut stdin, &search(2, "")).await;
+    let json = next(&mut out).await;
+    assert_eq!(json["result"]["structuredContent"]["data"], 5);
+    // An explicit format still wins.
+    send(&mut stdin, &search(3, r#","format":"compact""#)).await;
+    assert!(
+        next(&mut out).await["result"]
+            .get("structuredContent")
+            .is_none()
+    );
+    // Errors carry the structured envelope too.
+    app.sim.counts.fail_next_execute("boom");
+    send(&mut stdin, &search(4, "")).await;
+    let error = next(&mut out).await;
+    assert_eq!(error["result"]["isError"], true);
+    // The text is the same JSON envelope, for clients that read only the text.
+    let text: Value =
+        serde_json::from_str(error["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text["error"]["retryable"], false);
+    assert_eq!(
+        text["error"]["details"]["exception"],
+        "odoo.exceptions.AccessError"
+    );
+    assert_eq!(
+        error["result"]["structuredContent"]["error"]["details"]["kind"],
+        "access"
+    );
+}

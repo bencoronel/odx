@@ -20,7 +20,7 @@ use tokio::{
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 /// Revision negotiated by `initialize`; the server answers with it whatever the client requested.
 pub const LEGACY_PROTOCOL_VERSION: &str = "2025-06-18";
-const INSTRUCTIONS: &str = "Odx provides named Odoo environments. Start with envs. Writes follow each environment's mode and may await human approval; deletes always require approval.";
+const INSTRUCTIONS: &str = "Odx provides named Odoo environments. Start with envs. Writes follow each environment's mode and may await human approval; deletes always require approval. In meta, upstream_ms is the whole call as Odx handled it; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once.";
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
@@ -409,6 +409,16 @@ impl McpConnection {
         let registry = self.inflight.clone();
         let task_key = key.clone();
         let task = tokio::spawn(async move {
+            let mut arguments = arguments;
+            // The desktop setting makes JSON the default for calls that leave format out.
+            if arguments.get("format").is_none()
+                && crate::tools::catalog::SCHEMA["$defs"][name.as_str()]["properties"]
+                    .get("format")
+                    .is_some()
+                && core.mcp_json().await.unwrap_or(false)
+            {
+                arguments["format"] = json!("json");
+            }
             let reply = match core
                 .run_tool(&identity, &name, arguments.clone())
                 .await
@@ -456,12 +466,21 @@ fn call_error(
     arguments: &Value,
     err: &ToolError,
 ) -> Value {
+    // In JSON format the text is the envelope too: clients that only read the text (Code Mode scripts) get the
+    // same code, details and retryable as structuredContent.
+    let json = arguments.get("format") == Some(&json!("json"));
+    let envelope = err.envelope("mcp");
+    let text = if json {
+        envelope.to_string()
+    } else {
+        err.compact()
+    };
     let mut body = json!({
-        "content": [{"type": "text", "text": err.compact()}],
+        "content": [{"type": "text", "text": text}],
         "isError": true,
     });
-    if arguments.get("format") == Some(&json!("json")) {
-        body["structuredContent"] = err.envelope("mcp");
+    if json {
+        body["structuredContent"] = envelope;
     }
     wrap(id, body)
 }

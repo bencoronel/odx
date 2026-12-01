@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import McpLocalPage from "./McpLocalPage";
 import { ipc, type Client, type ServiceStatus } from "./ipc";
 import { envNamed } from "./test/fixtures";
-vi.mock("./ipc", () => ({ ipc: { agentSetup: vi.fn(), agentInstall: vi.fn(), mcpDisconnect: vi.fn() } }));
+vi.mock("./ipc", () => ({ ipc: { agentSetup: vi.fn(), agentInstall: vi.fn(), mcpDisconnect: vi.fn(), mcpJson: vi.fn(async () => false), setMcpJson: vi.fn(async () => undefined), codeMode: vi.fn(), setCodeMode: vi.fn() } }));
 afterEach(cleanup);
 beforeEach(() => {
   localStorage.clear();
   vi.mocked(ipc.agentSetup).mockResolvedValue("no_cli");
+  vi.mocked(ipc.codeMode).mockReset().mockResolvedValue({ state: "no_cli" });
+  vi.mocked(ipc.mcpJson).mockReset().mockResolvedValue(false);
 });
 const services: ServiceStatus = {
   api: { state: "listening" }, mcp: { state: "listening" },
@@ -169,4 +171,54 @@ it("adds Odx to an installed agent in one click and opens setup when a registrat
   render(<Page clients={[{ ...profile, last_used_at: "2026-10-17T10:00:00Z" }]} />);
   expect(await screen.findByRole("button", { name: "Update" })).toBeTruthy();
   expect(screen.getByText("Claude Code runs Odx from another path.")).toBeTruthy();
+});
+
+it("switches MCP output to JSON by default and rolls back when saving fails", async () => {
+  vi.mocked(ipc.setMcpJson).mockReset().mockResolvedValueOnce(undefined).mockRejectedValueOnce({ code: "app.locked" });
+  render(<Page />);
+  const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: /JSON/ });
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  fireEvent.click(toggle);
+  expect(ipc.setMcpJson).toHaveBeenCalledWith(true);
+  expect(toggle.checked).toBe(true);
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.checked).toBe(true));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+});
+
+it("keeps the agent check in one fixed-height notice from checking to its result", async () => {
+  const pending: ((state: "no_cli") => void)[] = [];
+  vi.mocked(ipc.agentSetup).mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+  render(<Page />);
+  const checking = await screen.findByText("Checking Claude Code…");
+  expect(checking.closest("p")!.className).toContain("min-h-[38px]");
+  await act(async () => pending.forEach((finish) => finish("no_cli")));
+  const result = await screen.findByText(/Claude Code was not found on this computer/);
+  expect(result.closest("p")!.className).toContain("min-h-[38px]");
+});
+
+it("turns Code Mode on in Claude Code together with JSON responses", async () => {
+  vi.mocked(ipc.agentSetup).mockResolvedValue("added");
+  vi.mocked(ipc.codeMode).mockResolvedValue({ state: "off" });
+  vi.mocked(ipc.setCodeMode).mockResolvedValue({ state: "on" });
+  render(<Page />);
+  expect(await screen.findByText("Code Mode is off in Claude Code.")).toBeTruthy();
+  const json = screen.getByRole<HTMLInputElement>("checkbox", { name: /JSON responses by default/ });
+  await waitFor(() => expect(json.disabled).toBe(false));
+  expect(json.checked).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(await screen.findByText("Code Mode is on in Claude Code.")).toBeTruthy();
+  expect(ipc.setCodeMode).toHaveBeenCalledWith(true);
+  expect(json.checked).toBe(true);
+  expect(screen.getByText(/Restart open Claude Code sessions/)).toBeTruthy();
+  // Codex has no Code Mode.
+  fireEvent.click(screen.getByRole("radio", { name: "Codex CLI" }));
+  expect(screen.queryByText(/Code Mode/)).toBeNull();
+});
+
+it("explains why Code Mode cannot be turned on", async () => {
+  vi.mocked(ipc.codeMode).mockResolvedValue({ state: "too_old", version: "2.1.300 (Claude Code)" });
+  render(<Page />);
+  expect(await screen.findByText(/needs Claude Code 2.1.323 or later; this one is 2.1.300/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
 });

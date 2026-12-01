@@ -79,7 +79,11 @@ macro_rules! for_each_command {
             desktop_status,
             desktop_restart,
             settings_get,
-            settings_save
+            settings_save,
+            mcp_json_get,
+            mcp_json_set,
+            code_mode_get,
+            code_mode_set
         }
     };
 }

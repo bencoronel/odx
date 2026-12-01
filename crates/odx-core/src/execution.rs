@@ -243,6 +243,16 @@ impl Core {
         self.sweep_outputs_in_background(settings);
         Ok(())
     }
+    /// Whether MCP calls without a format get JSON.
+    pub async fn mcp_json(&self) -> Result<bool> {
+        Ok(self.inner.lock().await.vault()?.data().mcp_json)
+    }
+    pub async fn set_mcp_json(&self, on: bool) -> Result<()> {
+        self.inner.lock().await.vault_mut()?.update(|data| {
+            data.mcp_json = on;
+            Ok(())
+        })
+    }
     /// Settings with defaults and allowed ranges.
     pub async fn settings(&self) -> Result<SettingsView> {
         let s = self.inner.lock().await;

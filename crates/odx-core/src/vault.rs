@@ -82,6 +82,7 @@ impl Vault {
             default_proxy: None,
             tag_colors: Default::default(),
             clock_floor: None,
+            mcp_json: false,
         };
         // Build in a temporary file and publish atomically to avoid partial databases.
         let temp = path.with_extension("sqlite3.creating");

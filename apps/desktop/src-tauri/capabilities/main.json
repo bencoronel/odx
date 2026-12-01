@@ -93,6 +93,10 @@
     "allow-desktop-status",
     "allow-desktop-restart",
     "allow-settings-get",
-    "allow-settings-save"
+    "allow-settings-save",
+    "allow-mcp-json-get",
+    "allow-mcp-json-set",
+    "allow-code-mode-get",
+    "allow-code-mode-set"
   ]
 }

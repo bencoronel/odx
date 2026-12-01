@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ipc, type Agent, type AgentSetup, type Client, type Environment, type McpConnection, type ServiceStatus } from "./ipc";
+import { ipc, type Agent, type AgentSetup, type Client, type CodeMode as CodeModeState, type Environment, type McpConnection, type ServiceStatus } from "./ipc";
 import { formatDateTime } from "./i18n/format";
 import { Icon } from "./Icon";
 import { useTranslation } from "react-i18next";
@@ -32,6 +32,8 @@ export default function McpLocalPage({ clients, services, envs, busy, update }: 
     {used && connect}
   </div></div>;
 }
+
+
 
 function Status({ local, services }: { local: Client; services: ServiceStatus | null }) {
   const { t } = useTranslation();
@@ -132,6 +134,7 @@ function Connect({ services }: { services: ServiceStatus }) {
         {(Object.keys(targets) as (keyof typeof targets)[]).map((key) => <Segment key={key} role="radio" aria-checked={target === key} aria-pressed={target === key} onClick={() => setTarget(key)}>{targets[key].label}</Segment>)}
       </Segmented>
       {target !== "json" && <Install agent={target} name={targets[target].label} state={setup[target]} done={(state) => setSetup((current) => ({ ...current, [target]: state }))} />}
+      {target === "claude" && <CodeMode />}
       <Snippet text={targets[target].text(services)} />
     </div>
   </section>;
@@ -142,13 +145,15 @@ function Install({ agent, name, state, done }: { agent: Agent; name: string; sta
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorState>("");
-  if (!state) return <p className="text-fg-3 text-sm" role="status">{t("mcpLocal.checking")}</p>;
-  if (state === "no_cli") return null;
-  if (state === "added") return <Banner tone="ok" compact role="status"><Icon name="check" />{t("mcpLocal.added", { agent: name })}</Banner>;
+  // Every state is the same one-line notice at the height of the one with a button, so the check finishing moves nothing.
+  const row = "min-h-[38px] items-center!";
+  if (!state) return <p className={cx(banner({ tone: "info", compact: true }), row)} role="status"><Icon name="spinner" className="animate-spin" />{t("mcpLocal.checkingAgent", { agent: name })}</p>;
+  if (state === "no_cli") return <p className={cx(banner({ tone: "info", compact: true }), row)} role="status"><Icon name="terminal" />{t("mcpLocal.noCli", { agent: name })}</p>;
+  if (state === "added") return <Banner tone="ok" compact role="status" className={row}><Icon name="check" />{t("mcpLocal.added", { agent: name })}</Banner>;
   const outdated = state === "outdated";
   // Same shape as the update notice: what was found, then the action.
   return <div className="grid gap-2.5">
-    <div className={banner({ tone: outdated ? "warn" : "info", compact: true })} role="status">
+    <div className={cx(banner({ tone: outdated ? "warn" : "info", compact: true }), row)} role="status">
       <Icon name={outdated ? "alert" : "plug"} /><span className="grow">{t(outdated ? "mcpLocal.outdated" : "mcpLocal.detected", { agent: name })}</span>
       <Button size="sm" variant={outdated ? "default" : "primary"} disabled={busy} onClick={() => {
         setBusy(true);
@@ -156,6 +161,55 @@ function Install({ agent, name, state, done }: { agent: Agent; name: string; sta
         ipc.agentInstall(agent).then(done, (reason) => setError(normalizeAppError(reason))).finally(() => setBusy(false));
       }}><Icon name={outdated ? "refresh" : "plus"} />{busy ? t("common.processing") : t(outdated ? "mcpLocal.update" : "mcpLocal.add")}</Button>
     </div>
+    {error && <Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
+  </div>;
+}
+
+/** Code Mode lets Claude Code call these tools from scripts. Turning it on here also makes JSON the default output,
+ * which those scripts parse; both live together so they never disagree. */
+function CodeMode() {
+  const { t } = useTranslation();
+  const [mode, setMode] = useState<CodeModeState | null>(null);
+  const [json, setJson] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [error, setError] = useState<ErrorState>("");
+  useEffect(() => {
+    ipc.codeMode().then(setMode, () => setMode({ state: "no_cli" }));
+    ipc.mcpJson().then(setJson, (reason) => setError(normalizeAppError(reason)));
+  }, []);
+  const toggle = (on: boolean) => {
+    setBusy(true);
+    setError("");
+    ipc.setCodeMode(on).then((next) => {
+      setMode(next);
+      setChanged(true);
+      if (on) setJson(true);
+    }, (reason) => setError(normalizeAppError(reason))).finally(() => setBusy(false));
+  };
+  const changeJson = (next: boolean) => {
+    setJson(next);
+    setError("");
+    ipc.setMcpJson(next).catch((reason) => { setJson(!next); setError(normalizeAppError(reason)); });
+  };
+  const row = "min-h-[38px] items-center!";
+  const notice = !mode ? <p className={cx(banner({ tone: "info", compact: true }), row)} role="status"><Icon name="spinner" className="animate-spin" />{t("mcpLocal.codeMode.checking")}</p>
+    : mode.state === "too_old" ? <p className={cx(banner({ tone: "warn", compact: true }), row)} role="status"><Icon name="alert" />{t("mcpLocal.codeMode.tooOld", { version: mode.version })}</p>
+    : mode.state === "blocked" ? <p className={cx(banner({ tone: "warn", compact: true }), row)} role="status"><Icon name="alert" />{t("mcpLocal.codeMode.blocked")}</p>
+    : mode.state === "no_cli" ? null
+    : <div className={cx(banner({ tone: mode.state === "on" ? "ok" : "info", compact: true }), row)} role="status">
+      <Icon name={mode.state === "on" ? "check" : "code"} /><span className="grow">{t(mode.state === "on" ? "mcpLocal.codeMode.on" : "mcpLocal.codeMode.off")}</span>
+      <Button size="sm" variant={mode.state === "on" ? "default" : "primary"} disabled={busy} onClick={() => toggle(mode.state !== "on")}>
+        {busy ? t("common.processing") : t(mode.state === "on" ? "mcpLocal.codeMode.disable" : "mcpLocal.codeMode.enable")}</Button>
+    </div>;
+  return <div className="grid gap-2">
+    {notice}
+    {changed && <p className="text-fg-3 text-xs">{t("mcpLocal.codeMode.restart")}</p>}
+    <label className="flex items-start gap-2 text-sm cursor-pointer">
+      <input type="checkbox" className="mt-0.5" disabled={json === null} checked={json ?? false} onChange={(event) => changeJson(event.target.checked)} />
+      <span><strong className="font-medium">{t("mcpLocal.format.json")}</strong>
+        <span className="block text-fg-3 text-xs">{t(mode?.state === "on" && json === false ? "mcpLocal.format.recommended" : "mcpLocal.format.hint")}</span></span>
+    </label>
     {error && <Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
   </div>;
 }

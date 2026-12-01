@@ -272,6 +272,8 @@ pub(crate) struct VaultData {
     pub tag_colors: std::collections::BTreeMap<String, String>,
     /// Saved expiry clock floor, restored on unlock.
     pub clock_floor: Option<chrono::DateTime<chrono::Utc>>,
+    /// MCP tools answer in JSON (with structuredContent) when a call does not choose a format.
+    pub mcp_json: bool,
 }
 impl VaultData {
     /// The stored environment `id`; `EnvironmentNotFound` otherwise.
@@ -419,6 +421,8 @@ struct StoredVaultData {
     #[serde(default, deserialize_with = "stored_settings")]
     settings: Settings,
     #[serde(default)]
+    mcp_json: bool,
+    #[serde(default)]
     proxies: Vec<crate::proxy::ProxyProfile>,
     #[serde(default)]
     default_proxy: Option<String>,
@@ -529,6 +533,7 @@ impl Serialize for VaultData {
             rules: self.rules.clone(),
             views: self.views.clone(),
             settings: self.settings,
+            mcp_json: self.mcp_json,
             proxies: self.proxies.clone(),
             default_proxy: self.default_proxy.clone(),
             tag_colors: self.tag_colors.clone(),
@@ -557,6 +562,7 @@ impl<'de> Deserialize<'de> for VaultData {
             rules: stored.rules,
             views: stored.views,
             settings: stored.settings,
+            mcp_json: stored.mcp_json,
             proxies: stored.proxies,
             default_proxy: stored.default_proxy,
             tag_colors: stored.tag_colors,

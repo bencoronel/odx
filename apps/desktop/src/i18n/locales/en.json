@@ -490,6 +490,23 @@
     "connectedAgents_one": "{{count}} agent connected",
     "connectedAgents_other": "{{count}} agents connected",
     "checking": "Checking…",
+    "checkingAgent": "Checking {{agent}}…",
+    "format": {
+      "json": "JSON responses by default",
+      "hint": "For every agent: calls that do not choose a format get JSON instead of a text table.",
+      "recommended": "Recommended with Code Mode: its scripts parse the JSON."
+    },
+    "codeMode": {
+      "checking": "Checking Code Mode…",
+      "off": "Code Mode is off in Claude Code.",
+      "on": "Code Mode is on in Claude Code.",
+      "enable": "Turn on",
+      "disable": "Turn off",
+      "tooOld": "Code Mode needs Claude Code 2.1.323 or later; this one is {{version}}.",
+      "blocked": "Your organization keeps Code Mode off in Claude Code.",
+      "restart": "Saved in ~/.claude/settings.json. Restart open Claude Code sessions; the first one asks you to confirm Code Mode."
+    },
+    "noCli": "{{agent}} was not found on this computer; run the command below where it is installed.",
     "added": "Added to {{agent}}",
     "outdated": "{{agent}} runs Odx from another path.",
     "detected": "{{agent}} is installed on this computer.",
@@ -1149,7 +1166,8 @@
       "notFound": "The requested item could not be found.",
       "apiBindFailed": "The local API could not start. Its configured port may already be in use.",
       "mcpSocketFailed": "The local MCP connector socket could not be opened.",
-      "agentInstallFailed": "Odx could not be added to the agent."
+      "agentInstallFailed": "Odx could not be added to the agent.",
+      "codeModeFailed": "Code Mode could not be changed in the Claude Code settings."
     }
   },
   "health": {

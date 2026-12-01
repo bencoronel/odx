@@ -61,13 +61,15 @@ export type SavedView = { id:string;name:string;description:string;model:string;
 export type SavedViewDraft = { id?:string;name:string;description:string;model:string;domain:unknown[];fields:string[];order?:string|null;limit:number;schedule?:ViewScheduleDraft|null };
 export type ViewRunResult = { view_id:string;environment_id:string;environment_name:string;rows:Record<string,unknown>[];total_count:number;duration_ms:number;at:string };
 export type AgentSetup = "no_cli" | "missing" | "added" | "outdated";
+/** Claude Code's Code Mode as found in its settings and version. */
+export type CodeMode = { state:"no_cli" | "blocked" | "off" | "on" } | { state:"too_old";version:string };
 export type Agent = "claude" | "codex";
 export const ipc = {
  openTableWindow:(table:unknown,title:string)=>invoke<void>("table_window_open",{table,title}),
  agentTake:()=>invoke<AgentRequest[]>("agent_take"), agentReply:(id:number,result?:unknown,error?:string)=>invoke<void>("agent_reply",{id,result:result ?? null,error:error ?? null}),
- agentSetup:(agent:Agent)=>invoke<AgentSetup>("agent_setup",{agent}), agentInstall:(agent:Agent)=>invoke<AgentSetup>("agent_install",{agent}),
+ agentSetup:(agent:Agent)=>invoke<AgentSetup>("agent_setup",{agent}), agentInstall:(agent:Agent)=>invoke<AgentSetup>("agent_install",{agent}), codeMode:()=>invoke<CodeMode>("code_mode_get"), setCodeMode:(on:boolean)=>invoke<CodeMode>("code_mode_set",{on}),
  restart:()=>invoke<void>("desktop_restart"),
- settings:()=>invoke<SettingsView>("settings_get"), saveSettings:(settings:Settings)=>invoke<SettingsView>("settings_save",{settings}),
+ settings:()=>invoke<SettingsView>("settings_get"), saveSettings:(settings:Settings)=>invoke<SettingsView>("settings_save",{settings}), mcpJson:()=>invoke<boolean>("mcp_json_get"), setMcpJson:(on:boolean)=>invoke<void>("mcp_json_set",{on}),
  faviconPage:(id:string)=>invoke<{url:string;html:string}>("environment_favicon_page",{id}),
  faviconImage:(id:string,url:string)=>invoke<{content_type:string;data:number[]}>("environment_favicon_image",{id,url}),
  context:(environmentId?:string)=>invoke<ContextSettings>("context_get",{environmentId:environmentId ?? null}),

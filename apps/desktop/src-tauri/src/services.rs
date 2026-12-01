@@ -84,7 +84,7 @@ impl Agent {
     }
 
     /// PATH, plus ~/.local/bin: desktop launchers often miss it and Claude Code installs there.
-    fn cli(self) -> Option<PathBuf> {
+    pub(crate) fn cli(self) -> Option<PathBuf> {
         let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin"));
         std::env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
@@ -130,7 +130,7 @@ impl Agent {
 }
 
 /// Run without a shell; a CLI that hangs is killed after `AGENT_TIMEOUT`.
-fn run(cli: &PathBuf, args: &[impl AsRef<std::ffi::OsStr>]) -> std::io::Result<Output> {
+pub(crate) fn run(cli: &PathBuf, args: &[impl AsRef<std::ffi::OsStr>]) -> std::io::Result<Output> {
     let mut child = Command::new(cli)
         .args(args)
         .stdin(Stdio::null())

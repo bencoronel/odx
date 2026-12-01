@@ -504,6 +504,14 @@ pub async fn settings_save(
 ) -> Result<odx_core::SettingsView, AppError> {
     core.save_settings(settings).await.map_err(AppError::from)
 }
+#[tauri::command]
+pub async fn mcp_json_get(core: State<'_, Arc<Core>>) -> Result<bool, AppError> {
+    core.mcp_json().await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn mcp_json_set(on: bool, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
+    core.set_mcp_json(on).await.map_err(AppError::from)
+}
 
 #[tauri::command]
 pub async fn desktop_restore(
@@ -559,6 +567,33 @@ pub async fn agent_install(
         .map_err(|detail| AppError {
             detail: Some(detail),
             ..AppError::new("system.agent_install_failed")
+        })
+}
+
+/// Whether Claude Code can run Code Mode and has it on.
+#[tauri::command]
+pub async fn code_mode_get() -> crate::code_mode::CodeMode {
+    tauri::async_runtime::spawn_blocking(crate::code_mode::code_mode_state)
+        .await
+        .unwrap_or(crate::code_mode::CodeMode::NoCli)
+}
+
+/// Turns Code Mode on or off in ~/.claude/settings.json; turning it on also makes JSON the MCP default.
+#[tauri::command]
+pub async fn code_mode_set(
+    on: bool,
+    core: State<'_, Arc<Core>>,
+) -> Result<crate::code_mode::CodeMode, AppError> {
+    // JSON default first: if it fails, Code Mode is still off and the page shows the truth.
+    if on {
+        core.set_mcp_json(true).await.map_err(AppError::from)?;
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::code_mode::code_mode_set(on))
+        .await
+        .map_err(|_| AppError::new("system.operation_failed"))?
+        .map_err(|detail| AppError {
+            detail: Some(detail),
+            ..AppError::new("system.code_mode_failed")
         })
 }
 

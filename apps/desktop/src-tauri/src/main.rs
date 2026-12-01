@@ -1,3 +1,4 @@
+mod code_mode;
 #[macro_use]
 mod command_list;
 mod commands;
