@@ -1120,6 +1120,7 @@
       "vaultAlreadyUnlocked": "The vault is already unlocked.",
       "vaultPasswordEmpty": "The password cannot be empty.",
       "vaultProtectedMemoryUnavailable": "Protected memory could not be allocated. Check the locked-memory limit (RLIMIT_MEMLOCK).",
+      "vaultUnreadable": "Could not read the vault contents: {{reason}}",
       "vaultVersionUnsupported": "This vault version is not supported.",
       "environmentTagTooLong": "Tags are limited to 32 characters.",
       "environmentTooManyTags": "An environment can have at most 20 tags."

@@ -62,3 +62,9 @@ it("does not expose arbitrary exception text or secret-shaped fields", () => {
   expect(normalizeAppError("password=private-token")).toEqual({ code: "unknown" });
   expect(i18n.language).toBe("en");
 });
+
+it("says exactly what in the vault could not be read", async () => {
+  await setLanguage("es");
+  const error = normalizeAppError({ code: "validation.vault.unreadable", params: { reason: "unknown field production_concurrency" } });
+  expect(formatAppError(error)).toBe("No se pudo leer el contenido del almacén: unknown field production_concurrency");
+});

@@ -114,6 +114,7 @@ impl OdxError {
                 let allowed: &[&str] = match *code {
                     "validation.settings.out_of_range" => &["setting", "min", "max"],
                     "validation.rule.limit_reached" => &["limit"],
+                    "validation.vault.unreadable" => &["reason"],
                     _ => &[],
                 };
                 let mut safe = serde_json::Map::new();

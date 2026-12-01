@@ -64,10 +64,33 @@ fn memory_error() -> OdxError {
 /// Protected allocation failure during config deserialization is distinct from a wrong password. serde_json prefixes custom data errors before line information; ordinary data errors never start with this marker.
 pub(crate) fn decode_error(error: serde_json::Error) -> OdxError {
     if error.is_data() && error.to_string().starts_with(&memory_error().to_string()) {
-        memory_error()
-    } else {
-        OdxError::UnlockFailed
+        return memory_error();
     }
+    // SQLCipher already accepted the key, so this is the contents, not the password. Say what failed.
+    let reason = unreadable_reason(&error);
+    OdxError::validation_with_params(
+        "validation.vault.unreadable",
+        serde_json::json!({ "reason": reason }),
+        format!("could not read the vault contents: {reason}"),
+    )
+}
+
+/// What serde could not read, without vault values: field names for unknown/missing/duplicate fields, the
+/// error kind otherwise (an invalid-type message would quote the stored value).
+fn unreadable_reason(error: &serde_json::Error) -> String {
+    let text = error.to_string();
+    let text = text.split(" at line ").next().unwrap_or_default();
+    let reason = if ["unknown field", "missing field", "duplicate field"]
+        .iter()
+        .any(|kind| text.starts_with(kind))
+    {
+        text.split(", expected").next().unwrap_or_default()
+    } else if error.is_data() {
+        text.split(':').next().unwrap_or_default()
+    } else {
+        "damaged data"
+    };
+    reason.replace('`', "")
 }
 
 /// Environment copies share protected credentials without String duplication.
@@ -143,10 +166,26 @@ mod tests {
                 ..
             }
         ));
-        let data = serde_json::from_str::<crate::config::VaultData>("{}").unwrap_err();
-        assert!(matches!(decode_error(data), OdxError::UnlockFailed));
-        let syntax = serde_json::from_str::<crate::config::VaultData>("{").unwrap_err();
-        assert!(matches!(decode_error(syntax), OdxError::UnlockFailed));
+        let reason = |json: &str| {
+            let error = serde_json::from_str::<crate::config::VaultData>(json).unwrap_err();
+            match decode_error(error) {
+                OdxError::Validation {
+                    code: "validation.vault.unreadable",
+                    params,
+                    ..
+                } => params["reason"].as_str().unwrap().to_owned(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(reason("{}"), "missing field environments");
+        assert_eq!(reason("{"), "damaged data");
+        assert_eq!(
+            reason(
+                r#"{"environments":[],"global_context":{},"x":1,"settings":{"approval_minutes":"secret-value"}}"#
+            ),
+            "invalid type",
+            "never quotes a stored value"
+        );
     }
     #[test]
     fn serde_preserves_the_encrypted_storage_format_and_handles_empty_defaults() {

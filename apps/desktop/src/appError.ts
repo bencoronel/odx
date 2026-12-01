@@ -145,6 +145,7 @@ const codeKeys: Record<string, string> = {
   "validation.vault.already_unlocked": "errors.validation.vaultAlreadyUnlocked",
   "validation.vault.password_empty": "errors.validation.vaultPasswordEmpty",
   "validation.vault.protected_memory_unavailable": "errors.validation.vaultProtectedMemoryUnavailable",
+  "validation.vault.unreadable": "errors.validation.vaultUnreadable",
   "validation.vault.version_unsupported": "errors.validation.vaultVersionUnsupported",
   invalid_arguments: "errors.codes.invalidInput",
   unauthenticated: "errors.codes.unauthorized",
@@ -162,7 +163,7 @@ const codeKeys: Record<string, string> = {
   output_too_large: "errors.codes.responseTooLarge",
   output_storage_error: "errors.codes.persistence",
 };
-const safeParameterNames = new Set(["status", "kind", "limitMiB", "setting", "min", "max", "limit", "count"]);
+const safeParameterNames = new Set(["status", "kind", "limitMiB", "setting", "min", "max", "limit", "count", "reason"]);
 
 /** Parse only the structured desktop IPC contract. Arbitrary exception text is never trusted as detail. */
 export function normalizeAppError(reason: unknown): AppError {

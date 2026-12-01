@@ -391,6 +391,17 @@ impl Settings {
     }
 }
 
+/// Saved settings, dropping ones this version no longer has: a vault written by another version must still
+/// open. The window's own input keeps rejecting unknown settings.
+fn stored_settings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Settings, D::Error> {
+    let mut saved = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+    let known = Settings::bounds();
+    saved.retain(|name, _| known.contains_key(name.as_str()));
+    serde_json::from_value(Value::Object(saved)).map_err(serde::de::Error::custom)
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredVaultData {
     #[serde(default)]
@@ -405,7 +416,7 @@ struct StoredVaultData {
     rules: Vec<crate::policy::Rule>,
     #[serde(default)]
     views: Vec<crate::views::SavedView>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "stored_settings")]
     settings: Settings,
     #[serde(default)]
     proxies: Vec<crate::proxy::ProxyProfile>,
@@ -735,6 +746,19 @@ pub fn validate_json(input: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_vault_with_settings_from_another_version_still_opens() {
+        let mut saved = serde_json::to_value(VaultData::default()).unwrap();
+        saved["settings"]["production_concurrency"] = serde_json::json!(2);
+        saved["settings"]["approval_minutes"] = serde_json::json!(3);
+        let data: VaultData = serde_json::from_value(saved).unwrap();
+        assert_eq!(data.settings.approval_minutes, 3, "known settings are kept");
+        // The window still gets an error for a setting that does not exist.
+        assert!(
+            serde_json::from_value::<Settings>(serde_json::json!({"production_concurrency": 2}))
+                .is_err()
+        );
+    }
     fn draft() -> EnvironmentDraft {
         EnvironmentDraft {
             name: "test".into(),

@@ -1120,6 +1120,7 @@
       "vaultAlreadyUnlocked": "El almacén ya está desbloqueado.",
       "vaultPasswordEmpty": "La contraseña no puede estar vacía.",
       "vaultProtectedMemoryUnavailable": "No se pudo reservar memoria protegida. Revisa el límite de memoria bloqueable (RLIMIT_MEMLOCK).",
+      "vaultUnreadable": "No se pudo leer el contenido del almacén: {{reason}}",
       "vaultVersionUnsupported": "Esta versión del almacén no es compatible.",
       "environmentTagTooLong": "Las etiquetas tienen como máximo 32 caracteres.",
       "environmentTooManyTags": "Un entorno puede tener como máximo 20 etiquetas."
