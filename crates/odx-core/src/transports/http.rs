@@ -1,4 +1,5 @@
 //! Loopback HTTP API: POST http://127.0.0.1:8770/api/v1/<tool> with Bearer tokens. No cookies, CORS or admin routes. Reject every Origin; no browser clients are supported.
+use crate::ErrorCode;
 use crate::{
     config::validate_json,
     error::OdxError,
@@ -85,7 +86,11 @@ fn reject(err: ToolError) -> Response {
     failure(&err, status)
 }
 fn forbidden(message: &str) -> Response {
-    reject(ToolError::new("forbidden", message, Outcome::NotSent))
+    reject(ToolError::new(
+        ErrorCode::Forbidden,
+        message,
+        Outcome::NotSent,
+    ))
 }
 
 async fn call(
@@ -99,7 +104,7 @@ async fn call(
         Ok(body) => body,
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
             return reject(ToolError::new(
-                "request_too_large",
+                ErrorCode::RequestTooLarge,
                 "body exceeds 1 MiB",
                 Outcome::NotSent,
             ));
@@ -134,7 +139,7 @@ async fn call(
     };
     if token.is_empty() {
         return reject(ToolError::new(
-            "unauthenticated",
+            ErrorCode::Unauthenticated,
             "missing Authorization: Bearer <token>",
             Outcome::NotSent,
         ));
@@ -155,7 +160,7 @@ async fn call(
     if !json {
         return reject(ToolError::invalid("Content-Type must be application/json"));
     }
-    if crate::tools::catalog::tool(&tool).is_none() {
+    if crate::tools::registry::tool(&tool).is_none() {
         return failure(
             &ToolError::invalid(format!("unknown tool: {tool}")),
             StatusCode::NOT_FOUND,

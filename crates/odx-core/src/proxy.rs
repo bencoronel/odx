@@ -50,6 +50,11 @@ pub(crate) enum EnvironmentProxy {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum ProxyMode {
     Inherit,
     Profile,
@@ -58,6 +63,11 @@ pub enum ProxyMode {
 
 /// Window input; MASK preserves saved username/password values.
 #[derive(Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ProxyInput {
     #[serde(default)]
     pub name: String,
@@ -86,6 +96,11 @@ impl std::fmt::Debug for ProxyInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum EnvironmentProxyInput {
     Inherit,
     Profile { id: String },
@@ -94,6 +109,11 @@ pub enum EnvironmentProxyInput {
 
 /// Window view with MASK for saved credentials, or empty if absent.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ProxyView {
     pub id: String,
     pub name: String,
@@ -104,12 +124,22 @@ pub struct ProxyView {
     pub environments: usize,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ProxiesView {
     pub proxies: Vec<ProxyView>,
     /// Id of the default proxy; None means environments that use the default connect directly.
     pub default: Option<String>,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct EnvironmentProxyView {
     pub mode: ProxyMode,
     /// Profile mode only.
@@ -546,10 +576,7 @@ impl Core {
             .collect();
         vault.update(|data| {
             *data = next;
-            for env in data.environments.iter_mut().filter(|e| ids.contains(&e.id)) {
-                env.revision += 1;
-                env.detected_protocol = None;
-            }
+            data.touch(&ids, true);
             Ok(())
         })?;
         let active = vault.data().active_proxies();
@@ -561,7 +588,13 @@ impl Core {
 
 /// A proxy test that reached the Odoo server.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ProxyTestReport {
+    #[cfg_attr(test, ts(as = "u32"))]
     pub latency_ms: u64,
     /// None when the server answered but did not report its version.
     pub server_version: Option<String>,

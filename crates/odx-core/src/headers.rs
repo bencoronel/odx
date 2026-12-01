@@ -10,6 +10,11 @@ use zeroize::Zeroize;
 
 /// Admin-only values may contain upstream proxy credentials.
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct HeaderEntry {
     pub name: String,
     pub value: String,
@@ -31,6 +36,11 @@ impl std::fmt::Debug for HeaderEntry {
     }
 }
 #[derive(Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct HeaderSettings {
     pub headers: Vec<HeaderEntry>,
     pub inherited: Vec<HeaderEntry>,
@@ -224,27 +234,18 @@ impl Core {
         };
         unmask(&mut headers, stored)?;
         validate(&headers)?;
-        let ids = vault.update(|data| {
-            Ok(if let Some(id) = environment_id {
-                let env = data.environment_mut(id)?;
-                env.headers = headers;
-                env.revision += 1;
-                env.detected_protocol = None;
+        self.update_environments(s, |data| {
+            let ids = if let Some(id) = environment_id {
+                data.environment_mut(id)?.headers = headers;
                 vec![id.to_owned()]
             } else {
                 data.global_headers = headers;
-                data.environments
-                    .iter_mut()
-                    .map(|e| {
-                        e.revision += 1;
-                        e.detected_protocol = None;
-                        e.id.clone()
-                    })
-                    .collect()
-            })
-        })?;
-        self.environment_changed(s, &ids).await;
-        Ok(())
+                data.environments.iter().map(|e| e.id.clone()).collect()
+            };
+            data.touch(&ids, true);
+            Ok(ids)
+        })
+        .await
     }
 }
 

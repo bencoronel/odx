@@ -2,7 +2,7 @@
 //! detection.
 use crate::{
     approval::revoke_environment,
-    config::{Environment, EnvironmentDraft, Stage, WriteMode},
+    config::{Environment, EnvironmentDraft, Stage, VaultData, WriteMode},
     error::{OdxError, Result},
     execution::{Core, Inner},
     tools::args::valid_model,
@@ -16,6 +16,11 @@ use uuid::Uuid;
 pub(crate) const DRAFT_SLOTS: &str = "\0draft";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct EnvironmentView {
     pub id: String,
     pub name: String,
@@ -24,7 +29,9 @@ pub struct EnvironmentView {
     pub login: String,
     pub protocol: crate::config::Protocol,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detected_protocol: Option<crate::config::Protocol>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Value,
     pub write_mode: WriteMode,
     pub write_until: Option<chrono::DateTime<Utc>>,
@@ -32,8 +39,10 @@ pub struct EnvironmentView {
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub stage: Option<Stage>,
 }
 
@@ -61,18 +70,29 @@ impl EnvironmentView {
 
 /// Environment connectivity without business data or secrets.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct HealthReport {
     pub environment_id: String,
     /// `ok`, `unreachable` or `auth_failed`.
+    #[cfg_attr(test, ts(type = "\"ok\" | \"unreachable\" | \"auth_failed\""))]
     pub status: String,
     pub server_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub protocol: Option<crate::config::Protocol>,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub latency_ms: u64,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "Record<string, string | number>"))]
+    #[cfg_attr(test, ts(optional))]
     pub error_params: Option<Value>,
     /// HTTP error status, if Odoo responded.
     pub http_status: Option<u16>,
@@ -144,19 +164,17 @@ impl Core {
         }
         draft.validate()?;
         v.data().check_environment_name(&draft.name, Some(id))?;
-        let mut updated = draft.into_environment()?;
-        // Context, headers and proxy have their own editors; connection updates preserve them.
-        updated.context = old.context.clone();
-        updated.disabled_context = old.disabled_context.clone();
-        updated.headers = old.headers.clone();
-        updated.proxy = old.proxy.clone();
-        updated.tags = old.tags.clone();
-        updated.project = old.project.clone();
-        updated.stage = old.stage;
-        updated.id = old.id.clone();
+        let fresh = draft.into_environment()?;
+        // Context, headers, proxy, tags, organization and write mode have their own editors; a connection update keeps them.
+        let mut updated = old.clone();
+        updated.name = fresh.name;
+        updated.url = fresh.url;
+        updated.database = fresh.database;
+        updated.login = fresh.login;
+        updated.protocol = fresh.protocol;
+        updated.secret = fresh.secret;
+        updated.detected_protocol = fresh.detected_protocol;
         updated.revision = old.revision + 1;
-        updated.write_mode = old.write_mode;
-        updated.write_until = old.write_until;
         let view = EnvironmentView::new(&updated, v.now());
         // Do not transfer rules to a different server, database or user.
         let retarget = (&old.url, &old.database, &old.login)
@@ -305,27 +323,29 @@ impl Core {
         self.environment_changed(s, &[id.to_owned()]).await;
         Ok(())
     }
-    pub async fn set_mode(&self, id: &str, mode: WriteMode) -> Result<()> {
-        if mode == WriteMode::Temporary {
-            return Err(OdxError::validation(
-                "validation.environment.temporary_deadline_required",
-                "temporary writes require a future deadline",
-            ));
-        }
-        self.configure_mode(id, mode, None).await
-    }
-    pub async fn set_temporary_write(&self, id: &str, minutes: u32) -> Result<()> {
-        if minutes == 0 {
-            return Err(OdxError::validation(
-                "validation.environment.duration_positive",
-                "duration must be positive",
-            ));
-        }
-        self.configure_mode(id, WriteMode::Temporary, Some(minutes))
-            .await
-    }
-    /// Measure temporary access with the nondecreasing expiry clock.
-    async fn configure_mode(&self, id: &str, mode: WriteMode, minutes: Option<u32>) -> Result<()> {
+    /// Set an environment's write mode. `Temporary` needs `minutes` > 0, measured with the nondecreasing expiry clock; other modes ignore it.
+    pub async fn set_write_mode(
+        &self,
+        id: &str,
+        mode: WriteMode,
+        minutes: Option<u32>,
+    ) -> Result<()> {
+        let minutes = match (mode, minutes) {
+            (WriteMode::Temporary, None) => {
+                return Err(OdxError::validation(
+                    "validation.environment.temporary_deadline_required",
+                    "temporary writes require a future deadline",
+                ));
+            }
+            (WriteMode::Temporary, Some(0)) => {
+                return Err(OdxError::validation(
+                    "validation.environment.duration_positive",
+                    "duration must be positive",
+                ));
+            }
+            (WriteMode::Temporary, minutes) => minutes,
+            _ => None,
+        };
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
         let until = match minutes {
@@ -341,15 +361,42 @@ impl Core {
             ),
             None => None,
         };
-        v.update(|data| {
+        self.update_environments(s, |data| {
             let env = data.environment_mut(id)?;
             env.write_mode = mode;
             env.write_until = until;
-            env.revision += 1;
-            Ok(())
-        })?;
-        self.environment_changed(s, &[id.to_owned()]).await;
+            data.touch(&[id.to_owned()], false);
+            Ok(vec![id.to_owned()])
+        })
+        .await
+    }
+    /// Apply an environment change to the vault, then revoke and invalidate for the environment IDs it returns.
+    pub(crate) async fn update_environments(
+        &self,
+        mut s: tokio::sync::MutexGuard<'_, Inner>,
+        apply: impl FnOnce(&mut VaultData) -> Result<Vec<String>>,
+    ) -> Result<()> {
+        let ids = s.vault_mut()?.update(apply)?;
+        self.environment_changed(s, &ids).await;
         Ok(())
+    }
+    /// Close every temporary or permanent write mode back to read-only; return how many were open.
+    pub async fn close_open_writes(&self) -> Result<usize> {
+        let open: Vec<String> = {
+            let s = self.inner.lock().await;
+            let v = s.vault()?;
+            let now = v.now();
+            v.data()
+                .environments
+                .iter()
+                .filter(|e| e.effective_write_mode(now).allows_writes())
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        for id in &open {
+            self.set_write_mode(id, WriteMode::ReadOnly, None).await?;
+        }
+        Ok(open.len())
     }
     /// After environment changes, revoke and record unsent requests and invalidate cached authentication.
     pub(crate) async fn environment_changed(
@@ -361,7 +408,7 @@ impl Core {
             .iter()
             .flat_map(|id| revoke_environment(&mut s.pending, id))
             .collect();
-        let ended = s.end(revoked, "revoked");
+        let ended = s.end(revoked, crate::audit::AuditOutcome::Revoked);
         drop(s);
         self.record(ended).await;
         for id in ids {

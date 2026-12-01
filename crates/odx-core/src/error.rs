@@ -104,6 +104,34 @@ impl OdxError {
         }
     }
 
+    /// Whether the request may have reached Odoo; the one place that decides it for every surface.
+    pub fn outcome(&self) -> crate::output::Outcome {
+        use crate::output::Outcome;
+        match self {
+            Self::Uncertain => Outcome::Uncertain,
+            Self::Upstream(_)
+            | Self::AuthenticationRejected
+            | Self::HttpStatus { .. }
+            | Self::Network { .. }
+            | Self::Remote(_)
+            | Self::ResponseTooLarge { .. } => Outcome::Failed,
+            Self::Locked
+            | Self::UnlockFailed
+            | Self::Invalid(_)
+            | Self::Validation { .. }
+            | Self::Unauthorized
+            | Self::ClientNotFound
+            | Self::EnvironmentNotFound
+            | Self::Denied
+            | Self::RuleDenied(_)
+            | Self::ApprovalUnavailable
+            | Self::Persistence
+            | Self::Io(_)
+            | Self::Json(_)
+            | Self::Capacity => Outcome::NotSent,
+        }
+    }
+
     /// Only low-risk scalar values needed by localized messages are exposed.
     pub fn ui_params(&self) -> Value {
         match self {

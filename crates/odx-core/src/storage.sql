@@ -14,6 +14,8 @@ CREATE TABLE activity (
     terminal INTEGER NOT NULL, last_seq INTEGER NOT NULL
 );
 CREATE INDEX activity_date ON activity(at DESC,activity_key DESC);
+CREATE INDEX IF NOT EXISTS activity_environment_date ON activity(environment_id,at DESC,activity_key DESC);
+CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);
 -- history_bytes counts audit_events payloads only; activity is derived.
 CREATE TRIGGER audit_added AFTER INSERT ON audit_events BEGIN UPDATE metadata SET history_bytes=history_bytes+new.bytes WHERE id=1; END;
 CREATE TRIGGER audit_removed AFTER DELETE ON audit_events BEGIN UPDATE metadata SET history_bytes=history_bytes-old.bytes WHERE id=1; END;

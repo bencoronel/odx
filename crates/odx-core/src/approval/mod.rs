@@ -58,10 +58,8 @@ pub struct Approval {
     pub call: ApprovalCall,
     pub created_at: DateTime<Utc>,
     pub state: State,
-    /// Redacted audit request, including requests closed without sending.
+    /// Redacted audit request, including requests closed without sending; also the single home of `authorization`.
     pub details: AuditDetails,
-    /// Require a human decision unless a rule or free-write mode authorizes the call.
-    pub authorization: crate::policy::Authorization,
 }
 impl Approval {
     #[cfg(test)]
@@ -101,8 +99,14 @@ impl Approval {
             },
             created_at: now,
             state: State::Pending,
-            authorization: crate::policy::Authorization::Individual,
         }
+    }
+    /// Individual approval unless a rule or free-write mode authorized the call.
+    pub fn authorization(&self) -> crate::policy::Authorization {
+        self.details
+            .authorization
+            .clone()
+            .unwrap_or(crate::policy::Authorization::Individual)
     }
     pub fn decide(&mut self, d: Decision, now: DateTime<Utc>) -> Result<()> {
         if self.state != State::Pending {

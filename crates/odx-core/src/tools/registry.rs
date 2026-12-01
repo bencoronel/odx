@@ -1,0 +1,433 @@
+//! The tool registry: names, MCP metadata, grants, the schema and the read-method list.
+use crate::clients::Capability;
+use crate::config::Environment;
+use serde_json::Value;
+
+const SCHEMAS: &str = include_str!("tools.schema.json");
+
+/// Grant a client needs for a tool to be listed and called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    Any,
+    Read,
+    Write,
+    /// call: reads with odoo:read, writes with odoo:write-request.
+    ReadOrWrite,
+}
+impl Access {
+    pub(crate) fn allowed(self, capabilities: &[Capability]) -> bool {
+        let read = capabilities.contains(&Capability::OdooRead);
+        let write = capabilities.contains(&Capability::OdooWriteRequest);
+        match self {
+            Access::Any => true,
+            Access::Read => read,
+            Access::Write => write,
+            Access::ReadOrWrite => read || write,
+        }
+    }
+}
+
+/// One tool's MCP metadata and grant. Its arguments are the tools.schema.json `$defs` entry of the same name.
+pub(crate) struct Tool {
+    pub(crate) name: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) read_only: bool,
+    pub(crate) destructive: bool,
+    pub(crate) access: Access,
+}
+
+/// Every tool, in alphabetical order: the one list MCP, HTTP and run_tool share.
+pub(crate) const TOOLS: &[Tool] = &[
+    Tool {
+        name: "access",
+        title: "Permissions",
+        description: "Inspect the Odoo user's CRUD rights, ACLs and record rules. Each ACL and rule has applies: whether it matches the user's groups (null when unknown; a hint, not a guarantee). Partial data is flagged. Excludes proxy restrictions and does not guarantee permission for a specific operation.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "approval_status",
+        title: "Approval status",
+        description: "Status of writes sent with wait_approval=false: pending, running, executed (with result), rejected, expired, revoked, cancelled or failed (with error). Only this client's requests; others read as unknown. Outcomes are kept for an hour. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Write,
+    },
+    Tool {
+        name: "call",
+        title: "Call a method",
+        description: "Call a public business method; prefer dedicated tools when available. Known reads retain their validation and limits. JSON-2 requires empty args and named kwargs, including kwargs.ids for records. Other methods follow write mode; unlink always requires human approval. Preserves the JSON result; to_file saves it locally.",
+        read_only: false,
+        destructive: true,
+        access: Access::ReadOrWrite,
+    },
+    Tool {
+        name: "compare",
+        title: "Compare environments",
+        description: "Compare model records across env_a/env_b by XML ID or an explicit key field. Reads and pages are independent, not transactional. Zero differences on a partial page do not imply equality.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "create",
+        title: "Create",
+        description: "Create up to 1000 records. The environment mode determines execution or human approval.",
+        read_only: false,
+        destructive: false,
+        access: Access::Write,
+    },
+    Tool {
+        name: "download",
+        title: "Download binary",
+        description: "Save a binary field (default ir.attachment.datas) to a server-chosen local file. Returns path and size, never base64.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "envs",
+        title: "Environments",
+        description: "Odoo environments granted to this client, with their project, stage (dev/test/pre/pro), write modes and tags. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Any,
+    },
+    Tool {
+        name: "export_csv",
+        title: "Export table as CSV",
+        description: "Save a custom/computed table directly to the user's Downloads folder as a UTF-8 CSV file (comma or semicolon for Excel, never overwriting existing files). Use this when the user wants a spreadsheet-ready file from derived data.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "fields",
+        title: "Fields",
+        description: "Inspect model field metadata before choosing fields, relations or selections. names limits upstream fields; q filters names/labels afterward.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "history",
+        title: "History",
+        description: "Read chatter newest first with tracked changes (field, old, new). Paginates messages, not changes. Unreadable tracking returns changes=null with warnings; this does not imply no changes occurred.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "models",
+        title: "Models",
+        description: "Find models whose technical name or label contains q. transient marks wizard models, which keep no data; Odoo does not flag abstract models, which answer search_count with an AccessError.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "name_search",
+        title: "Search by name",
+        description: "Search names as in Odoo dropdowns. No offset; refine the query when more matches exist.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "onchange",
+        title: "Simulate a form change",
+        description: "What the Odoo form would fill in when the given fields change, without saving: runs the model's onchange on values (for a new record, or for id) and returns its value and warning. changed=[] gives a new record's defaults. Odoo 16 and later. Refused while field protection applies to the model. Custom onchange code runs on the server as it does in the browser.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "open_record",
+        title: "Open in browser",
+        description: "Open an Odoo environment or a specific record (model + id) in the user's web browser using the environment's saved URL. Never exposes credentials.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "read",
+        title: "Read by IDs",
+        description: "Read up to 1000 records by ID; flag missing IDs.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "read_group",
+        title: "Group",
+        description: "Aggregate in Odoo without downloading all records. groupby supports partner_id or date:month; groupby=[] requires explicit aggregates such as amount_total:sum. Uses lazy=false and paginates groups, not records.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "ref",
+        title: "Resolve XML ID",
+        description: "Resolve an XML ID (module.name) to {model,id}. Missing IDs return not_found; never falls back to name search.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "search",
+        title: "Search IDs",
+        description: "Find IDs matching the domain. Paginates with limit/offset.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "search_count",
+        title: "Count",
+        description: "Count records matching the domain.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "search_read",
+        title: "Search and read",
+        description: "Read records and fields in one call. Defaults to id and display_name. Paginates with limit/offset. Use search for IDs only and search_count for counts.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "show",
+        title: "Show in Odx",
+        description: "Bring the Odx window forward on something for the user to see: for now a Terminal tab. Use it when you want to show the user a result, not for every command.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "show_table",
+        title: "Show custom table in Odx",
+        description: "Open a native interactive, filterable, sortable, exportable (CSV/JSON/TSV/Markdown) table window in the Odx desktop app with arbitrary or computed columns and rows (e.g. fields parsed out of JSON/args, joined records, grouped summaries). Use this whenever you want to present derived data that a raw Odoo model read cannot show directly.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "terminal_read",
+        title: "Terminal history",
+        description: "Recent commands of one Odx Terminal tab with their output, newest first: text lines, errors and tables (columns and rows). Commands an agent ran carry its name. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "terminal_run",
+        title: "Run in Terminal",
+        description: "Type and run one Odx Terminal command (the Terminal syntax: search, read, count, \\d, call…) in a tab, or in a session of env, and return its output. The user can watch it in that tab; the window does not come forward (use show for that). Reads run at once. A write runs only if this client may request writes, and only after the user confirms it in the Terminal, so the call waits for that answer. Audited as this client.",
+        read_only: false,
+        destructive: true,
+        access: Access::Read,
+    },
+    Tool {
+        name: "terminals",
+        title: "Terminal sessions",
+        description: "Odx Terminal tabs on environments granted to this client: id, name, environment, whether it is the tab in front, how many commands it ran and the last one. Read from what the app saved, a second or so behind. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "unlink",
+        title: "Delete",
+        description: "Delete records by ID. Always requires human approval; one approval covers all listed IDs. Cannot be undone.",
+        read_only: false,
+        destructive: true,
+        access: Access::Write,
+    },
+    Tool {
+        name: "view",
+        title: "View",
+        description: "Read the connected user's final view architecture and paginated inheritance chain. q filters lines and marks matching views. Readable views may differ from applied views due to groups or inactive views.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "view_run",
+        title: "Run saved view",
+        description: "Execute one of Odx's saved views (by id or name) on a granted environment, expanding dynamic date placeholders ({{today}}, {{days_ago:N}}, etc.) and returning its rows and total count.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "view_save",
+        title: "Save reusable view",
+        description: "Create or update a read-only saved view in Odx (model, domain with optional date placeholders, fields, order, limit). Makes no Odoo calls.",
+        read_only: false,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "views",
+        title: "Saved views",
+        description: "List Odx's saved views and the latest monitor results/alerts for environments granted to this client. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "wait",
+        title: "Wait for a condition",
+        description: "Poll search_count for matching records, or none with absent=true. Timeout defaults to 60 s, maximum 600 s; minimum interval 3 s. Returns matched=false on timeout.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "whoami",
+        title: "Odoo user",
+        description: "Odoo user used by the proxy: uid, login, name and companies.",
+        read_only: true,
+        destructive: false,
+        access: Access::Read,
+    },
+    Tool {
+        name: "write",
+        title: "Update",
+        description: "Update records by ID under the environment write mode. Relational delete/unlink commands require individual human approval.",
+        read_only: false,
+        destructive: true,
+        access: Access::Write,
+    },
+];
+
+pub(crate) fn tool(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|tool| tool.name == name)
+}
+
+/// tools.schema.json, parsed once.
+pub(crate) static SCHEMA: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(|| serde_json::from_str(SCHEMAS).expect("valid tools.schema.json"));
+
+/// Methods call treats as reads; all others are potential writes.
+const READ_METHODS: [&str; 10] = [
+    "check_access_rights",
+    "fields_get",
+    "get_external_id",
+    "get_views",
+    "name_search",
+    "read",
+    "read_group",
+    "search",
+    "search_count",
+    "search_read",
+];
+
+pub(crate) fn is_read_method(method: &str) -> bool {
+    READ_METHODS.contains(&method)
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolDefinition {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub input_schema: Value,
+    pub read_only: bool,
+    pub destructive: bool,
+}
+
+/// Published definitions with schemas from the contract.
+pub fn tool_definitions() -> Vec<ToolDefinition> {
+    TOOLS
+        .iter()
+        .map(|tool| ToolDefinition {
+            name: tool.name,
+            title: tool.title,
+            description: tool.description,
+            input_schema: SCHEMA["$defs"][tool.name].clone(),
+            read_only: tool.read_only,
+            destructive: tool.destructive,
+        })
+        .collect()
+}
+
+/// Environment resolved within the client's current grant.
+pub(crate) struct Target {
+    pub(crate) env: Environment,
+    pub(crate) global: Value,
+    pub(crate) session: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_registry_and_the_schema_list_the_same_tools() {
+        let mut schema: Vec<&str> = SCHEMA["$defs"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        schema.sort();
+        let names: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+        assert_eq!(
+            names, schema,
+            "registry sorted and matching tools.schema.json"
+        );
+        for tool in TOOLS {
+            assert!(
+                !tool.title.is_empty() && !tool.description.is_empty(),
+                "{}",
+                tool.name
+            );
+            assert!(
+                SCHEMA["$defs"][tool.name]["properties"].is_object(),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn published_catalog_is_sorted_complete_and_self_contained() {
+        let defs = tool_definitions();
+        assert_eq!(defs.len(), SCHEMA["$defs"].as_object().unwrap().len());
+        assert!(defs.iter().find(|d| d.name == "write").unwrap().destructive);
+        let names: Vec<_> = defs.iter().map(|d| d.name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+        for d in &defs {
+            assert_eq!(d.input_schema["type"], "object", "{}", d.name);
+            assert!(
+                d.input_schema["properties"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .all(|p| p["description"].as_str().is_some_and(|s| !s.is_empty())),
+                "{}: argumentos documentados",
+                d.name
+            );
+            let to_file = d.input_schema["properties"].get("to_file").is_some();
+            let with_file = [
+                "search_read",
+                "read",
+                "read_group",
+                "history",
+                "view",
+                "compare",
+                "call",
+            ];
+            assert_eq!(to_file, with_file.contains(&d.name), "{}", d.name);
+            assert!(!d.input_schema.to_string().contains("\"$ref\""));
+            assert!(!d.description.is_empty());
+        }
+    }
+}

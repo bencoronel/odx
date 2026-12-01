@@ -1,5 +1,6 @@
 //! The view tool: a view's inheritance chain with combined and per-view architecture.
 use super::*;
+use crate::policed::CallSpec;
 
 /// Maximum view inheritance depth in either direction.
 const MAX_VIEW_DEPTH: usize = 16;
@@ -56,20 +57,22 @@ impl Core {
         let mut up = Upstream::start();
         let mut warnings: Warnings = Vec::new();
         let result = self
-            .sub(
-                client,
-                &target,
-                &model,
-                "get_views",
-                json!([]),
-                kw(&[
-                    (
-                        "views",
-                        json!([[view_id.map_or(json!(false), |v| json!(v)), view_type]]),
-                    ),
-                    ("options", json!({})),
-                ]),
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    &model,
+                    "get_views",
+                    json!([]),
+                    kw(&[
+                        (
+                            "views",
+                            json!([[view_id.map_or(json!(false), |v| json!(v)), view_type]]),
+                        ),
+                        ("options", json!({})),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await?;
@@ -191,14 +194,16 @@ impl Core {
         }
         let read = || kw(&[("fields", json!(fields))]);
         let first = self
-            .sub(
-                client,
-                target,
-                "ir.ui.view",
-                "read",
-                json!([[root]]),
-                read(),
-                context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    "ir.ui.view",
+                    "read",
+                    json!([[root]]),
+                    read(),
+                    context,
+                ),
                 up,
             )
             .await;
@@ -232,14 +237,16 @@ impl Core {
                 break;
             }
             let parent = self
-                .sub(
-                    client,
-                    target,
-                    "ir.ui.view",
-                    "read",
-                    json!([[parent]]),
-                    read(),
-                    context,
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        "ir.ui.view",
+                        "read",
+                        json!([[parent]]),
+                        read(),
+                        context,
+                    ),
                     up,
                 )
                 .await;
@@ -272,22 +279,24 @@ impl Core {
                 break;
             }
             let kids = self
-                .sub(
-                    client,
-                    target,
-                    "ir.ui.view",
-                    "search_read",
-                    json!([]),
-                    kw(&[
-                        (
-                            "domain",
-                            json!([["inherit_id", "in", frontier], ["mode", "=", "extension"]]),
-                        ),
-                        ("fields", json!(fields)),
-                        ("limit", json!(room + 1)),
-                        ("order", json!("priority asc, id asc")),
-                    ]),
-                    context,
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        "ir.ui.view",
+                        "search_read",
+                        json!([]),
+                        kw(&[
+                            (
+                                "domain",
+                                json!([["inherit_id", "in", frontier], ["mode", "=", "extension"]]),
+                            ),
+                            ("fields", json!(fields)),
+                            ("limit", json!(room + 1)),
+                            ("order", json!("priority asc, id asc")),
+                        ]),
+                        context,
+                    ),
                     up,
                 )
                 .await;

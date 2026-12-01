@@ -8,12 +8,22 @@ use serde::Serialize;
 static FAVICON_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 #[derive(Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct FaviconPage {
     pub url: String,
     pub html: String,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct FaviconImage {
     pub content_type: String,
     pub data: Vec<u8>,

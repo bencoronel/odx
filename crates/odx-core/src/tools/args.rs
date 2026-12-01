@@ -2,8 +2,9 @@
 //! parsers for models, fields, domains, ids, order and paging.
 use crate::{
     output::{Format, ToolError},
-    tools::{catalog::SCHEMA, mutations},
+    tools::{mutations, registry::SCHEMA},
 };
+use chrono::{DateTime, Duration, Utc};
 use serde_json::{Map, Value, json};
 
 pub(crate) struct Args {
@@ -135,6 +136,14 @@ pub(crate) const MAX_PATH: usize = 4;
 pub(crate) fn field_paths(args: &mut Args, default: &[&str]) -> Result<Vec<String>, ToolError> {
     parse_fields(args, "fields", default, MAX_PATH)
 }
+fn valid_path(s: &str, max_segments: usize) -> bool {
+    s.split('.').count() <= max_segments
+        && s.split('.').all(|segment| is_identifier(segment, false))
+}
+/// A field name or a relational path such as partner_id.country_id.code.
+pub(crate) fn valid_field_path(s: &str) -> bool {
+    valid_path(s, MAX_PATH)
+}
 fn parse_fields(
     args: &mut Args,
     key: &'static str,
@@ -149,10 +158,7 @@ fn parse_fields(
     }
     let mut out: Vec<String> = Vec::new();
     for f in list {
-        let Some(name) = f.as_str().filter(|n| {
-            n.split('.').count() <= max_segments
-                && n.split('.').all(|segment| is_identifier(segment, false))
-        }) else {
+        let Some(name) = f.as_str().filter(|n| valid_path(n, max_segments)) else {
             return Err(ToolError::invalid(format!("invalid field: {f}")));
         };
         if out.iter().any(|x| x == name) {
@@ -168,11 +174,9 @@ pub(crate) fn with_id(mut fields: Vec<String>) -> Vec<String> {
     }
     fields
 }
-pub(crate) fn domain(args: &mut Args) -> Result<Value, ToolError> {
-    let Some(items) = args.array("domain")? else {
-        return Ok(json!([]));
-    };
-    for item in &items {
+/// Domain items are `&`, `|`, `!` or `[field, operator, value]`; the one check for MCP calls and saved views.
+pub(crate) fn validate_domain(items: &[Value]) -> Result<(), String> {
+    for item in items {
         let ok = match item {
             Value::String(op) => matches!(op.as_str(), "&" | "|" | "!"),
             Value::Array(t) => {
@@ -181,17 +185,70 @@ pub(crate) fn domain(args: &mut Args) -> Result<Value, ToolError> {
             _ => false,
         };
         if !ok {
-            return Err(ToolError::invalid(format!(
+            return Err(format!(
                 "invalid domain item: {item}; use [field, operator, value] or '&', '|', '!'"
-            )));
+            ));
         }
     }
-    // {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}, as in saved views.
-    Ok(crate::views::expand_domain_placeholders(
-        &Value::Array(items),
-        chrono::Utc::now(),
-    ))
+    Ok(())
 }
+pub(crate) fn domain(args: &mut Args) -> Result<Value, ToolError> {
+    let Some(items) = args.array("domain")? else {
+        return Ok(json!([]));
+    };
+    validate_domain(&items).map_err(ToolError::invalid)?;
+    // {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}, as in saved views.
+    Ok(expand_domain_placeholders(&Value::Array(items), Utc::now()))
+}
+/// Replace `{{today}}`, `{{now}}`, `{{days_ago:N}}`, and `{{hours_ago:N}}` inside domain strings.
+pub(crate) fn expand_domain_placeholders(value: &Value, now: DateTime<Utc>) -> Value {
+    match value {
+        Value::String(s) => Value::String(expand_string(s, now)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|v| expand_domain_placeholders(v, now))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), expand_domain_placeholders(v, now)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn expand_string(input: &str, now: DateTime<Utc>) -> String {
+    if !input.contains("{{") {
+        return input.to_owned();
+    }
+    let mut out = input
+        .replace("{{today}}", &now.format("%Y-%m-%d").to_string())
+        .replace("{{now}}", &now.format("%Y-%m-%d %H:%M:%S").to_string());
+    // Expand {{days_ago:N}} and {{hours_ago:N}}
+    for (prefix, unit_secs, fmt) in [
+        ("{{days_ago:", 86_400_i64, "%Y-%m-%d"),
+        ("{{hours_ago:", 3_600_i64, "%Y-%m-%d %H:%M:%S"),
+    ] {
+        while let Some(start) = out.find(prefix) {
+            let rest = &out[start + prefix.len()..];
+            let Some(end) = rest.find("}}") else {
+                break;
+            };
+            let raw_n = rest[..end].trim();
+            let Ok(n) = raw_n.parse::<i64>() else {
+                break;
+            };
+            let clamped = n.clamp(0, 3650);
+            let ts = now - Duration::seconds(clamped.saturating_mul(unit_secs));
+            let formatted = ts.format(fmt).to_string();
+            out.replace_range(start..start + prefix.len() + end + 2, &formatted);
+        }
+    }
+    out
+}
+
 /// Append id as a stable tie-breaker if missing.
 pub(crate) fn order(args: &mut Args, key: &'static str) -> Result<String, ToolError> {
     let Some(raw) = args.str_opt(key)? else {
@@ -272,6 +329,7 @@ pub(crate) fn kw(pairs: &[(&str, Value)]) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     #[test]
     fn arguments_reject_unknown_fields_nulls_and_bad_identifiers() {
@@ -287,5 +345,26 @@ mod tests {
         assert_eq!(order(&mut a, "order").unwrap(), "name desc, id asc");
         let mut a = Args::for_tool("search_read", json!({"fields":["name","name"]})).unwrap();
         assert!(fields(&mut a, &[]).is_err());
+    }
+
+    #[test]
+    fn expands_date_and_time_placeholders_in_domains() {
+        let now = Utc.with_ymd_and_hms(2026, 11, 26, 14, 30, 0).unwrap();
+        let domain = json!([
+            ["create_date", ">=", "{{days_ago:7}}"],
+            ["write_date", "<=", "{{hours_ago:2}}"],
+            ["date", "=", "{{today}}"],
+            ["state", "=", "draft"]
+        ]);
+        let expanded = expand_domain_placeholders(&domain, now);
+        assert_eq!(
+            expanded,
+            json!([
+                ["create_date", ">=", "2026-11-19"],
+                ["write_date", "<=", "2026-11-26 12:30:00"],
+                ["date", "=", "2026-11-26"],
+                ["state", "=", "draft"]
+            ])
+        );
     }
 }

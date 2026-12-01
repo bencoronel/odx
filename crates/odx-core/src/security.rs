@@ -39,8 +39,9 @@ pub fn harden_process() -> std::io::Result<()> {
 
 /// Allocation stays fixed and immutable; Sodium clears it on release.
 struct LockedBytes(SecureVec<u8>);
-// SAFETY: expose immutable references only; Arc keeps the allocation alive.
+// SAFETY: the allocation is never mutated after construction and only shared `&[u8]` views leave it; Arc keeps it alive, so moving it across threads is sound.
 unsafe impl Send for LockedBytes {}
+// SAFETY: same invariant: every access is a read of immutable memory, so concurrent `&LockedBytes` use cannot race.
 unsafe impl Sync for LockedBytes {}
 impl LockedBytes {
     fn new(value: &[u8]) -> Result<Self> {
@@ -144,6 +145,26 @@ impl AsRef<[u8]> for WipeBody {
     }
 }
 
+/// The one secret-scrubbing rule: the environment credential and local `odx_` tokens.
+pub(crate) fn redact_text(text: &str, env: &crate::config::Environment) -> String {
+    let mut clean = env.redact(text);
+    // Local tokens have an odx_ prefix and 64 hex digits.
+    let mut offset = 0;
+    while let Some(start) = clean[offset..].find("odx_").map(|i| i + offset) {
+        let end = start + 68;
+        if clean
+            .as_bytes()
+            .get(start + 4..end)
+            .is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
+        {
+            clean.replace_range(start..end, "[redacted]");
+            offset = start + 10;
+        } else {
+            offset = start + 4;
+        }
+    }
+    clean
+}
 #[cfg(test)]
 mod tests {
     use super::*;

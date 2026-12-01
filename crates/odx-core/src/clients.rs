@@ -31,6 +31,11 @@ const TOKEN_BYTES: usize = 32;
 const MAX_LABEL: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum Capability {
     #[serde(rename = "odoo:read")]
     OdooRead,
@@ -87,6 +92,11 @@ impl std::fmt::Debug for ClientGrant {
 
 /// Admin grant view without token or hash.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ClientView {
     pub local_stdio: bool,
     pub id: String,
@@ -279,6 +289,11 @@ struct OpenConnection {
 
 /// Process that launched a connector, such as a `claude` session.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct AgentProcess {
     pub pid: Option<u32>,
     pub command: Option<String>,
@@ -287,7 +302,13 @@ pub struct AgentProcess {
 
 /// Open MCP connection shown in the app.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct McpConnectionInfo {
+    #[cfg_attr(test, ts(as = "u32"))]
     pub id: u64,
     pub client_id: String,
     pub client_label: Option<String>,
@@ -295,6 +316,7 @@ pub struct McpConnectionInfo {
     #[serde(flatten)]
     pub agent: AgentProcess,
     /// Tool calls made on this connection.
+    #[cfg_attr(test, ts(as = "u32"))]
     pub calls: u64,
 }
 
@@ -331,7 +353,7 @@ impl Core {
     /// After client changes, revoke and record its unsent requests.
     async fn client_changed(&self, mut s: tokio::sync::MutexGuard<'_, Inner>, id: &str) {
         let revoked = revoke_client(&mut s.pending, id);
-        let ended = s.end(revoked, "revoked");
+        let ended = s.end(revoked, crate::audit::AuditOutcome::Revoked);
         drop(s);
         self.record(ended).await;
     }
@@ -355,7 +377,8 @@ impl Core {
             .map(|u| u.seeded_session == Some(session))
             .unwrap_or(true);
         if !seeded && let Some(audit) = audit {
-            let history = tokio::task::spawn_blocking(move || audit.last_used())
+            let ids: Vec<String> = views.iter().map(|v| v.id.clone()).collect();
+            let history = tokio::task::spawn_blocking(move || audit.last_used(&ids))
                 .await
                 .ok()
                 .and_then(|r| r.ok());
@@ -387,7 +410,10 @@ impl Core {
         client_id: &str,
         agent: AgentProcess,
     ) -> ConnectionGuard {
-        let mut usage = self.usage.lock().expect("usage");
+        let mut usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         usage.next_connection += 1;
         let id = usage.next_connection;
         let close = Arc::new(tokio::sync::Notify::new());
@@ -409,7 +435,10 @@ impl Core {
     }
     /// Close an open MCP connection; its connector exits and its unsent requests are cancelled.
     pub fn close_connection(&self, id: u64) -> bool {
-        let usage = self.usage.lock().expect("usage");
+        let usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(connection) = usage.connections.get(&id) else {
             return false;
         };
@@ -431,7 +460,10 @@ impl Core {
                 })
                 .unwrap_or_default()
         };
-        let usage = self.usage.lock().expect("usage");
+        let usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut list: Vec<McpConnectionInfo> = usage
             .connections
             .iter()

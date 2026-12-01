@@ -17,9 +17,181 @@ pub enum Outcome {
     Uncertain,
 }
 
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotSent => "not_sent",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+        }
+    }
+}
+
+/// Error codes whose message is Odoo or network detail the desktop may show.
+pub fn shows_upstream_detail(code: &str) -> bool {
+    matches!(
+        code,
+        "upstream_error" | "upstream_network" | "upstream_timeout"
+    )
+}
+
+/// Error codes published in the API/MCP envelope. Each maps explicitly to its HTTP status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorCode {
+    InvalidArguments,
+    Unauthenticated,
+    NotFound,
+    Forbidden,
+    EnvironmentUnavailable,
+    ApprovalRejected,
+    ApprovalRevoked,
+    ApprovalExpired,
+    Cancelled,
+    RequestTooLarge,
+    OutputTooLarge,
+    CapacityExceeded,
+    IncompatibleProtocol,
+    IncompatibleMethod,
+    ApprovalConflict,
+    Ambiguous,
+    UpstreamAuth,
+    UpstreamError,
+    UpstreamNetwork,
+    UncertainResult,
+    UpstreamTimeout,
+    OutputStorageError,
+    AuditUnavailable,
+    ConfirmationRequired,
+    Desktop,
+    Export,
+    Locked,
+    ServiceUnavailable,
+    Terminal,
+    Timeout,
+    Unavailable,
+}
+impl ErrorCode {
+    pub const ALL: &[ErrorCode] = &[
+        Self::InvalidArguments,
+        Self::Unauthenticated,
+        Self::NotFound,
+        Self::Forbidden,
+        Self::EnvironmentUnavailable,
+        Self::ApprovalRejected,
+        Self::ApprovalRevoked,
+        Self::ApprovalExpired,
+        Self::Cancelled,
+        Self::RequestTooLarge,
+        Self::OutputTooLarge,
+        Self::CapacityExceeded,
+        Self::IncompatibleProtocol,
+        Self::IncompatibleMethod,
+        Self::ApprovalConflict,
+        Self::Ambiguous,
+        Self::UpstreamAuth,
+        Self::UpstreamError,
+        Self::UpstreamNetwork,
+        Self::UncertainResult,
+        Self::UpstreamTimeout,
+        Self::OutputStorageError,
+        Self::AuditUnavailable,
+        Self::ConfirmationRequired,
+        Self::Desktop,
+        Self::Export,
+        Self::Locked,
+        Self::ServiceUnavailable,
+        Self::Terminal,
+        Self::Timeout,
+        Self::Unavailable,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidArguments => "invalid_arguments",
+            Self::Unauthenticated => "unauthenticated",
+            Self::NotFound => "not_found",
+            Self::Forbidden => "forbidden",
+            Self::EnvironmentUnavailable => "environment_unavailable",
+            Self::ApprovalRejected => "approval_rejected",
+            Self::ApprovalRevoked => "approval_revoked",
+            Self::ApprovalExpired => "approval_expired",
+            Self::Cancelled => "cancelled",
+            Self::RequestTooLarge => "request_too_large",
+            Self::OutputTooLarge => "output_too_large",
+            Self::CapacityExceeded => "capacity_exceeded",
+            Self::IncompatibleProtocol => "incompatible_protocol",
+            Self::IncompatibleMethod => "incompatible_method",
+            Self::ApprovalConflict => "approval_conflict",
+            Self::Ambiguous => "ambiguous",
+            Self::UpstreamAuth => "upstream_auth",
+            Self::UpstreamError => "upstream_error",
+            Self::UpstreamNetwork => "upstream_network",
+            Self::UncertainResult => "uncertain_result",
+            Self::UpstreamTimeout => "upstream_timeout",
+            Self::OutputStorageError => "output_storage_error",
+            Self::AuditUnavailable => "audit_unavailable",
+            Self::ConfirmationRequired => "confirmation_required",
+            Self::Desktop => "desktop",
+            Self::Export => "export",
+            Self::Locked => "locked",
+            Self::ServiceUnavailable => "service_unavailable",
+            Self::Terminal => "terminal",
+            Self::Timeout => "timeout",
+            Self::Unavailable => "unavailable",
+        }
+    }
+    pub fn http_status(self) -> u16 {
+        match self {
+            Self::InvalidArguments => 400,
+            Self::Unauthenticated => 401,
+            Self::NotFound => 404,
+            Self::Forbidden
+            | Self::EnvironmentUnavailable
+            | Self::ApprovalRejected
+            | Self::ApprovalRevoked => 403,
+            Self::ApprovalExpired | Self::Cancelled => 408,
+            Self::RequestTooLarge | Self::OutputTooLarge => 413,
+            Self::CapacityExceeded => 429,
+            Self::IncompatibleProtocol
+            | Self::IncompatibleMethod
+            | Self::ApprovalConflict
+            | Self::Ambiguous => 409,
+            Self::UpstreamAuth
+            | Self::UpstreamError
+            | Self::UpstreamNetwork
+            | Self::UncertainResult => 502,
+            Self::UpstreamTimeout => 504,
+            Self::OutputStorageError => 507,
+            Self::AuditUnavailable
+            | Self::ConfirmationRequired
+            | Self::Desktop
+            | Self::Export
+            | Self::Locked
+            | Self::ServiceUnavailable
+            | Self::Terminal
+            | Self::Timeout
+            | Self::Unavailable => 503,
+        }
+    }
+}
+impl PartialEq<&str> for ErrorCode {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl serde::Serialize for ErrorCode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToolError {
-    pub code: &'static str,
+    pub code: ErrorCode,
     pub message: String,
     pub outcome: Outcome,
     /// Desktop-only localization metadata; deliberately omitted from API/MCP envelopes.
@@ -27,7 +199,7 @@ pub struct ToolError {
     pub ui_params: Value,
 }
 impl ToolError {
-    pub fn new(code: &'static str, message: impl Into<String>, outcome: Outcome) -> Self {
+    pub fn new(code: ErrorCode, message: impl Into<String>, outcome: Outcome) -> Self {
         Self {
             code,
             message: message.into(),
@@ -37,7 +209,7 @@ impl ToolError {
         }
     }
     pub fn invalid(message: impl Into<String>) -> Self {
-        Self::new("invalid_arguments", message, Outcome::NotSent)
+        Self::new(ErrorCode::InvalidArguments, message, Outcome::NotSent)
     }
     pub fn with_ui_error(mut self, code: &'static str, params: Value) -> Self {
         self.ui_code = Some(code);
@@ -45,38 +217,23 @@ impl ToolError {
         self
     }
     pub fn http_status(&self) -> u16 {
-        match self.code {
-            "invalid_arguments" => 400,
-            "unauthenticated" => 401,
-            "not_found" => 404,
-            "forbidden" | "environment_unavailable" | "approval_rejected" | "approval_revoked" => {
-                403
-            }
-            "approval_expired" | "cancelled" => 408,
-            "request_too_large" | "output_too_large" => 413,
-            "capacity_exceeded" => 429,
-            "incompatible_protocol" | "incompatible_method" | "approval_conflict" | "ambiguous" => {
-                409
-            }
-            "upstream_auth" | "upstream_error" | "upstream_network" | "uncertain_result" => 502,
-            "upstream_timeout" => 504,
-            "output_storage_error" => 507,
-            _ => 503,
-        }
+        self.code.http_status()
     }
     /// API error envelope. Odoo errors add details.exception/kind/message; retryable tells a script whether the
     /// same call may simply be repeated later.
     pub fn envelope(&self, request_id: &str) -> Value {
-        let details = (self.code == "upstream_error")
+        let details = (self.code == ErrorCode::UpstreamError)
             .then(|| exception_details(&self.message))
             .flatten();
         let retryable = self.outcome != Outcome::Uncertain
             && (matches!(
                 self.code,
-                "capacity_exceeded" | "upstream_network" | "upstream_timeout"
+                ErrorCode::CapacityExceeded
+                    | ErrorCode::UpstreamNetwork
+                    | ErrorCode::UpstreamTimeout
             ) || details.as_ref().is_some_and(|d| d["kind"] == "concurrency"));
         let mut error = json!({
-            "code": self.code,
+            "code": self.code.as_str(),
             "message": self.message,
             "request_id": request_id,
             "outcome": self.outcome,
@@ -89,12 +246,12 @@ impl ToolError {
     }
     /// Compact MCP error text with isError.
     pub fn compact(&self) -> String {
-        let outcome = match self.outcome {
-            Outcome::NotSent => "not_sent",
-            Outcome::Failed => "failed",
-            Outcome::Uncertain => "uncertain",
-        };
-        format!("error {} ({outcome}): {}", self.code, self.message)
+        format!(
+            "error {} ({}): {}",
+            self.code,
+            self.outcome.as_str(),
+            self.message
+        )
     }
 }
 
@@ -154,6 +311,14 @@ pub struct ToolOutput {
     pub trunc: usize,
 }
 impl ToolOutput {
+    pub(crate) fn compact(data: Value) -> Self {
+        Self {
+            data,
+            meta: Map::new(),
+            format: Format::Compact,
+            trunc: 200,
+        }
+    }
     pub fn envelope(&self) -> Value {
         if self.meta.is_empty() {
             json!({"data": self.data})
@@ -237,7 +402,7 @@ pub fn fit_with(
         }
         let Value::Array(rows) = &mut output.data else {
             return Err(ToolError::new(
-                "output_too_large",
+                ErrorCode::OutputTooLarge,
                 format!(
                     "result uses {} bytes, exceeding the {MAX_OUTPUT} limit",
                     size(&rendered)
@@ -247,7 +412,7 @@ pub fn fit_with(
         };
         if rows.len() <= 1 {
             return Err(ToolError::new(
-                "output_too_large",
+                ErrorCode::OutputTooLarge,
                 "a single row exceeds the output limit; request fewer fields",
                 Outcome::Failed,
             ));
@@ -366,12 +531,13 @@ fn compact(output: &ToolOutput) -> String {
 }
 
 fn from_error(error: OdxError) -> ToolError {
+    let outcome = error.outcome();
     match error {
-        OdxError::Locked => ToolError::new("locked", "Odx vault is locked", Outcome::NotSent),
+        OdxError::Locked => ToolError::new(ErrorCode::Locked, "Odx vault is locked", outcome),
         OdxError::Unauthorized | OdxError::ClientNotFound => ToolError::new(
-            "unauthenticated",
+            ErrorCode::Unauthenticated,
             "invalid, replaced or revoked client token",
-            Outcome::NotSent,
+            outcome,
         ),
         OdxError::Invalid(_) => ToolError::invalid("invalid input"),
         error @ OdxError::Validation { .. } => {
@@ -380,69 +546,69 @@ fn from_error(error: OdxError) -> ToolError {
             ToolError::invalid(error.to_string()).with_ui_error(code, params)
         }
         OdxError::EnvironmentNotFound => ToolError::new(
-            "environment_unavailable",
+            ErrorCode::EnvironmentUnavailable,
             "environment unavailable to this client",
-            Outcome::NotSent,
+            outcome,
         ),
         OdxError::Denied | OdxError::RuleDenied(_) => ToolError::new(
-            "forbidden",
+            ErrorCode::Forbidden,
             "denied by environment policy",
-            Outcome::NotSent,
+            outcome,
         ),
         OdxError::ApprovalUnavailable => ToolError::new(
-            "approval_revoked",
+            ErrorCode::ApprovalRevoked,
             "request no longer valid: revoked, expired or environment changed",
-            Outcome::NotSent,
+            outcome,
         ),
         OdxError::Uncertain => ToolError::new(
-            "uncertain_result",
+            ErrorCode::UncertainResult,
             "Odoo may have applied the write; no retry was attempted. Check its state before repeating",
-            Outcome::Uncertain,
+            outcome,
         ),
         OdxError::Persistence | OdxError::Io(_) | OdxError::Json(_) => ToolError::new(
-            "audit_unavailable",
+            ErrorCode::AuditUnavailable,
             "could not record audit; nothing was sent to Odoo",
-            Outcome::NotSent,
+            outcome,
         ),
         OdxError::Capacity => ToolError::new(
-            "capacity_exceeded",
+            ErrorCode::CapacityExceeded,
             "capacity limit reached; retry later",
-            Outcome::NotSent,
+            outcome,
         ),
-        OdxError::Remote(m) => ToolError::new("upstream_error", m, Outcome::Failed),
+        OdxError::Remote(m) => ToolError::new(ErrorCode::UpstreamError, m, outcome),
         OdxError::AuthenticationRejected => ToolError::new(
-            "upstream_auth",
+            ErrorCode::UpstreamAuth,
             "Odoo rejected the environment credential",
-            Outcome::Failed,
+            outcome,
         ),
         OdxError::Network {
             kind: "timeout",
             message,
-        } => ToolError::new("upstream_timeout", message, Outcome::Failed),
+        } => ToolError::new(ErrorCode::UpstreamTimeout, message, outcome),
         OdxError::Network {
             kind: "proxy",
             message,
         } => ToolError::new(
-            "upstream_network",
+            ErrorCode::UpstreamNetwork,
             format!("outbound proxy failure: {message}"),
-            Outcome::Failed,
+            outcome,
         ),
         OdxError::Network { message, .. } => {
-            ToolError::new("upstream_network", message, Outcome::Failed)
+            ToolError::new(ErrorCode::UpstreamNetwork, message, outcome)
         }
         error @ OdxError::HttpStatus { .. } => {
             let (code, params) = (error.code(), error.ui_params());
-            ToolError::new("upstream_error", error.to_string(), Outcome::Failed)
+            ToolError::new(ErrorCode::UpstreamError, error.to_string(), outcome)
                 .with_ui_error(code, params)
         }
-        OdxError::Upstream(m) => ToolError::new("upstream_network", m, Outcome::Failed),
+        OdxError::Upstream(m) => ToolError::new(ErrorCode::UpstreamNetwork, m, outcome),
         e @ OdxError::ResponseTooLarge { .. } => {
-            ToolError::new("output_too_large", e.to_string(), Outcome::Failed)
+            ToolError::new(ErrorCode::OutputTooLarge, e.to_string(), outcome)
         }
         OdxError::UnlockFailed => ToolError::new(
-            "service_unavailable",
+            ErrorCode::ServiceUnavailable,
             "service unavailable",
-            Outcome::NotSent,
+            outcome,
         ),
     }
 }
@@ -453,7 +619,7 @@ impl From<OdxError> for ToolError {
 }
 
 pub(crate) fn not_found(message: impl Into<String>) -> ToolError {
-    ToolError::new("not_found", message, Outcome::Failed)
+    ToolError::new(ErrorCode::NotFound, message, Outcome::Failed)
 }
 
 #[cfg(test)]
@@ -495,7 +661,7 @@ mod tests {
             ToolError::new(code, message, outcome).envelope("r")["error"].clone()
         };
         let e = error(
-            "upstream_error",
+            ErrorCode::UpstreamError,
             "odoo.exceptions.ValidationError: El NIF no es válido: x",
             Outcome::Failed,
         );
@@ -505,7 +671,7 @@ mod tests {
         );
         assert_eq!(e["retryable"], false);
         let e = error(
-            "upstream_error",
+            ErrorCode::UpstreamError,
             "psycopg2.errors.SerializationFailure: could not serialize access",
             Outcome::Failed,
         );
@@ -514,20 +680,28 @@ mod tests {
             (json!("concurrency"), json!(true))
         );
         assert_eq!(
-            error("upstream_error", "KeyError: 'no_existe'", Outcome::Failed)["details"]["kind"],
+            error(
+                ErrorCode::UpstreamError,
+                "KeyError: 'no_existe'",
+                Outcome::Failed
+            )["details"]["kind"],
             "invalid_request"
         );
         assert!(
-            error("upstream_error", "Invalid field: x", Outcome::Failed)
-                .get("details")
-                .is_none()
+            error(
+                ErrorCode::UpstreamError,
+                "Invalid field: x",
+                Outcome::Failed
+            )
+            .get("details")
+            .is_none()
         );
         assert_eq!(
-            error("upstream_timeout", "slow", Outcome::Failed)["retryable"],
+            error(ErrorCode::UpstreamTimeout, "slow", Outcome::Failed)["retryable"],
             true
         );
         assert_eq!(
-            error("upstream_timeout", "slow", Outcome::Uncertain)["retryable"],
+            error(ErrorCode::UpstreamTimeout, "slow", Outcome::Uncertain)["retryable"],
             false
         );
     }

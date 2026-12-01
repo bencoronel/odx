@@ -1,5 +1,6 @@
 //! SQLCipher-encrypted audit events with one projection per request.
 use crate::execution::Core;
+use crate::security::redact_text;
 use crate::{
     config::Environment,
     error::{OdxError, Result},
@@ -38,6 +39,67 @@ pub struct AuditEvent {
     pub outcome: String,
 }
 
+/// The state of a request in the audit log; the strings are persisted and shown by the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// The wire strings are `as_str`; the test in enums.test.ts compares them with this generated union.
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/desktop/src/bindings/",
+        rename_all = "snake_case"
+    )
+)]
+pub enum AuditOutcome {
+    Pending,
+    Attempted,
+    Succeeded,
+    Failed,
+    Uncertain,
+    NotSent,
+    Denied,
+    Rejected,
+    Cancelled,
+    Expired,
+    Revoked,
+}
+impl AuditOutcome {
+    const ALL: [Self; 11] = [
+        Self::Pending,
+        Self::Attempted,
+        Self::Succeeded,
+        Self::Failed,
+        Self::Uncertain,
+        Self::NotSent,
+        Self::Denied,
+        Self::Rejected,
+        Self::Cancelled,
+        Self::Expired,
+        Self::Revoked,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Attempted => "attempted",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+            Self::NotSent => "not_sent",
+            Self::Denied => "denied",
+            Self::Rejected => "rejected",
+            Self::Cancelled => "cancelled",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+        }
+    }
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|outcome| outcome.as_str() == text)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct AuditRequest {
     pub log: std::sync::Arc<AuditLog>,
@@ -47,25 +109,42 @@ pub(crate) struct AuditRequest {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct AuditDetails {
     pub request: Option<AuditPayload>,
     pub response: Option<AuditPayload>,
     pub error: Option<AuditPayload>,
     /// Stable application error identity for localized desktop activity details.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub error_code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "Record<string, string | number>"))]
+    #[cfg_attr(test, ts(optional))]
     pub error_params: Option<Value>,
+    #[cfg_attr(test, ts(as = "Option<u32>"))]
     pub duration_ms: Option<u64>,
     /// Write authorization: individual approval, rule ID or free-write mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub authorization: Option<crate::policy::Authorization>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub policy_rules: Option<Vec<crate::policy::RuleTrace>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub redacted_fields: Option<Vec<String>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct AuditPayload {
     pub text: String,
     pub truncated: bool,
@@ -156,7 +235,7 @@ impl Core {
         client: Option<&str>,
         env: &str,
         operation: &str,
-        outcome: &str,
+        outcome: AuditOutcome,
         details: AuditDetails,
     ) -> Result<AuditRequest> {
         self.log_request_as(
@@ -174,7 +253,7 @@ impl Core {
         client: Option<&str>,
         env: &str,
         operation: &str,
-        outcome: &str,
+        outcome: AuditOutcome,
         request_id: &str,
         details: AuditDetails,
     ) -> Result<AuditRequest> {
@@ -206,7 +285,7 @@ impl Core {
         client: Option<&str>,
         env: &str,
         operation: &str,
-        outcome: &str,
+        outcome: AuditOutcome,
     ) -> Result<()> {
         self.append(audit, client, env, operation, outcome, true)
             .await
@@ -218,7 +297,7 @@ impl Core {
         client: Option<&str>,
         env: &str,
         operation: &str,
-        outcome: &str,
+        outcome: AuditOutcome,
     ) -> Result<()> {
         self.append(audit, client, env, operation, outcome, false)
             .await
@@ -229,7 +308,7 @@ impl Core {
         client: Option<&str>,
         env: &str,
         operation: &str,
-        outcome: &str,
+        outcome: AuditOutcome,
         bounded: bool,
     ) -> Result<()> {
         let event = AuditEvent {
@@ -239,7 +318,7 @@ impl Core {
             client_id: client.map(Into::into),
             environment_id: env.into(),
             operation: operation.into(),
-            outcome: outcome.into(),
+            outcome: outcome.as_str().into(),
         };
         // Run SQLCipher fsync outside worker threads.
         let log = audit.log;
@@ -346,25 +425,6 @@ fn sensitive_key(key: &str) -> bool {
     .iter()
     .any(|part| key.contains(part))
 }
-fn redact_text(text: &str, env: &Environment) -> String {
-    let mut clean = env.redact(text);
-    // Local tokens have an odx_ prefix and 64 hex digits.
-    let mut offset = 0;
-    while let Some(start) = clean[offset..].find("odx_").map(|i| i + offset) {
-        let end = start + 68;
-        if clean
-            .as_bytes()
-            .get(start + 4..end)
-            .is_some_and(|s| s.iter().all(u8::is_ascii_hexdigit))
-        {
-            clean.replace_range(start..end, "[redacted]");
-            offset = start + 10;
-        } else {
-            offset = start + 4;
-        }
-    }
-    clean
-}
 struct Redacted<'a> {
     value: &'a Value,
     env: &'a Environment,
@@ -426,8 +486,15 @@ const PAGE_SQL: &str = "SELECT at,activity_key,environment_id,client_id,operatio
                 AND (?3=0 OR write=1) AND (?4=0 OR outcome IN ('failed','uncertain','rejected','cancelled'))
                 AND (?5='' OR instr(lower(operation),?5)>0 OR instr(lower(outcome),?5)>0
                     OR environment_id IN (SELECT value FROM json_each(?6)) OR client_id IN (SELECT value FROM json_each(?7)))
-                AND (?10 IS NULL OR at>=?10) AND at>=?11
+                AND (?10 IS NULL OR at>=?10) AND at>=?11 AND (at,activity_key)>=(?12,?13)
                 ORDER BY at DESC,activity_key DESC LIMIT 101";
+
+/// Rows one text-search page may scan before it returns with a continuation cursor.
+const SCAN_BOUND: i64 = 10_000;
+/// Boundary of the scan window: the SCAN_BOUND-th row after the cursor, from the covering index only.
+const BOUND_SQL: &str =
+    "SELECT at,activity_key FROM activity WHERE (at,activity_key)<(?1,?2) AND at>=?3
+                ORDER BY at DESC,activity_key DESC LIMIT 1 OFFSET ?4";
 
 pub struct AuditLog {
     database: std::sync::Arc<crate::database::Database>,
@@ -515,19 +582,23 @@ impl AuditLog {
             Ok(())
         })
     }
-    pub(crate) fn last_used(&self) -> Result<Vec<(String, chrono::DateTime<Utc>)>> {
+    /// Last event per client: the newest `at` each, answered from audit_events_client.
+    pub(crate) fn last_used(&self, ids: &[String]) -> Result<Vec<(String, chrono::DateTime<Utc>)>> {
+        use rusqlite::OptionalExtension;
         let conn = self.database.lock()?;
-        let mut statement = conn.prepare("SELECT client_id,MAX(at) FROM audit_events WHERE client_id IS NOT NULL GROUP BY client_id")?;
-        let rows =
-            statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-        rows.map(|row| {
-            let (id, at) = row?;
-            Ok((
-                id,
-                chrono::DateTime::from_timestamp_micros(at).ok_or(OdxError::Persistence)?,
-            ))
-        })
-        .collect()
+        let mut statement = conn
+            .prepare("SELECT at FROM audit_events WHERE client_id=?1 ORDER BY at DESC LIMIT 1")?;
+        let mut used = Vec::new();
+        for id in ids {
+            let at: Option<i64> = statement.query_row([id], |r| r.get(0)).optional()?;
+            if let Some(at) = at {
+                used.push((
+                    id.clone(),
+                    chrono::DateTime::from_timestamp_micros(at).ok_or(OdxError::Persistence)?,
+                ));
+            }
+        }
+        Ok(used)
     }
     /// Up to 100 requests, newest first, after `cursor`. Read audit_events only for returned rows.
     pub fn page(
@@ -550,8 +621,41 @@ impl AuditLog {
             .collect();
         // Without a cursor, scan activity_date from the newest entry.
         let (at, key) = cursor.map_or((i64::MAX, ""), |c| (c.at, c.key.as_str()));
+        let since = (Utc::now()
+            - chrono::Duration::days(i64::from(self.retention_days.load(Ordering::Acquire))))
+        .timestamp_micros(); // Retention applies to what is shown even between periodic prunes.
         let conn = self.database.lock()?;
-        let mut statement = conn.prepare(PAGE_SQL)?;
+        // A text search scans rows, so it stops at the SCAN_BOUND-th and continues from there.
+        let bound: Option<(i64, String)> = if q.is_empty() {
+            None
+        } else {
+            use rusqlite::OptionalExtension;
+            conn.query_row(
+                BOUND_SQL,
+                rusqlite::params![at, key, since, SCAN_BOUND - 1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        };
+        let (low_at, low_key) = bound.clone().unwrap_or((i64::MIN, String::new()));
+        // Name clauses only when a name matches, and plain equality so the (id, at, key) indexes apply.
+        let mut sql = PAGE_SQL.to_string();
+        if matching_envs.is_empty() {
+            sql = sql.replace(
+                " OR environment_id IN (SELECT value FROM json_each(?6))",
+                "",
+            );
+        }
+        if matching_clients.is_empty() {
+            sql = sql.replace(" OR client_id IN (SELECT value FROM json_each(?7))", "");
+        }
+        if filter.environment_id.is_some() {
+            sql = sql.replace("(?1 IS NULL OR environment_id=?1)", "environment_id=?1");
+        }
+        if filter.client_id.is_some() {
+            sql = sql.replace("(?2 IS NULL OR client_id=?2)", "client_id=?2");
+        }
+        let mut statement = conn.prepare(&sql)?;
         let rows = statement.query_map(
             rusqlite::params![
                 filter.environment_id,
@@ -564,12 +668,10 @@ impl AuditLog {
                 at,
                 key,
                 filter.since.map(|since| since.timestamp_micros()),
-                // Retention applies to what is shown even between periodic prunes.
-                (Utc::now()
-                    - chrono::Duration::days(i64::from(
-                        self.retention_days.load(Ordering::Acquire)
-                    )))
-                .timestamp_micros(),
+                // One lower limit on `at` so the index range ends at the window boundary.
+                since.max(low_at),
+                low_at,
+                low_key,
             ],
             |r| {
                 let at: i64 = r.get(0)?;
@@ -596,6 +698,9 @@ impl AuditLog {
                 key: key.clone(),
             }
         });
+        // Fewer than a page but rows left unscanned: continue after the scanned window.
+        let next =
+            next.or_else(|| bound.map(|(at, key)| crate::activity::ActivityCursor { at, key }));
         Ok((rows.into_iter().map(|(_, _, event)| event).collect(), next))
     }
 }
@@ -636,7 +741,10 @@ pub(crate) fn insert_event(tx: &rusqlite::Transaction<'_>, event: &AuditEvent) -
         rusqlite::params![activity_key, at, event.client_id, clear.as_slice(), bytes],
     )?;
     let seq = tx.last_insert_rowid();
-    let terminal = !matches!(event.outcome.as_str(), "pending" | "attempted");
+    let terminal = !matches!(
+        AuditOutcome::parse(&event.outcome),
+        Some(AuditOutcome::Pending | AuditOutcome::Attempted)
+    );
     tx.execute("INSERT INTO activity(activity_key,at,environment_id,client_id,operation,outcome,write,terminal,last_seq)
         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
         ON CONFLICT(activity_key) DO UPDATE SET at=excluded.at,environment_id=excluded.environment_id,
@@ -682,6 +790,144 @@ fn prune_retention(tx: &rusqlite::Transaction<'_>, days: i64, max_history: i64) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn event(id: usize, client: Option<&str>, env: &str, op: &str) -> AuditEvent {
+        AuditEvent {
+            request_id: Some(format!("r{id}")),
+            details: None,
+            at: Utc::now() - chrono::Duration::microseconds(1_000_000 - id as i64),
+            client_id: client.map(Into::into),
+            environment_id: env.into(),
+            operation: op.into(),
+            outcome: "succeeded".into(),
+        }
+    }
+    fn plan(audit: &AuditLog, sql: &str, params: &[&dyn rusqlite::ToSql]) -> String {
+        let conn = audit.database.lock().unwrap();
+        let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = statement
+            .query_map(params, |r| r.get::<_, String>(3))
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+    }
+    #[test]
+    fn environment_and_client_filters_use_their_indexes_and_last_used_uses_the_client_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault =
+            crate::vault::Vault::create(dir.path().join("vault.sqlite3"), "fictional password")
+                .unwrap();
+        let audit = AuditLog::for_vault(&vault);
+        for i in 0..30 {
+            audit
+                .append(&event(i, Some("c1"), "e1", "read:res.partner"))
+                .unwrap();
+        }
+        let p: &[&dyn rusqlite::ToSql] = &[
+            &"e1",
+            &"c1",
+            &false,
+            &false,
+            &"",
+            &"[]",
+            &"[]",
+            &i64::MAX,
+            &"",
+            &Option::<i64>::None,
+            &0i64,
+            &i64::MIN,
+            &"",
+        ];
+        let env = plan(
+            &audit,
+            &PAGE_SQL.replace("(?1 IS NULL OR environment_id=?1)", "environment_id=?1"),
+            p,
+        );
+        assert!(env.contains("activity_environment_date"), "{env}");
+        let client = plan(
+            &audit,
+            &PAGE_SQL.replace("(?2 IS NULL OR client_id=?2)", "client_id=?2"),
+            p,
+        );
+        assert!(client.contains("activity_client_date"), "{client}");
+        assert!(
+            !env.contains("TEMP B-TREE") && !client.contains("TEMP B-TREE"),
+            "{env} {client}"
+        );
+        let last = plan(
+            &audit,
+            "SELECT at FROM audit_events WHERE client_id=?1 ORDER BY at DESC LIMIT 1",
+            &[&"c1"],
+        );
+        assert!(last.contains("audit_events_client"), "{last}");
+        assert!(!last.contains("SCAN"), "{last}");
+        let used = audit.last_used(&["c1".into(), "nobody".into()]).unwrap();
+        assert_eq!(used.len(), 1);
+        assert_eq!(used[0].0, "c1");
+    }
+    #[test]
+    fn indexes_are_added_to_databases_that_lack_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.sqlite3");
+        drop(crate::vault::Vault::create(&path, "fictional password").unwrap());
+        {
+            let vault = crate::vault::Vault::unlock(&path, "fictional password").unwrap();
+            vault
+                .database
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "DROP INDEX activity_environment_date; DROP INDEX activity_client_date;",
+                )
+                .unwrap();
+        }
+        let vault = crate::vault::Vault::unlock(&path, "fictional password").unwrap();
+        let conn = vault.database.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('activity_environment_date','activity_client_date')", [], |r| r.get(0)).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((n, version), (2, 4));
+    }
+    #[test]
+    fn text_search_pages_stop_at_the_scan_bound_and_continue() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault =
+            crate::vault::Vault::create(dir.path().join("vault.sqlite3"), "fictional password")
+                .unwrap();
+        let audit = AuditLog::for_vault(&vault);
+        let n = SCAN_BOUND as usize + 50;
+        audit
+            .database
+            .transaction(|tx| {
+                for i in 0..n {
+                    insert_event(
+                        tx,
+                        &event(
+                            i,
+                            None,
+                            "e1",
+                            if i == 0 {
+                                "needle:x"
+                            } else {
+                                "read:res.partner"
+                            },
+                        ),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let none = std::collections::HashMap::new();
+        let filter = crate::activity::ActivityFilter {
+            q: Some("needle".into()),
+            ..Default::default()
+        };
+        // The match is the oldest row: the first page scans the window without finding it.
+        let (page, next) = audit.page(None, &filter, &none, &none).unwrap();
+        assert!(page.is_empty());
+        let (page, next) = audit.page(next.as_ref(), &filter, &none, &none).unwrap();
+        assert_eq!(page.len(), 1);
+        assert!(next.is_none());
+    }
     #[test]
     fn retention_setting_prunes_older_activity_now() {
         let dir = tempfile::tempdir().unwrap();
@@ -1062,6 +1308,10 @@ mod bench {
     use std::time::Instant;
 
     #[test]
+    #[allow(
+        clippy::print_stdout,
+        reason = "manual benchmark: printing is its purpose"
+    )]
     #[ignore]
     fn writes_filter_on_240_mib_history() {
         let dir = std::path::PathBuf::from(std::env::var("ODX_BENCH_DIR").unwrap());
@@ -1178,6 +1428,10 @@ mod bench {
                         "[]",
                         "[]",
                         i64::MAX,
+                        "",
+                        Option::<i64>::None,
+                        0i64,
+                        i64::MIN,
                         ""
                     ],
                     |r| r.get::<_, String>(3),

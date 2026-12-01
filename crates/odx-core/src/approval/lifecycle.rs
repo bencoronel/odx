@@ -1,5 +1,7 @@
 //! Approval lifecycle on the core: register a write and wait (`submit`), list pending requests, decide,
 //! and dispatch an approved write exactly once; plus the revocations that end pending requests.
+use crate::ErrorCode;
+use crate::audit::AuditOutcome;
 use crate::{
     approval::{Approval, Decision, State},
     audit::{AuditDetails, AuditLog, AuditRequest},
@@ -9,7 +11,7 @@ use crate::{
     execution::{AuditedCall, Core, Inner, Upstream},
     output::{Outcome, ToolError},
     policy::{self, Effect},
-    tools::catalog::Target,
+    tools::registry::Target,
     vault::Vault,
 };
 use chrono::Utc;
@@ -66,18 +68,14 @@ pub(crate) fn authorization_current(
         args,
         kwargs,
     };
-    if policy::has_any_field_block(&v.data().rules, &env.id, &call.model, now)
-        && !matches!(call.method.as_str(), "create" | "write" | "unlink")
-    {
-        return false;
-    }
-    let block_effect =
-        if call.method == "unlink" || crate::tools::mutations::has_relational_delete(&call.args) {
-            Effect::Delete
-        } else {
-            Effect::Write
-        };
-    if policy::matching_block(&v.data().rules, &effective, &block_effect, now).is_some() {
+    let rules = &v.data().rules;
+    // Blocks are checked with the delete-aware classification, as at dispatch; the authorization
+    // itself is revalidated as the write it was requested as (authorize below, never a second decide).
+    let block_effect = Effect::classify(&call.method, &call.args);
+    if matches!(
+        policy::decide(rules, env, &effective, &block_effect, now),
+        policy::Decision::Blocked(_)
+    ) {
         return false;
     }
     match authorization {
@@ -91,7 +89,7 @@ pub(crate) fn authorization_current(
             rule_revision,
         } => {
             matches!(policy::authorize(env, Effect::Write, now), Ok(true))
-                && v.data().rules.iter().any(|rule| {
+                && rules.iter().any(|rule| {
                     rule.id == *rule_id
                         && rule.revision == *rule_revision
                         && rule.matches(&effective, &Effect::Write, now)
@@ -146,10 +144,15 @@ pub(crate) enum Submitted {
 pub(crate) struct Ended {
     audit: Option<Arc<AuditLog>>,
     approval: Approval,
-    outcome: &'static str,
+    outcome: AuditOutcome,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct PendingApproval {
     pub id: String,
     /// Originating API/MCP client; absent for local administration.
@@ -161,8 +164,11 @@ pub struct PendingApproval {
     pub environment_name: String,
     pub model: String,
     pub method: String,
+    #[cfg_attr(test, ts(type = "unknown"))]
     pub args: Value,
+    #[cfg_attr(test, ts(type = "unknown"))]
     pub kwargs: Value,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Value,
     pub created_at: chrono::DateTime<Utc>,
     pub expires_at: chrono::DateTime<Utc>,
@@ -180,14 +186,14 @@ pub struct ApprovalNotice {
 
 impl Inner {
     /// Remove unsent terminal requests and notify waiters: `revoked`, `expired` or `cancelled`.
-    pub(crate) fn end(&mut self, ids: Vec<String>, outcome: &'static str) -> Vec<Ended> {
+    pub(crate) fn end(&mut self, ids: Vec<String>, outcome: AuditOutcome) -> Vec<Ended> {
         ids.into_iter()
             .filter_map(|id| {
                 let approval = self.pending.remove(&id)?;
                 if let Some(tx) = self.waiters.remove(&id) {
                     let _ = tx.send(match outcome {
-                        "expired" => ApprovalEnd::Expired,
-                        "cancelled" => ApprovalEnd::Cancelled,
+                        AuditOutcome::Expired => ApprovalEnd::Expired,
+                        AuditOutcome::Cancelled => ApprovalEnd::Cancelled,
                         _ => ApprovalEnd::Revoked,
                     });
                 }
@@ -296,10 +302,10 @@ impl Core {
                     }
                     Some(Err(error)) => {
                         let status = match error.code {
-                            "approval_rejected" => "rejected",
-                            "approval_expired" => "expired",
-                            "approval_revoked" => "revoked",
-                            "cancelled" => "cancelled",
+                            ErrorCode::ApprovalRejected => "rejected",
+                            ErrorCode::ApprovalExpired => "expired",
+                            ErrorCode::ApprovalRevoked => "revoked",
+                            ErrorCode::Cancelled => "cancelled",
                             _ => "failed",
                         };
                         json!({"approval_id": id, "status": status,
@@ -314,14 +320,14 @@ impl Core {
         self.withdraw(id, false).await.map(drop)
     }
     /// Remove an undecided request and notify its waiter as cancelled or expired. Reject already approved or sent requests.
-    pub(crate) async fn withdraw(&self, id: &str, expire: bool) -> Result<&'static str> {
+    pub(crate) async fn withdraw(&self, id: &str, expire: bool) -> Result<AuditOutcome> {
         let mut s = self.inner.lock().await;
         let now = s.vault.as_ref().map_or_else(Utc::now, |v| v.now());
         let p = s.pending.get_mut(id).ok_or(OdxError::ApprovalUnavailable)?;
         p.expire_if_due(now);
         let outcome = match p.state {
-            State::Pending if !expire => "cancelled",
-            State::Pending | State::Expired => "expired",
+            State::Pending if !expire => AuditOutcome::Cancelled,
+            State::Pending | State::Expired => AuditOutcome::Expired,
             _ => return Err(OdxError::ApprovalUnavailable),
         };
         let ended = s.end(vec![id.to_owned()], outcome);
@@ -398,12 +404,7 @@ impl Core {
             },
             now,
         )?;
-        Ok((
-            env,
-            p.call.clone(),
-            p.client_id.clone(),
-            p.authorization.clone(),
-        ))
+        Ok((env, p.call.clone(), p.client_id.clone(), p.authorization()))
     }
     async fn dispatch(
         &self,
@@ -423,7 +424,7 @@ impl Core {
         details.authorization = Some(authorization.clone());
         let audit = self.audit_request(id, details).await?;
         if !approve {
-            self.log_outcome_as(audit, client, &env.id, &operation, "rejected")
+            self.log_outcome_as(audit, client, &env.id, &operation, AuditOutcome::Rejected)
                 .await?;
             return Ok((json!({"status":"rejected"}), up));
         }
@@ -468,21 +469,11 @@ impl Core {
                         args,
                         kwargs,
                     };
-                    let effect = if call.method == "unlink"
-                        || crate::tools::mutations::has_relational_delete(&call.args)
-                    {
-                        Effect::Delete
-                    } else {
-                        Effect::Write
-                    };
-                    policy::matching_block(latest_rules, &effective, &effect, now).or_else(|| {
-                        (!crate::tools::catalog::READ_METHODS.contains(&call.method.as_str())
-                            && !matches!(call.method.as_str(), "create" | "write" | "unlink"))
-                        .then(|| {
-                            policy::first_any_field_block(latest_rules, &env.id, &call.model, now)
-                        })
-                        .flatten()
-                    })
+                    let effect = Effect::classify(&call.method, &call.args);
+                    match policy::decide(latest_rules, &latest, &effective, &effect, now) {
+                        policy::Decision::Blocked(blocks) => blocks.rule.or(blocks.opaque),
+                        _ => None,
+                    }
                 } else {
                     None
                 };
@@ -537,15 +528,10 @@ impl Core {
                 args: positional,
                 kwargs: named,
             };
-            let block_rule = policy::matching_block(&policies, &call, &effect, policy_now);
-            let field_rule = (effect == Effect::Read)
-                .then(|| policy::first_field_block(&policies, &env.id, model, method, policy_now))
-                .flatten();
-            let opaque_rule = (!crate::tools::catalog::READ_METHODS.contains(&method)
-                && !matches!(method, "create" | "write" | "unlink"))
-            .then(|| policy::first_any_field_block(&policies, &env.id, model, policy_now))
-            .flatten();
-            let deciding_rule = block_rule.or(field_rule).or(opaque_rule);
+            let deciding_rule = match policy::decide(&policies, env, &call, &effect, policy_now) {
+                policy::Decision::Blocked(blocks) => blocks.first(),
+                _ => None,
+            };
             let blocked = deciding_rule.is_some();
             if blocked {
                 let details = crate::audit::AuditDetails {
@@ -557,13 +543,13 @@ impl Core {
                     Some(&client.client_id),
                     &env.id,
                     &format!("{method}:{model}"),
-                    "denied",
+                    AuditOutcome::Denied,
                     details,
                 )
                 .await
                 .map_err(ToolError::from)?;
                 return Err(ToolError::new(
-                    "forbidden",
+                    ErrorCode::Forbidden,
                     "operation blocked by a rule",
                     Outcome::NotSent,
                 ));
@@ -575,81 +561,61 @@ impl Core {
             let mut s = self.inner.lock().await;
             let v = s.vault()?;
             let now = v.now();
-            if let (Some(positional), Some(named)) = (args.as_array(), kwargs.as_object()) {
-                let call = policy::EffectiveCall {
-                    environment_id: &env.id,
-                    model,
-                    method,
-                    args: positional,
-                    kwargs: named,
+            let decision =
+                if let (Some(positional), Some(named)) = (args.as_array(), kwargs.as_object()) {
+                    let call = policy::EffectiveCall {
+                        environment_id: &env.id,
+                        model,
+                        method,
+                        args: positional,
+                        kwargs: named,
+                    };
+                    policy::decide(&v.data().rules, env, &call, &effect, now)
+                } else {
+                    // Uninspected arguments: no block or rule lookup, and never an automatic approval.
+                    match policy::authorize(env, effect.clone(), now) {
+                        Err(_) => policy::Decision::ReadOnly,
+                        Ok(false) => policy::Decision::Free,
+                        Ok(true) => policy::Decision::Individual,
+                    }
                 };
-                if effect == Effect::Read
-                    && policy::has_field_block(&v.data().rules, &env.id, model, method, now)
-                {
-                    return Err(ToolError::new(
-                        "forbidden",
-                        "generic calls cannot safely apply field protection; use a structured read",
-                        Outcome::NotSent,
-                    ));
-                }
-                if policy::has_any_field_block(&v.data().rules, &env.id, model, now)
-                    && !crate::tools::catalog::READ_METHODS.contains(&method)
-                    && !matches!(method, "create" | "write" | "unlink")
-                {
-                    return Err(ToolError::new(
-                        "forbidden",
-                        "opaque methods are blocked while field protection applies",
-                        Outcome::NotSent,
-                    ));
-                }
-                if policy::matching_block(&v.data().rules, &call, &effect, now).is_some() {
-                    return Err(ToolError::new(
-                        "forbidden",
-                        "operation blocked by a rule".to_owned(),
-                        Outcome::NotSent,
-                    ));
-                }
-            }
             // Free-write skips approval; approval mode uses a matching valid rule or a human decision. unlink and relational deletes always require individual approval.
-            let authorization = match policy::authorize(env, effect.clone(), now) {
-                Err(_) => {
+            let authorization = match decision {
+                policy::Decision::Blocked(blocks) => {
+                    let message = if blocks.field.is_some() {
+                        "generic calls cannot safely apply field protection; use a structured read"
+                    } else if blocks.opaque.is_some() {
+                        "opaque methods are blocked while field protection applies"
+                    } else {
+                        "operation blocked by a rule"
+                    };
                     return Err(ToolError::new(
-                        "forbidden",
+                        ErrorCode::Forbidden,
+                        message,
+                        Outcome::NotSent,
+                    ));
+                }
+                policy::Decision::ReadOnly => {
+                    return Err(ToolError::new(
+                        ErrorCode::Forbidden,
                         format!("environment {} is read-only", env.name),
                         Outcome::NotSent,
                     ));
                 }
-                Ok(false) => policy::Authorization::Free,
-                Ok(true) => {
-                    let rule = match (args.as_array(), kwargs.as_object()) {
-                        (Some(positional), Some(named)) => policy::matching_rule(
-                            &v.data().rules,
-                            &policy::EffectiveCall {
-                                environment_id: &env.id,
-                                model,
-                                method,
-                                args: positional,
-                                kwargs: named,
-                            },
-                            &effect,
-                            now,
-                        ),
-                        _ => None,
-                    };
-                    match rule {
-                        Some(rule) => policy::Authorization::Rule {
-                            rule_id: rule.id.clone(),
-                            rule_revision: rule.revision,
-                        },
-                        None => policy::Authorization::Individual,
-                    }
-                }
+                policy::Decision::Free => policy::Authorization::Free,
+                policy::Decision::Rule { id, revision } => policy::Authorization::Rule {
+                    rule_id: id.to_owned(),
+                    rule_revision: revision,
+                },
+                policy::Decision::Individual => policy::Authorization::Individual,
             };
             let needs_approval = authorization == policy::Authorization::Individual;
             let minutes = s
                 .vault
                 .as_ref()
-                .map_or(5, |v| v.data().settings.approval_minutes);
+                .map_or(crate::config::Settings::default().approval_minutes, |v| {
+                    v.data().settings.approval_minutes
+                });
             // Vault clock: a system clock moved back must not extend approvals.
             let now = s.vault.as_ref().map_or_else(Utc::now, |v| v.now());
             // Remove only orphaned terminal/expired requests without waiters. Approved and sent requests remain until their outcome.
@@ -681,8 +647,7 @@ impl Core {
                 now,
             );
             approval.client_id = Some(client.client_id.clone());
-            approval.details.authorization = Some(authorization.clone());
-            approval.authorization = authorization;
+            approval.details.authorization = Some(authorization);
             let id = approval.id.clone();
             // Wait on Instant from the vault-clock TTL; system time can be skewed against the vault clock.
             let ttl = (approval.call.expires_at - now)
@@ -722,7 +687,7 @@ impl Core {
                 .await
                 .map_err(|_| {
                     ToolError::new(
-                        "uncertain_result",
+                        ErrorCode::UncertainResult,
                         "execution interrupted; Odoo may have applied the write",
                         Outcome::Uncertain,
                     )
@@ -741,7 +706,7 @@ impl Core {
                         Some(&client_id),
                         &env_id,
                         &operation,
-                        "pending",
+                        AuditOutcome::Pending,
                         &id,
                         details,
                     )
@@ -835,7 +800,7 @@ impl Core {
             Err(_) => match self.withdraw(id, true).await {
                 Ok(_) => {
                     return Err(ToolError::new(
-                        "approval_expired",
+                        ErrorCode::ApprovalExpired,
                         "request expired without a human decision",
                         Outcome::NotSent,
                     ));
@@ -846,7 +811,7 @@ impl Core {
         };
         match end {
             Err(_) => Err(ToolError::new(
-                "approval_revoked",
+                ErrorCode::ApprovalRevoked,
                 "request revoked",
                 Outcome::NotSent,
             )),
@@ -855,7 +820,7 @@ impl Core {
                 Ok((value, up, wait))
             }
             Ok(ApprovalEnd::Rejected(reason)) => Err(ToolError::new(
-                "approval_rejected",
+                ErrorCode::ApprovalRejected,
                 match reason {
                     Some(reason) => format!(
                         "request rejected by a human; nothing was sent to Odoo. Reason: {reason}"
@@ -865,17 +830,17 @@ impl Core {
                 Outcome::NotSent,
             )),
             Ok(ApprovalEnd::Revoked) => Err(ToolError::new(
-                "approval_revoked",
+                ErrorCode::ApprovalRevoked,
                 "request revoked: vault, environment, mode or client changed",
                 Outcome::NotSent,
             )),
             Ok(ApprovalEnd::Expired) => Err(ToolError::new(
-                "approval_expired",
+                ErrorCode::ApprovalExpired,
                 "request expired without a human decision",
                 Outcome::NotSent,
             )),
             Ok(ApprovalEnd::Cancelled) => Err(ToolError::new(
-                "cancelled",
+                ErrorCode::Cancelled,
                 "request cancelled; nothing was sent to Odoo",
                 Outcome::NotSent,
             )),

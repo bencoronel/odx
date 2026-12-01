@@ -1,7 +1,7 @@
 use crate::error::{OdxError, Result};
 use serde_json::Value;
 
-pub fn validate_create(values: &Value) -> Result<()> {
+pub(crate) fn validate_create(values: &Value) -> Result<()> {
     let valid = match values {
         Value::Object(values) => !values.is_empty(),
         Value::Array(list) => {
@@ -78,7 +78,7 @@ fn shorthand(v: &Value) -> bool {
 
 /// Keys with shorthand values. Only field types can tell them apart from `{"active": false}`,
 /// so the caller resolves these names with fields_get.
-pub fn shorthand_keys(
+pub(crate) fn shorthand_keys(
     method: &str,
     args: &[Value],
     kwargs: &serde_json::Map<String, Value>,
@@ -93,7 +93,7 @@ pub fn shorthand_keys(
 
 /// (x2many field, comodel key) pairs with shorthand values inside update commands ([1, id, {..}]).
 /// A record being created ([0, 0, {..}]) has no links to remove. The caller resolves the comodel field types.
-pub fn nested_shorthand_keys(
+pub(crate) fn nested_shorthand_keys(
     method: &str,
     args: &[Value],
     kwargs: &serde_json::Map<String, Value>,
@@ -216,7 +216,7 @@ fn single_delete(deletes: usize, records: usize) -> Result<crate::policy::Effect
     }
     Ok(Effect::Delete)
 }
-pub fn validate_write(ids: &[i64], values: &Value) -> Result<()> {
+pub(crate) fn validate_write(ids: &[i64], values: &Value) -> Result<()> {
     validate_ids(ids)?;
     if !values.is_object() || values.as_object().is_some_and(|m| m.is_empty()) {
         return Err(OdxError::validation(
@@ -226,7 +226,7 @@ pub fn validate_write(ids: &[i64], values: &Value) -> Result<()> {
     }
     Ok(())
 }
-pub fn validate_ids(ids: &[i64]) -> Result<()> {
+pub(crate) fn validate_ids(ids: &[i64]) -> Result<()> {
     if ids.is_empty()
         || ids.len() > 1000
         || ids.iter().any(|v| *v <= 0)
@@ -239,7 +239,7 @@ pub fn validate_ids(ids: &[i64]) -> Result<()> {
     }
     Ok(())
 }
-pub fn has_relational_delete(values: &Value) -> bool {
+pub(crate) fn has_relational_delete(values: &Value) -> bool {
     relational_delete_count(values) > 0
 }
 /// Python treats 2.0 == 2; recognize integral floats as command codes. Treat fractional codes in range as potential deletes to prevent bypasses.
@@ -248,7 +248,7 @@ fn command_code(value: &Value) -> Option<Option<i64>> {
     Some((code.fract() == 0.0).then_some(code as i64))
 }
 /// x2many command list: an array containing a command array such as [1, id, {..}] or [0, 0, {..}].
-pub fn is_command_list(value: &Value) -> bool {
+pub(crate) fn is_command_list(value: &Value) -> bool {
     value.as_array().is_some_and(|a| {
         a.iter().any(|c| {
             c.as_array()
@@ -257,7 +257,7 @@ pub fn is_command_list(value: &Value) -> bool {
         })
     })
 }
-pub fn relational_delete_count(values: &Value) -> usize {
+pub(crate) fn relational_delete_count(values: &Value) -> usize {
     fn visit(v: &Value) -> usize {
         match v {
             Value::Array(a) => a

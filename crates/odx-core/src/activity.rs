@@ -8,12 +8,20 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Clone, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ActivityFilter {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub environment_id: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub client_id: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub q: Option<String>,
     #[serde(default)]
     pub writes_only: bool,
@@ -21,11 +29,17 @@ pub struct ActivityFilter {
     pub errors_only: bool,
     /// Only requests at or after this moment.
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 /// List row; its details are read with `activity_details` when opened.
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ActivityEvent {
     pub request_id: Option<String>,
     pub at: DateTime<Utc>,
@@ -35,18 +49,30 @@ pub struct ActivityEvent {
     pub client_id: Option<String>,
     pub client_label: Option<String>,
     pub operation: String,
+    #[cfg_attr(test, ts(as = "crate::audit::AuditOutcome"))]
     pub outcome: String,
     pub write: bool,
 }
 
 /// Last row cursor `(at, activity_key)`; new events cannot shift or duplicate later pages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ActivityCursor {
+    #[cfg_attr(test, ts(as = "i32"))]
     pub at: i64,
     pub key: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ActivityPage {
     pub events: Vec<ActivityEvent>,
     pub next_cursor: Option<ActivityCursor>,
@@ -55,7 +81,7 @@ pub struct ActivityPage {
 /// Treat `method:model` as a write unless the exact method is a known read.
 pub(crate) fn is_write(operation: &str) -> bool {
     let method = operation.split_once(':').map_or(operation, |(m, _)| m);
-    !crate::tools::catalog::READ_METHODS.contains(&method)
+    !crate::tools::registry::is_read_method(method)
 }
 impl Core {
     pub async fn activity(

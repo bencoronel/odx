@@ -3,7 +3,7 @@ use crate::{
     error::{OdxError, Result},
     execution::Core,
     shell::ShellCall,
-    tools::args::valid_model,
+    tools::args::{expand_domain_placeholders, valid_field_path, valid_model, validate_domain},
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,25 +19,46 @@ pub const MAX_INTERVAL_MINUTES: u32 = 10_080; // 7 days
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum AlertCondition {
     AnyRows,
-    CountAbove { threshold: u64 },
+    CountAbove {
+        #[cfg_attr(test, ts(as = "u32"))]
+        threshold: u64,
+    },
     Changed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ViewRunSummary {
     pub environment_id: String,
     pub environment_name: String,
     pub at: DateTime<Utc>,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub count: u64,
     pub triggered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub error: Option<String>,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub duration_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ViewSchedule {
     pub enabled: bool,
     #[serde(default)]
@@ -45,12 +66,18 @@ pub struct ViewSchedule {
     pub interval_minutes: u32,
     pub alert_on: AlertCondition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub last_run_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub last_runs: Vec<ViewRunSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct SavedView {
     pub id: String,
     pub name: String,
@@ -58,20 +85,28 @@ pub struct SavedView {
     pub description: String,
     pub model: String,
     #[serde(default = "empty_array")]
+    #[cfg_attr(test, ts(type = "unknown[]"))]
     pub domain: Value,
     #[serde(default)]
     pub fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub order: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub schedule: Option<ViewSchedule>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ViewScheduleDraft {
     pub enabled: bool,
     #[serde(default)]
@@ -81,32 +116,50 @@ pub struct ViewScheduleDraft {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct SavedViewDraft {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub description: String,
     pub model: String,
     #[serde(default = "empty_array")]
+    #[cfg_attr(test, ts(type = "unknown[]"))]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub domain: Value,
     #[serde(default)]
     pub fields: Vec<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub order: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: u32,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub schedule: Option<ViewScheduleDraft>,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ViewRunResult {
     pub view_id: String,
     pub environment_id: String,
     pub environment_name: String,
+    #[cfg_attr(test, ts(type = "Array<Record<string, unknown>>"))]
     pub rows: Vec<Value>,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub total_count: u64,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub duration_ms: u64,
     pub at: DateTime<Utc>,
 }
@@ -127,18 +180,6 @@ fn empty_array() -> Value {
 
 fn default_limit() -> u32 {
     50
-}
-
-/// A field name or a relational path such as partner_id.country_id.code.
-fn valid_field(field: &str) -> bool {
-    field.len() <= 128
-        && field.split('.').count() <= crate::tools::args::MAX_PATH
-        && field.split('.').all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
 }
 
 impl SavedViewDraft {
@@ -162,13 +203,19 @@ impl SavedViewDraft {
                 "invalid Odoo model name",
             ));
         }
-        if !self.domain.is_array() {
+        let Some(items) = self.domain.as_array() else {
             return Err(OdxError::validation(
                 "validation.view.domain_invalid",
                 "domain must be a JSON array",
             ));
+        };
+        if let Err(message) = validate_domain(items) {
+            return Err(OdxError::validation(
+                "validation.view.domain_invalid",
+                message,
+            ));
         }
-        if self.fields.iter().any(|f| !valid_field(f.trim())) {
+        if self.fields.iter().any(|f| !valid_field_path(f.trim())) {
             return Err(OdxError::validation(
                 "validation.view.fields_invalid",
                 "invalid field name",
@@ -198,55 +245,6 @@ impl SavedViewDraft {
         }
         Ok(())
     }
-}
-
-/// Replace `{{today}}`, `{{now}}`, `{{days_ago:N}}`, and `{{hours_ago:N}}` inside domain strings.
-pub fn expand_domain_placeholders(value: &Value, now: DateTime<Utc>) -> Value {
-    match value {
-        Value::String(s) => Value::String(expand_string(s, now)),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|v| expand_domain_placeholders(v, now))
-                .collect(),
-        ),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), expand_domain_placeholders(v, now)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-fn expand_string(input: &str, now: DateTime<Utc>) -> String {
-    if !input.contains("{{") {
-        return input.to_owned();
-    }
-    let mut out = input
-        .replace("{{today}}", &now.format("%Y-%m-%d").to_string())
-        .replace("{{now}}", &now.format("%Y-%m-%d %H:%M:%S").to_string());
-    // Expand {{days_ago:N}} and {{hours_ago:N}}
-    for (prefix, unit_secs, fmt) in [
-        ("{{days_ago:", 86_400_i64, "%Y-%m-%d"),
-        ("{{hours_ago:", 3_600_i64, "%Y-%m-%d %H:%M:%S"),
-    ] {
-        while let Some(start) = out.find(prefix) {
-            let rest = &out[start + prefix.len()..];
-            let Some(end) = rest.find("}}") else {
-                break;
-            };
-            let raw_n = rest[..end].trim();
-            let Ok(n) = raw_n.parse::<i64>() else {
-                break;
-            };
-            let clamped = n.clamp(0, 3650);
-            let ts = now - Duration::seconds(clamped.saturating_mul(unit_secs));
-            let formatted = ts.format(fmt).to_string();
-            out.replace_range(start..start + prefix.len() + end + 2, &formatted);
-        }
-    }
-    out
 }
 
 pub fn should_alert(condition: &AlertCondition, count: u64, previous_count: Option<u64>) -> bool {
@@ -546,28 +544,64 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use serde_json::json;
 
     #[test]
-    fn expands_date_and_time_placeholders_in_domains() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 26, 14, 30, 0).unwrap();
-        let domain = json!([
-            ["create_date", ">=", "{{days_ago:7}}"],
-            ["write_date", "<=", "{{hours_ago:2}}"],
-            ["date", "=", "{{today}}"],
-            ["state", "=", "draft"]
-        ]);
-        let expanded = expand_domain_placeholders(&domain, now);
-        assert_eq!(
-            expanded,
-            json!([
-                ["create_date", ">=", "2026-11-19"],
-                ["write_date", "<=", "2026-11-26 12:30:00"],
-                ["date", "=", "2026-11-26"],
-                ["state", "=", "draft"]
-            ])
-        );
+    fn whatever_a_saved_view_accepts_the_mcp_validators_accept() {
+        use crate::tools::args::{Args, domain, field_paths};
+        let draft = |domain: Value, fields: &[&str]| SavedViewDraft {
+            id: None,
+            name: "v".into(),
+            description: String::new(),
+            model: "res.partner".into(),
+            domain,
+            fields: fields.iter().map(|f| f.to_string()).collect(),
+            order: None,
+            limit: 10,
+            schedule: None,
+        };
+        for field in [
+            "name",
+            "Name",
+            "_x",
+            "2ab",
+            "a.2b",
+            "a b",
+            "a..b",
+            "a.",
+            ".a",
+            "",
+            " name ",
+            "a.b.c.d",
+            "a.b.c.d.e",
+            "a-b",
+            "name;drop",
+        ] {
+            let accepted = draft(json!([]), &[field]).validate().is_ok();
+            let mut args =
+                Args::for_tool("search_read", json!({ "fields": [field.trim()] })).unwrap();
+            assert!(
+                !accepted || field_paths(&mut args, &[]).is_ok(),
+                "field {field:?}"
+            );
+        }
+        for items in [
+            json!([]),
+            json!([["a", "=", 1], "|", ["b", "ilike", "{{today}}"]]),
+            json!(["&&"]),
+            json!([1]),
+            json!([["a", "="]]),
+            json!([["", "=", 1]]),
+            json!([["a", 1, 1]]),
+            json!([{"a": 1}]),
+            json!({"a": 1}),
+        ] {
+            let accepted = draft(items.clone(), &[]).validate().is_ok();
+            let mut args = Args::for_tool("search_read", json!({ "domain": items })).unwrap();
+            assert!(!accepted || domain(&mut args).is_ok(), "domain {items}");
+        }
+        assert!(draft(json!([]), &["2ab"]).validate().is_err());
+        assert!(draft(json!(["&&"]), &[]).validate().is_err());
     }
 
     #[test]

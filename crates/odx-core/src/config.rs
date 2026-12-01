@@ -10,6 +10,11 @@ use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum Protocol {
     Auto,
     LegacyJsonrpc,
@@ -19,15 +24,31 @@ pub enum Protocol {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum WriteMode {
     ReadOnly,
     Approval,
     Temporary,
     Permanent,
 }
+impl WriteMode {
+    /// Writes go through without a per-call approval.
+    pub fn allows_writes(self) -> bool {
+        matches!(self, Self::Temporary | Self::Permanent)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum Stage {
     Dev,
     Test,
@@ -37,9 +58,9 @@ pub enum Stage {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Environment {
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) disabled_context: serde_json::Map<String, Value>,
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) headers: Vec<crate::headers::HeaderEntry>,
     pub id: String,
     pub name: String,
@@ -60,9 +81,8 @@ pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
     pub revision: u64,
-    #[serde(skip)]
     pub(crate) secret: crate::security::Secret,
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) proxy: crate::proxy::EnvironmentProxy,
 }
 impl std::fmt::Debug for Environment {
@@ -98,6 +118,11 @@ impl Environment {
 }
 
 #[derive(Clone, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct EnvironmentDraft {
     pub name: String,
     pub url: String,
@@ -105,6 +130,7 @@ pub struct EnvironmentDraft {
     pub login: String,
     pub protocol: Protocol,
     #[serde(default = "empty_object")]
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Value,
     pub secret: String,
 }
@@ -297,6 +323,15 @@ impl VaultData {
         }
         Ok(())
     }
+    /// Bump the revision of the given environments, invalidating their pending approvals; optionally forget the detected protocol.
+    pub(crate) fn touch(&mut self, ids: &[String], reset_protocol: bool) {
+        for env in self.environments.iter_mut().filter(|e| ids.contains(&e.id)) {
+            env.revision += 1;
+            if reset_protocol {
+                env.detected_protocol = None;
+            }
+        }
+    }
     pub(crate) fn environment_mut(&mut self, id: &str) -> Result<&mut Environment> {
         self.environments
             .iter_mut()
@@ -308,6 +343,11 @@ impl VaultData {
 /// Desktop-only settings: concurrency, upstream timeout, approval lifetime and retention. Defaults are also maximums; settings can only reduce them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct Settings {
     /// Global concurrent Odoo calls.
     pub global_concurrency: u32,
@@ -338,6 +378,11 @@ impl Default for Settings {
 }
 /// Inclusive setting range.
 #[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct Bound {
     pub min: u32,
     pub max: u32,
@@ -345,35 +390,28 @@ pub struct Bound {
 impl Settings {
     /// Maximums with usable minimums: timeout ≥5 s and output quota ≥32 MiB.
     pub fn bounds() -> std::collections::BTreeMap<&'static str, Bound> {
-        let d = Self::default();
-        let b = |min, max| Bound { min, max };
-        [
-            ("global_concurrency", b(1, d.global_concurrency)),
-            ("environment_concurrency", b(1, d.environment_concurrency)),
-            ("upstream_timeout_secs", b(5, d.upstream_timeout_secs)),
-            ("approval_minutes", b(1, d.approval_minutes)),
-            ("activity_days", b(1, d.activity_days)),
-            ("activity_mib", b(16, d.activity_mib)),
-            ("output_hours", b(1, d.output_hours)),
-            ("output_mib", b(32, d.output_mib)),
-        ]
-        .into()
+        Self::default()
+            .values()
+            .into_iter()
+            .map(|(name, max, min)| (name, Bound { min, max }))
+            .collect()
     }
-    fn values(&self) -> [(&'static str, u32); 8] {
+    /// The one table of setting names: (name, value, minimum).
+    fn values(&self) -> [(&'static str, u32, u32); 8] {
         [
-            ("global_concurrency", self.global_concurrency),
-            ("environment_concurrency", self.environment_concurrency),
-            ("upstream_timeout_secs", self.upstream_timeout_secs),
-            ("approval_minutes", self.approval_minutes),
-            ("activity_days", self.activity_days),
-            ("activity_mib", self.activity_mib),
-            ("output_hours", self.output_hours),
-            ("output_mib", self.output_mib),
+            ("global_concurrency", self.global_concurrency, 1),
+            ("environment_concurrency", self.environment_concurrency, 1),
+            ("upstream_timeout_secs", self.upstream_timeout_secs, 5),
+            ("approval_minutes", self.approval_minutes, 1),
+            ("activity_days", self.activity_days, 1),
+            ("activity_mib", self.activity_mib, 16),
+            ("output_hours", self.output_hours, 1),
+            ("output_mib", self.output_mib, 32),
         ]
     }
     pub fn validate(&self) -> Result<()> {
         let bounds = Self::bounds();
-        for (name, value) in self.values() {
+        for (name, value, _) in self.values() {
             let Bound { min, max } = bounds[name];
             if !(min..=max).contains(&value) {
                 return Err(OdxError::validation_with_params(
@@ -410,7 +448,7 @@ struct StoredVaultData {
     global_disabled_context: serde_json::Map<String, Value>,
     #[serde(default)]
     global_headers: Vec<crate::headers::HeaderEntry>,
-    environments: Vec<StoredEnvironment>,
+    environments: Vec<Environment>,
     global_context: Value,
     #[serde(default)]
     clients: Vec<crate::clients::ClientGrant>,
@@ -435,86 +473,6 @@ struct StoredVaultData {
     clock_floor: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct StoredEnvironment {
-    #[serde(default)]
-    disabled_context: serde_json::Map<String, Value>,
-    #[serde(default)]
-    headers: Vec<crate::headers::HeaderEntry>,
-    id: String,
-    name: String,
-    url: String,
-    database: String,
-    login: String,
-    protocol: Protocol,
-    #[serde(default)]
-    detected_protocol: Option<Protocol>,
-    context: Value,
-    write_mode: WriteMode,
-    #[serde(default)]
-    write_until: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    project: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stage: Option<Stage>,
-    revision: u64,
-    secret: crate::security::Secret,
-    #[serde(default)]
-    proxy: crate::proxy::EnvironmentProxy,
-}
-
-impl From<&Environment> for StoredEnvironment {
-    fn from(value: &Environment) -> Self {
-        Self {
-            disabled_context: value.disabled_context.clone(),
-            headers: value.headers.clone(),
-            id: value.id.clone(),
-            name: value.name.clone(),
-            url: value.url.clone(),
-            database: value.database.clone(),
-            login: value.login.clone(),
-            protocol: value.protocol,
-            detected_protocol: value.detected_protocol,
-            context: value.context.clone(),
-            write_mode: value.write_mode,
-            write_until: value.write_until,
-            tags: value.tags.clone(),
-            project: value.project.clone(),
-            stage: value.stage,
-            revision: value.revision,
-            secret: value.secret.clone(),
-            proxy: value.proxy.clone(),
-        }
-    }
-}
-
-impl From<StoredEnvironment> for Environment {
-    fn from(value: StoredEnvironment) -> Self {
-        Self {
-            disabled_context: value.disabled_context.clone(),
-            headers: value.headers.clone(),
-            id: value.id,
-            name: value.name,
-            url: value.url,
-            database: value.database,
-            login: value.login,
-            protocol: value.protocol,
-            detected_protocol: value.detected_protocol,
-            context: value.context,
-            write_mode: value.write_mode,
-            write_until: value.write_until,
-            tags: value.tags,
-            project: value.project,
-            stage: value.stage,
-            revision: value.revision,
-            secret: value.secret,
-            proxy: value.proxy,
-        }
-    }
-}
-
 impl Serialize for VaultData {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -523,11 +481,7 @@ impl Serialize for VaultData {
         StoredVaultData {
             global_disabled_context: self.global_disabled_context.clone(),
             global_headers: self.global_headers.clone(),
-            environments: self
-                .environments
-                .iter()
-                .map(StoredEnvironment::from)
-                .collect(),
+            environments: self.environments.clone(),
             global_context: self.global_context.clone(),
             clients: self.clients.clone(),
             rules: self.rules.clone(),
@@ -552,11 +506,7 @@ impl<'de> Deserialize<'de> for VaultData {
         let mut data = Self {
             global_disabled_context: stored.global_disabled_context,
             global_headers: stored.global_headers,
-            environments: stored
-                .environments
-                .into_iter()
-                .map(Environment::from)
-                .collect(),
+            environments: stored.environments,
             global_context: stored.global_context,
             clients: stored.clients,
             rules: stored.rules,
@@ -791,7 +741,13 @@ mod tests {
         assert_eq!(e.write_mode, WriteMode::ReadOnly);
         assert_eq!(e.secret, "fixture-key");
         assert!(!format!("{e:?}").contains("fixture-key"));
-        assert!(!serde_json::to_string(&e).unwrap().contains("fixture-key"));
+        // Environment is the stored form; the UI view is what must never carry the secret.
+        let view = crate::environments::EnvironmentView::new(&e, chrono::Utc::now());
+        assert!(
+            !serde_json::to_string(&view)
+                .unwrap()
+                .contains("fixture-key")
+        );
         assert!(!format!("{:?}", draft()).contains("fixture-key"));
     }
     #[test]

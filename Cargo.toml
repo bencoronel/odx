@@ -23,12 +23,21 @@ regex = "=1.12.2"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145", features = ["preserve_order"] }
 thiserror = "=2.0.17"
+# Generates apps/desktop/src/bindings from the Rust IPC types; test builds only (cfg_attr(test, ..)), never in the release graph.
+ts-rs = { version = "=12.0.1", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
 tokio = { version = "=1.51.6", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs"] }
 url = { version = "=2.5.9", features = ["serde"] }
 uuid = { version = "=1.18.1", features = ["v4", "serde"] }
 zeroize = { version = "=1.9.1", features = ["derive"] }
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
 [workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
 # OdxError carries context for the window and audit; it is returned on cold paths, so its size costs nothing measurable.
 result_large_err = "allow"
 

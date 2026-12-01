@@ -8,14 +8,26 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ContextEntry {
     pub name: String,
+    #[cfg_attr(test, ts(type = "unknown"))]
     pub value: Value,
     pub enabled: bool,
 }
 #[derive(Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct ContextSettings {
     pub entries: Vec<ContextEntry>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub inherited: Value,
 }
 fn entries(active: &Value, disabled: &Map<String, Value>) -> Vec<ContextEntry> {
@@ -89,27 +101,21 @@ impl Core {
         entries: Vec<ContextEntry>,
     ) -> Result<()> {
         let (active, disabled) = dictionaries(entries)?;
-        let mut s = self.inner.lock().await;
-        let ids = s.vault_mut()?.update(|data| {
-            Ok(if let Some(id) = environment_id {
+        let s = self.inner.lock().await;
+        self.update_environments(s, |data| {
+            let ids = if let Some(id) = environment_id {
                 let env = data.environment_mut(id)?;
                 env.context = active;
                 env.disabled_context = disabled;
-                env.revision += 1;
                 vec![id.to_owned()]
             } else {
                 data.global_context = active;
                 data.global_disabled_context = disabled;
-                data.environments
-                    .iter_mut()
-                    .map(|e| {
-                        e.revision += 1;
-                        e.id.clone()
-                    })
-                    .collect()
-            })
-        })?;
-        self.environment_changed(s, &ids).await;
-        Ok(())
+                data.environments.iter().map(|e| e.id.clone()).collect()
+            };
+            data.touch(&ids, false);
+            Ok(ids)
+        })
+        .await
     }
 }

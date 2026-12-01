@@ -1,5 +1,7 @@
 //! The compare tool: the same records read from two environments, matched by XML ID or a key field.
 use super::*;
+use crate::ErrorCode;
+use crate::policed::CallSpec;
 
 fn is_relational(t: &str) -> bool {
     matches!(t, "many2one" | "one2many" | "many2many")
@@ -243,7 +245,7 @@ impl Core {
                 .find(|t| t.env.protocol == crate::config::Protocol::Xmlrpc)
         {
             return Err(ToolError::new(
-                "incompatible_protocol",
+                ErrorCode::IncompatibleProtocol,
                 format!(
                     "{} uses XML-RPC, which cannot serialize get_external_id integer dictionary keys; use an explicit key field",
                     t.env.name
@@ -338,17 +340,19 @@ impl Core {
         }
         let heads = crate::tools::nested::select(wanted.clone()).upstream;
         let described = self
-            .sub(
-                client,
-                target,
-                q.model,
-                "fields_get",
-                json!([]),
-                kw(&[
-                    ("allfields", json!(heads)),
-                    ("attributes", json!(["type", "relation"])),
-                ]),
-                q.context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    q.model,
+                    "fields_get",
+                    json!([]),
+                    kw(&[
+                        ("allfields", json!(heads)),
+                        ("attributes", json!(["type", "relation"])),
+                    ]),
+                    q.context,
+                ),
                 &mut up,
             )
             .await?;
@@ -396,20 +400,22 @@ impl Core {
             format!("{} asc, id asc", q.key)
         };
         let rows = self
-            .sub(
-                client,
-                target,
-                q.model,
-                "search_read",
-                json!([]),
-                kw(&[
-                    ("domain", q.domain.clone()),
-                    ("fields", json!(readable)),
-                    ("offset", json!(q.offset)),
-                    ("limit", json!(q.limit + 1)),
-                    ("order", json!(order)),
-                ]),
-                q.context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    q.model,
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        ("domain", q.domain.clone()),
+                        ("fields", json!(readable)),
+                        ("offset", json!(q.offset)),
+                        ("limit", json!(q.limit + 1)),
+                        ("order", json!(order)),
+                    ]),
+                    q.context,
+                ),
                 &mut up,
             )
             .await?;
@@ -446,14 +452,16 @@ impl Core {
             let ext = if ids.is_empty() {
                 json!({})
             } else {
-                self.sub(
-                    client,
-                    target,
-                    q.model,
-                    "get_external_id",
-                    json!([ids]),
-                    Map::new(),
-                    q.context,
+                self.read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        q.model,
+                        "get_external_id",
+                        json!([ids]),
+                        Map::new(),
+                        q.context,
+                    ),
                     &mut up,
                 )
                 .await?
@@ -520,14 +528,16 @@ impl Core {
                 continue;
             }
             let ext = self
-                .sub(
-                    client,
-                    target,
-                    &rel,
-                    "get_external_id",
-                    json!([rel_ids]),
-                    Map::new(),
-                    q.context,
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        &rel,
+                        "get_external_id",
+                        json!([rel_ids]),
+                        Map::new(),
+                        q.context,
+                    ),
                     &mut up,
                 )
                 .await;

@@ -26,6 +26,19 @@ pub(crate) struct Database {
     pub path: PathBuf,
     connection: Mutex<Connection>,
 }
+/// Largest serialized configuration, written and read.
+const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
+/// Serialize the configuration, enforcing the size limit.
+pub(crate) fn encode_config(data: &VaultData) -> Result<Zeroizing<Vec<u8>>> {
+    let clear = Zeroizing::new(serde_json::to_vec(data)?);
+    if clear.len() > MAX_CONFIG_BYTES {
+        return Err(OdxError::validation(
+            "validation.settings.config_too_large",
+            "configuration exceeds 16 MiB",
+        ));
+    }
+    Ok(clear)
+}
 impl Database {
     pub fn create(path: &Path, password: &str, data: &VaultData) -> Result<Self> {
         if password.is_empty() {
@@ -43,13 +56,7 @@ impl Database {
                 .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA auto_vacuum=INCREMENTAL;")?;
             let tx = connection.transaction()?;
             tx.execute_batch(include_str!("storage.sql"))?;
-            let clear = Zeroizing::new(serde_json::to_vec(data)?);
-            if clear.len() > 16 * 1024 * 1024 {
-                return Err(OdxError::validation(
-                    "validation.settings.config_too_large",
-                    "configuration exceeds 16 MiB",
-                ));
-            }
+            let clear = encode_config(data)?;
             tx.execute(
                 "INSERT INTO config(id,data) VALUES(1,?1)",
                 [clear.as_slice()],
@@ -81,6 +88,11 @@ impl Database {
             migrate_v4(&tx)?;
             tx.commit()?;
         }
+        // Not a version bump: older binaries ignore extra indexes. Built once on databases that predate them.
+        connection.execute_batch(
+            "CREATE INDEX IF NOT EXISTS activity_environment_date ON activity(environment_id,at DESC,activity_key DESC);
+            CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);",
+        )?;
         Ok(Self {
             path: path.to_owned(),
             connection: Mutex::new(connection),
@@ -155,7 +167,7 @@ impl Database {
             [],
             |r| r.get::<_, Vec<u8>>(0),
         )?);
-        if clear.len() > 16 * 1024 * 1024 {
+        if clear.len() > MAX_CONFIG_BYTES {
             return Err(OdxError::Persistence);
         }
         serde_json::from_slice(&clear).map_err(crate::security::decode_error)
@@ -314,7 +326,7 @@ mod tests {
             client_id: None,
             environment_id: "fixture".into(),
             operation: "write:res.partner".into(),
-            outcome: "pending".into(),
+            outcome: crate::audit::AuditOutcome::Pending.as_str().into(),
         };
         let audit = AuditLog::for_vault(&vault);
         audit.append(&event).unwrap();

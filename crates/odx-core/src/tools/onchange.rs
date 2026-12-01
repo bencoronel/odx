@@ -1,5 +1,7 @@
 //! The onchange tool: what a form would fill in for given values, without saving. It is an audited read of the
 //! model's `onchange`, so read rules apply and field protection refuses it (its values cannot be filtered).
+use crate::ErrorCode;
+use crate::policed::CallSpec;
 use crate::{
     clients::{Capability, ClientIdentity},
     config::Protocol,
@@ -13,11 +15,15 @@ use std::time::Instant;
 /// Odoo's major version, from the unauthenticated common.version, cached like field metadata.
 async fn major_version(
     core: &Core,
-    target: &crate::tools::catalog::Target,
+    target: &crate::tools::registry::Target,
 ) -> Result<u32, ToolError> {
     let key = format!("\0version\0{}\0{}", target.env.id, target.env.revision);
-    if let Some((at, value)) = core.field_cache.lock().expect("field cache").get(&key)
-        && at.elapsed() < std::time::Duration::from_secs(60)
+    if let Some((at, value)) = core
+        .field_cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        && at.elapsed() < crate::tools::nested::FIELD_TTL
         && let Some(major) = value.as_u64()
     {
         return Ok(major as u32);
@@ -29,14 +35,14 @@ async fn major_version(
         .and_then(|part| part.parse::<u32>().ok())
         .ok_or_else(|| {
             ToolError::new(
-                "incompatible_protocol",
+                ErrorCode::IncompatibleProtocol,
                 format!("cannot tell the Odoo version from {version:?}"),
                 crate::output::Outcome::NotSent,
             )
         })?;
     core.field_cache
         .lock()
-        .expect("field cache")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, (Instant::now(), json!(major)));
     Ok(major)
 }
@@ -109,7 +115,7 @@ impl Core {
         let major = major_version(self, &target).await?;
         if major < 16 {
             return Err(ToolError::new(
-                "incompatible_protocol",
+                ErrorCode::IncompatibleProtocol,
                 format!("onchange supports Odoo 16 and later; this server is {major}"),
                 crate::output::Outcome::NotSent,
             ));
@@ -126,13 +132,15 @@ impl Core {
         let mut up = Upstream::start();
         let mut data = self
             .read_call(
-                client,
-                &target,
-                &model,
-                "onchange",
-                positional,
-                kwargs,
-                &call_context,
+                CallSpec::read(
+                    client,
+                    &target,
+                    &model,
+                    "onchange",
+                    positional,
+                    kwargs,
+                    &call_context,
+                ),
                 &mut up,
             )
             .await?;

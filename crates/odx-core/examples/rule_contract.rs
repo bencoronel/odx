@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::sync::Arc;
 
-#[path = "../tests/flow/mod.rs"]
+#[path = "../tests/it/flow/mod.rs"]
 mod flow;
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err("invalid operation".into()),
     };
-    println!("{}", json!(result));
+    use std::io::Write;
+    writeln!(std::io::stdout().lock(), "{}", json!(result))?;
     Ok(())
 }

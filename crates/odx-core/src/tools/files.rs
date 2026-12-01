@@ -1,4 +1,6 @@
 //! Managed download/to_file output under <profile>/outputs. The server chooses paths and names. Write exclusive temporary files without following links; publish via non-overwriting hard links, never partial files. Retention: first of 24 h, 512 MiB or 4096 files; 32 MiB per file. Business data is readable by the local user (0600), contains no credentials and is not master-password encrypted.
+use crate::ErrorCode;
+use crate::policed::CallSpec;
 use crate::{
     clients::{Capability, ClientIdentity},
     execution::{Core, Upstream},
@@ -79,7 +81,7 @@ impl From<StoreError> for ToolError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::TooLarge(bytes) => ToolError::new(
-                "output_too_large",
+                ErrorCode::OutputTooLarge,
                 format!(
                     "file would use {bytes} bytes, exceeding the {} per-file limit; nothing saved",
                     QUOTA.per_file
@@ -87,7 +89,7 @@ impl From<StoreError> for ToolError {
                 Outcome::Failed,
             ),
             StoreError::Io(error) => ToolError::new(
-                "output_storage_error",
+                ErrorCode::OutputStorageError,
                 format!("could not save output file; no partial file remains: {error}"),
                 Outcome::Failed,
             ),
@@ -404,7 +406,7 @@ impl Core {
             OutputKind::Json => (
                 serde_json::to_vec_pretty(&out.data).map_err(|_| {
                     ToolError::new(
-                        "output_storage_error",
+                        ErrorCode::OutputStorageError,
                         "could not serialize result",
                         Outcome::Failed,
                     )
@@ -446,16 +448,18 @@ impl Core {
         let mut up = Upstream::start();
         let described = self
             .read_call(
-                client,
-                &target,
-                &model,
-                "fields_get",
-                json!([]),
-                kw(&[
-                    ("allfields", json!([field])),
-                    ("attributes", json!(["type"])),
-                ]),
-                &context,
+                CallSpec::read(
+                    client,
+                    &target,
+                    &model,
+                    "fields_get",
+                    json!([]),
+                    kw(&[
+                        ("allfields", json!([field])),
+                        ("attributes", json!(["type"])),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await?;
@@ -483,17 +487,7 @@ impl Core {
         }
         let _download = self.limits.download_permit().await?;
         let rows = self
-            .read_call_limited(
-                client,
-                &target,
-                &model,
-                "read",
-                |_| json!([[id]]),
-                kw(&[("fields", json!(wanted))]),
-                &context,
-                &mut up,
-                MAX_DOWNLOAD_RESPONSE,
-            )
+            .read_call(CallSpec::read(client, &target, &model, "read", Value::Null, kw(&[("fields", json!(wanted))]), &context).with_args(|_| json!([[id]])).limited(MAX_DOWNLOAD_RESPONSE), &mut up)
             .await
             .map_err(|mut e| {
                 if e.code == "output_too_large" {
@@ -554,7 +548,7 @@ impl Core {
 pub(crate) fn decode(encoded: &str) -> Result<Vec<u8>, ToolError> {
     if encoded.len() > MAX_DOWNLOAD_ENCODED {
         return Err(ToolError::new(
-            "output_too_large",
+            ErrorCode::OutputTooLarge,
             format!(
                 "encoded binary uses {} bytes, exceeding {MAX_DOWNLOAD_ENCODED}",
                 encoded.len()
@@ -564,7 +558,7 @@ pub(crate) fn decode(encoded: &str) -> Result<Vec<u8>, ToolError> {
     }
     libsodium_rs::ensure_init().map_err(|_| {
         ToolError::new(
-            "service_unavailable",
+            ErrorCode::ServiceUnavailable,
             "libsodium unavailable",
             Outcome::Failed,
         )
@@ -573,14 +567,14 @@ pub(crate) fn decode(encoded: &str) -> Result<Vec<u8>, ToolError> {
         libsodium_rs::utils::base642bin(encoded, libsodium_rs::utils::BASE64_VARIANT_ORIGINAL)
             .map_err(|_| {
                 ToolError::new(
-                    "upstream_error",
+                    ErrorCode::UpstreamError,
                     "Odoo returned invalid base64",
                     Outcome::Failed,
                 )
             })?;
     if decoded.len() > MAX_DOWNLOAD_DECODED {
         return Err(ToolError::new(
-            "output_too_large",
+            ErrorCode::OutputTooLarge,
             format!(
                 "binary uses {} bytes, exceeding {MAX_DOWNLOAD_DECODED}",
                 decoded.len()

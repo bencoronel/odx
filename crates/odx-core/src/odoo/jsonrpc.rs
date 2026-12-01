@@ -1,4 +1,5 @@
 use super::{json2, xmlrpc};
+use crate::config::Settings;
 use crate::proxy::{EnvironmentProxy, ProxySettings};
 use crate::{
     config::{Environment, Protocol},
@@ -49,7 +50,9 @@ impl OdooClient {
             clients: Arc::new(std::sync::Mutex::new(Vec::new())),
             auth: Arc::new(Mutex::new(HashMap::new())),
             detected: Arc::new(Mutex::new(HashMap::new())),
-            timeout_secs: Arc::new(std::sync::atomic::AtomicU64::new(60)),
+            timeout_secs: Arc::new(std::sync::atomic::AtomicU64::new(u64::from(
+                Settings::default().upstream_timeout_secs,
+            ))),
         })
     }
     /// Use the environment's resolved proxy, ignoring system HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY. Never default unresolved proxies to direct access.
@@ -176,7 +179,7 @@ impl OdooClient {
         Duration::from_secs(
             self.timeout_secs
                 .load(std::sync::atomic::Ordering::Acquire)
-                .min(60),
+                .min(u64::from(Settings::default().upstream_timeout_secs)),
         )
     }
     async fn rpc<A: Serialize>(
@@ -548,6 +551,11 @@ impl OdooClient {
             .await
             .retain(|(env_id, _), _| env_id != id);
     }
+    /// Forget every credential-derived cache and pooled client (lock, create, unlock).
+    pub(crate) async fn reset_all(&self) {
+        self.clear_auth().await;
+        self.clear_clients();
+    }
     pub async fn clear_auth(&self) {
         self.auth.lock().await.clear();
         self.detected.lock().await.clear();
@@ -659,14 +667,23 @@ pub(super) async fn read_limited(
     }
     Ok(bytes)
 }
-/// Parse JSON; bodies over 1 MiB parse on the blocking pool so tokio workers keep serving.
-pub(super) async fn parse_json(bytes: Zeroizing<Vec<u8>>) -> Option<Value> {
-    if bytes.len() <= 1024 * 1024 {
-        return serde_json::from_slice(&bytes).ok();
+/// Bodies over this decode on the blocking pool so tokio workers keep serving.
+const DECODE_INLINE_MAX: usize = 1024 * 1024;
+/// Run `decode` inline for small bodies, on the blocking pool for large ones; `None` if that task fails.
+pub(super) async fn decode_off_thread<T: Send + 'static>(
+    bytes: Zeroizing<Vec<u8>>,
+    decode: impl FnOnce(&[u8]) -> T + Send + 'static,
+) -> Option<T> {
+    if bytes.len() <= DECODE_INLINE_MAX {
+        return Some(decode(&bytes));
     }
-    tokio::task::spawn_blocking(move || serde_json::from_slice(&bytes).ok())
+    tokio::task::spawn_blocking(move || decode(&bytes))
         .await
         .ok()
+}
+pub(super) async fn parse_json(bytes: Zeroizing<Vec<u8>>) -> Option<Value> {
+    decode_off_thread(bytes, |b| serde_json::from_slice(b).ok())
+        .await
         .flatten()
 }
 fn relayed(clients: &ClientPool, proxy: &ProxySettings) -> bool {
@@ -680,7 +697,9 @@ fn build_client(proxy: Option<reqwest::Proxy>) -> Result<Client> {
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(60));
+        .timeout(Duration::from_secs(u64::from(
+            Settings::default().upstream_timeout_secs,
+        )));
     match proxy {
         None => builder.no_proxy(),
         Some(config) => builder.proxy(config),
@@ -745,7 +764,10 @@ fn network_error(e: &reqwest::Error, env: &Environment) -> OdxError {
     }
 }
 pub(super) fn scrub(s: &str, env: &Environment) -> String {
-    env.redact(s).chars().take(2000).collect()
+    crate::security::redact_text(s, env)
+        .chars()
+        .take(2000)
+        .collect()
 }
 
 /// `exception: message`, the form `output::exception_of` splits back into details for clients.

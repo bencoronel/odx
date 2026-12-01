@@ -20,10 +20,24 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 32;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
+/// $HOME, unvalidated.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// $XDG_CONFIG_HOME, or `<home>/.config` when it is unset.
+pub fn config_dir(home: &Path) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from)
+}
+
+/// $XDG_RUNTIME_DIR, unvalidated.
+pub fn runtime_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+}
+
 /// Use $XDG_RUNTIME_DIR/<dir>/core.sock; fail if XDG_RUNTIME_DIR is invalid instead of guessing another location.
 pub fn default_socket_path(dir_name: &str) -> Result<PathBuf, String> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
+    let dir = runtime_dir()
         .filter(|p| p.is_absolute() && p.is_dir())
         .ok_or("XDG_RUNTIME_DIR is missing or is not a valid directory")?;
     Ok(dir.join(dir_name).join("core.sock"))
@@ -136,18 +150,15 @@ fn agent_process(connector: i32) -> AgentProcess {
                 .join(" ")
         })
         .filter(|c| !c.is_empty());
-    let cwd =
-        std::fs::read_link(format!("/proc/{pid}/cwd"))
-            .ok()
-            .map(|dir| {
-                match std::env::var_os("HOME")
-                    .and_then(|home| dir.strip_prefix(home).ok().map(Path::to_path_buf))
-                {
-                    Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-                    Some(rest) => format!("~/{}", rest.display()),
-                    None => dir.display().to_string(),
-                }
-            });
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .map(|dir| {
+            match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_path_buf)) {
+                Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+                Some(rest) => format!("~/{}", rest.display()),
+                None => dir.display().to_string(),
+            }
+        });
     AgentProcess {
         pid: Some(pid),
         command,

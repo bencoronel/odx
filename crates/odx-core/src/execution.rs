@@ -1,3 +1,4 @@
+use crate::audit::AuditOutcome;
 use crate::{
     approval::{Approval, ApprovalEnd, ApprovalNotice, revoke_all},
     audit::{AuditLog, AuditRequest},
@@ -19,6 +20,11 @@ use std::{
 use tokio::sync::{Mutex, oneshot};
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct SettingsView {
     pub settings: Settings,
     pub defaults: Settings,
@@ -93,6 +99,16 @@ impl Upstream {
     }
 }
 impl Inner {
+    /// Make `vault` the unlocked one (new audit log, new session, no pending requests); return its settings.
+    fn install(&mut self, vault: Vault) -> Settings {
+        self.audit = Some(Arc::new(AuditLog::new(vault.database.clone())));
+        self.audit_failed = false;
+        self.session = self.session.wrapping_add(1);
+        self.pending.clear();
+        let settings = vault.data().settings;
+        self.vault = Some(vault);
+        settings
+    }
     /// The unlocked vault; `Locked` otherwise.
     pub(crate) fn vault(&self) -> Result<&Vault> {
         self.vault.as_ref().ok_or(OdxError::Locked)
@@ -169,7 +185,7 @@ impl Core {
         }
     }
     pub async fn create(&self, password: &str) -> Result<()> {
-        self.odoo.clear_auth().await;
+        self.odoo.reset_all().await;
         let session = {
             let s = self.inner.lock().await;
             if s.vault.is_some() {
@@ -190,12 +206,7 @@ impl Core {
             .map_err(|_| OdxError::Persistence)??;
         let mut s = self.inner.lock().await;
         superseded(&s, session)?;
-        s.audit = Some(Arc::new(AuditLog::new(vault.database.clone())));
-        s.audit_failed = false;
-        s.session = s.session.wrapping_add(1);
-        let settings = vault.data().settings;
-        s.vault = Some(vault);
-        s.pending.clear();
+        let settings = s.install(vault);
         self.apply_settings(settings, s.audit.as_deref());
         Ok(())
     }
@@ -216,7 +227,7 @@ impl Core {
             .map_err(|_| OdxError::Persistence)?
     }
     pub async fn unlock(&self, password: &str) -> Result<()> {
-        self.odoo.clear_auth().await;
+        self.odoo.reset_all().await;
         let session = self.inner.lock().await.session;
         // Run KDF, migration and pruning off worker threads without holding shared state.
         let (path, password) = (
@@ -228,12 +239,7 @@ impl Core {
             .map_err(|_| OdxError::Persistence)??;
         let mut s = self.inner.lock().await;
         superseded(&s, session)?;
-        s.audit = Some(Arc::new(AuditLog::new(vault.database.clone())));
-        s.audit_failed = false;
-        s.session = s.session.wrapping_add(1);
-        s.pending.clear();
-        let settings = vault.data().settings;
-        s.vault = Some(vault);
+        let settings = s.install(vault);
         self.apply_settings(settings, s.audit.as_deref());
         // Vault::unlock pruned with the 30-day ceiling; apply the user's own retention too.
         if let Some(audit) = s.audit.clone() {
@@ -290,11 +296,14 @@ impl Core {
         ));
     }
     pub async fn lock(&self) {
-        self.odoo.clear_auth().await;
-        self.odoo.clear_clients();
+        self.odoo.reset_all().await;
+        self.field_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         let mut s = self.inner.lock().await;
         let ids = revoke_all(&mut s.pending);
-        let ended = s.end(ids, "revoked");
+        let ended = s.end(ids, AuditOutcome::Revoked);
         s.audit = None;
         s.vault = None;
         s.session = s.session.wrapping_add(1);
@@ -368,7 +377,7 @@ impl Core {
         let not_sent = |mut audit: AuditRequest, error: OdxError| async move {
             audit.finish_odx_error(env, &error);
             let _ = self
-                .log_outcome_as(audit, actor, &env.id, operation, "not_sent")
+                .log_outcome_as(audit, actor, &env.id, operation, AuditOutcome::NotSent)
                 .await;
             Err(error)
         };
@@ -383,7 +392,13 @@ impl Core {
             Err(error) => return Err(error),
         };
         if let Err(error) = self
-            .log_open(audit.clone(), actor, &env.id, operation, "attempted")
+            .log_open(
+                audit.clone(),
+                actor,
+                &env.id,
+                operation,
+                AuditOutcome::Attempted,
+            )
             .await
         {
             return if call.recorded {
@@ -413,7 +428,7 @@ impl Core {
             }
             Err(error) => {
                 audit.finish_odx_error(env, &error);
-                self.log_outcome_as(audit, actor, &env.id, operation, "failed")
+                self.log_outcome_as(audit, actor, &env.id, operation, AuditOutcome::Failed)
                     .await?;
                 return Err(error);
             }
@@ -448,130 +463,27 @@ impl Core {
         let result = if !call.write {
             match result {
                 Ok((mut value, bytes)) => {
-                    let policy_snapshot = {
+                    let current = {
                         let s = self.inner.lock().await;
                         s.vault().ok().map(|v| (v.data().rules.clone(), v.now()))
                     };
-                    if let (Some((mut rules, now)), Some((initial_rules, initial_now))) =
-                        (policy_snapshot, initial_policy)
-                    {
-                        if let Some(fields) = &audit.details.redacted_fields
-                            && let Some(rows) = value.as_array_mut()
-                        {
-                            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-                                for field in fields {
-                                    row.insert(field.clone(), Value::String("[REDACTED]".into()));
-                                }
-                                row.insert(
-                                    "__odx_redacted_fields".into(),
-                                    Value::Array(
-                                        fields.iter().cloned().map(Value::String).collect(),
-                                    ),
-                                );
-                            }
-                        }
-                        rules.extend(
-                            initial_rules
-                                .into_iter()
-                                .filter(|rule| !rule.is_expired(initial_now))
-                                .map(|mut rule| {
-                                    rule.expires_at = None;
-                                    rule
-                                }),
-                        );
-                        let redacted_fields = crate::policy::redact_read_rows(
-                            &rules,
-                            &env.id,
-                            call.model,
-                            call.method,
-                            &mut value,
-                            now,
-                        );
-                        if let Some(fields) = &redacted_fields
-                            && !fields.is_empty()
-                        {
-                            audit.details.redacted_fields = Some(fields.clone());
-                            audit.details.policy_rules = Some(crate::policy::trace_field_rules(
-                                &rules,
-                                &env.id,
-                                call.model,
-                                call.method,
-                                fields,
-                                now,
-                            ));
-                        }
-                        if let (Some(args), Some(kwargs)) =
-                            (policy_args.as_array(), policy_kwargs.as_object())
-                        {
-                            let effective = crate::policy::EffectiveCall {
+                    match (current, initial_policy) {
+                        (Some(current), Some(initial)) => crate::policy::apply_read_policy(
+                            current,
+                            initial,
+                            &crate::policy::ReadCheck {
                                 environment_id: &env.id,
                                 model: call.model,
                                 method: call.method,
-                                args,
-                                kwargs,
-                            };
-                            let block_rule = crate::policy::matching_read_inference_block(
-                                &rules, &effective, now,
-                            )
-                            .or_else(|| {
-                                if let Some(relations) = &call.read_relations {
-                                    crate::policy::matching_read_relations(
-                                        &rules, &effective, relations, now,
-                                    )
-                                } else {
-                                    crate::policy::matching_uncertain_relation(
-                                        &rules,
-                                        &effective,
-                                        &crate::policy::Effect::Read,
-                                        now,
-                                    )
-                                }
-                            })
-                            .or_else(|| {
-                                crate::policy::first_read_model_block(
-                                    &rules,
-                                    &env.id,
-                                    call.model,
-                                    call.method,
-                                    now,
-                                )
-                            });
-                            let missing_fields = crate::policy::has_field_block(
-                                &rules,
-                                &env.id,
-                                call.model,
-                                call.method,
-                                now,
-                            ) && !crate::policy::has_explicit_read_fields(
-                                policy_args.as_array().map(Vec::as_slice).unwrap_or(&[]),
-                                policy_kwargs.as_object().unwrap_or(&serde_json::Map::new()),
-                                call.method,
-                            );
-                            let block_rule = block_rule.or_else(|| {
-                                (redacted_fields.is_none() || missing_fields)
-                                    .then(|| {
-                                        crate::policy::first_field_block(
-                                            &rules,
-                                            &env.id,
-                                            call.model,
-                                            call.method,
-                                            now,
-                                        )
-                                    })
-                                    .flatten()
-                            });
-                            if redacted_fields.is_none() || block_rule.is_some() || missing_fields {
-                                Err(block_rule.map_or(OdxError::Denied, |rule| {
-                                    OdxError::RuleDenied(vec![crate::policy::trace_rule(rule)])
-                                }))
-                            } else {
-                                Ok((value, bytes))
-                            }
-                        } else {
-                            Err(OdxError::Denied)
-                        }
-                    } else {
-                        Err(OdxError::Persistence)
+                                args: &policy_args,
+                                kwargs: &policy_kwargs,
+                                relations: call.read_relations.as_ref(),
+                            },
+                            &mut value,
+                            &mut audit.details,
+                        )
+                        .map(|()| (value, bytes)),
+                        _ => Err(OdxError::Persistence),
                     }
                 }
                 Err(error) => Err(error),
@@ -585,9 +497,9 @@ impl Core {
             Err(error) => audit.finish_odx_error(env, error),
         }
         let outcome = match &result {
-            Ok(_) => "succeeded",
-            Err(OdxError::Uncertain) => "uncertain",
-            Err(_) => "failed",
+            Ok(_) => AuditOutcome::Succeeded,
+            Err(OdxError::Uncertain) => AuditOutcome::Uncertain,
+            Err(_) => AuditOutcome::Failed,
         };
         let logged = self
             .log_outcome_as(audit, actor, &env.id, operation, outcome)
@@ -644,7 +556,9 @@ mod mode_tests {
             .await
             .unwrap();
         let client = core.authenticate_client(&issued.token).await.unwrap();
-        core.set_temporary_write(&env.id, 1).await.unwrap();
+        core.set_write_mode(&env.id, WriteMode::Temporary, Some(1))
+            .await
+            .unwrap();
         let mut permits = Vec::new();
         for _ in 0..4 {
             permits.push(core.limits.acquire(&env.id).await.unwrap());
@@ -761,7 +675,7 @@ mod approval_end_tests {
             .unwrap()
             .id;
         if mode != WriteMode::ReadOnly {
-            core.set_mode(&env, mode).await.unwrap();
+            core.set_write_mode(&env, mode, None).await.unwrap();
         }
         let issued = core
             .create_client(

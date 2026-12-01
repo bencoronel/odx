@@ -1,13 +1,14 @@
 //! Relational field paths in read, search_read, saved views and compare. `partner_id.country_id.code` costs one
 //! search_read per hop and related model, each an ordinary audited read of that model, so its rules and field
 //! protection apply. Also the cached field metadata those paths and relational domains need, and XML IDs.
+use crate::policed::CallSpec;
 use crate::{
     clients::ClientIdentity,
     execution::{Core, Upstream},
     output::ToolError,
     tools::{
         args::{kw, valid_model},
-        catalog::Target,
+        registry::Target,
     },
 };
 use serde_json::{Map, Value, json};
@@ -21,7 +22,7 @@ const MAX_RELATED: usize = 10_000;
 /// Ids per search_read on the related model.
 const READ_CHUNK: usize = 1000;
 /// How long a field's type and relation are reused. Installing a module changes them rarely and within a minute.
-const FIELD_TTL: Duration = Duration::from_secs(60);
+pub(crate) const FIELD_TTL: Duration = Duration::from_secs(60);
 /// Cached fields across environments; the cache is emptied when it grows past this.
 const MAX_CACHED_FIELDS: usize = 20_000;
 
@@ -91,7 +92,7 @@ impl Core {
     /// `type` and `relation` of the given fields, from the cache when fresh. Fields Odoo does not return are absent.
     pub(crate) async fn field_types(
         &self,
-        client: &ClientIdentity,
+        actor: Option<&str>,
         target: &Target,
         model: &str,
         fields: &[&str],
@@ -107,7 +108,10 @@ impl Core {
         let mut found = Map::new();
         let mut missing = Vec::new();
         {
-            let cache = self.field_cache.lock().expect("field cache");
+            let cache = self
+                .field_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for field in fields {
                 match cache.get(&key(field)) {
                     Some((at, value)) if at.elapsed() < FIELD_TTL => {
@@ -121,20 +125,25 @@ impl Core {
             return Ok(found);
         }
         let metadata = Box::pin(self.read_call(
-            client,
-            target,
-            model,
-            "fields_get",
-            json!([]),
-            kw(&[
-                ("allfields", json!(missing)),
-                ("attributes", json!(["type", "relation"])),
-            ]),
-            call_context,
+            CallSpec::read_as(
+                actor,
+                target,
+                model,
+                "fields_get",
+                json!([]),
+                kw(&[
+                    ("allfields", json!(missing)),
+                    ("attributes", json!(["type", "relation"])),
+                ]),
+                call_context,
+            ),
             upstream,
         ))
         .await?;
-        let mut cache = self.field_cache.lock().expect("field cache");
+        let mut cache = self
+            .field_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if cache.len() + missing.len() > MAX_CACHED_FIELDS {
             cache.clear();
         }
@@ -184,20 +193,22 @@ impl ClientReader<'_> {
             let found = self
                 .core
                 .read_call(
-                    self.client,
-                    self.target,
-                    "ir.model.data",
-                    "search_read",
-                    json!([]),
-                    kw(&[
-                        (
-                            "domain",
-                            json!([["model", "=", model], ["res_id", "in", chunk]]),
-                        ),
-                        ("fields", json!(["module", "name", "res_id"])),
-                        ("order", json!("id asc")),
-                    ]),
-                    self.context,
+                    CallSpec::read(
+                        self.client,
+                        self.target,
+                        "ir.model.data",
+                        "search_read",
+                        json!([]),
+                        kw(&[
+                            (
+                                "domain",
+                                json!([["model", "=", model], ["res_id", "in", chunk]]),
+                            ),
+                            ("fields", json!(["module", "name", "res_id"])),
+                            ("order", json!("id asc")),
+                        ]),
+                        self.context,
+                    ),
                     self.upstream,
                 )
                 .await;
@@ -265,7 +276,7 @@ impl Reader for ClientReader<'_> {
     ) -> Result<Map<String, Value>, ToolError> {
         self.core
             .field_types(
-                self.client,
+                Some(&self.client.client_id),
                 self.target,
                 model,
                 fields,
@@ -286,17 +297,19 @@ impl Reader for ClientReader<'_> {
         }
         self.core
             .read_call(
-                self.client,
-                self.target,
-                model,
-                "search_read",
-                json!([]),
-                kw(&[
-                    ("domain", domain),
-                    ("fields", json!(fields)),
-                    ("order", json!("id asc")),
-                ]),
-                &context,
+                CallSpec::read(
+                    self.client,
+                    self.target,
+                    model,
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        ("domain", domain),
+                        ("fields", json!(fields)),
+                        ("order", json!("id asc")),
+                    ]),
+                    &context,
+                ),
                 self.upstream,
             )
             .await

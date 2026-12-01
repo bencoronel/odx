@@ -47,7 +47,14 @@ pub struct QueueDepth {
 }
 impl Default for Limits {
     fn default() -> Self {
-        Self::with_caps(16, 4, 64, 16, 180)
+        let d = crate::config::Settings::default();
+        Self::with_caps(
+            d.global_concurrency as usize,
+            d.environment_concurrency as usize,
+            64,
+            16,
+            180,
+        )
     }
 }
 impl Limits {
@@ -256,6 +263,18 @@ mod tests {
         drop(busy);
         lowering.await.unwrap();
         assert_eq!(l.global.available_permits(), 4);
+    }
+    #[test]
+    fn default_limits_follow_default_settings() {
+        let (l, d) = (Limits::default(), crate::config::Settings::default());
+        assert_eq!(l.global.available_permits(), d.global_concurrency as usize);
+        assert_eq!(
+            l.per_environment_target.load(Ordering::Relaxed),
+            d.environment_concurrency as usize
+        );
+        for (name, bound) in crate::config::Settings::bounds() {
+            assert!(bound.min <= bound.max, "{name}");
+        }
     }
     async fn hold_slots(l: &Limits, n: usize) -> Vec<UpstreamPermits> {
         let mut held = Vec::new();

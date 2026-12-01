@@ -1,12 +1,14 @@
 //! Composite tools: wait, read_group, ref, history, view, access and compare. Each subcall uses read_call for grants, capabilities, limits, audit and pre-send revision checks. Use named arguments except record IDs. Resolve Odoo 16–19 signature differences through fields_get, never by retrying failed calls with another shape.
+use crate::ErrorCode;
+use crate::policed::CallSpec;
 use crate::{
     clients::{Capability, ClientIdentity},
     execution::{Core, Upstream},
     output::{Format, Outcome, ToolError, ToolOutput, not_found, page_of},
     tools::{
         args::{Args, common, domain, is_identifier, kw, model, paged, record_id},
-        catalog::{READ_METHODS, Target},
         files::OutputKind,
+        registry::Target,
     },
 };
 use serde_json::{Map, Value, json};
@@ -49,7 +51,7 @@ fn soft(
 
 fn unexpected(what: &str) -> ToolError {
     ToolError::new(
-        "upstream_error",
+        ErrorCode::UpstreamError,
         format!("unexpected Odoo response in {what}"),
         Outcome::Failed,
     )
@@ -200,24 +202,6 @@ pub(crate) fn group_order(
 }
 
 impl Core {
-    /// Composite subcalls share the read execution path.
-    #[allow(clippy::too_many_arguments)]
-    async fn sub(
-        &self,
-        client: &ClientIdentity,
-        target: &Target,
-        model: &str,
-        method: &'static str,
-        args: Value,
-        kwargs: Map<String, Value>,
-        context: &Value,
-        up: &mut Upstream,
-    ) -> Result<Value, ToolError> {
-        debug_assert!(READ_METHODS.contains(&method), "{method}");
-        self.read_call(client, target, model, method, args, kwargs, context, up)
-            .await
-    }
-
     // wait
 
     pub(crate) async fn tool_wait(
@@ -261,14 +245,16 @@ impl Core {
                 tokio::spawn(async move {
                     let mut up = Upstream::start();
                     let result = core
-                        .sub(
-                            &client,
-                            &target,
-                            &model,
-                            "search_count",
-                            json!([]),
-                            kw(&[("domain", domain)]),
-                            &context,
+                        .read_call(
+                            CallSpec::read(
+                                &client,
+                                &target,
+                                &model,
+                                "search_count",
+                                json!([]),
+                                kw(&[("domain", domain)]),
+                                &context,
+                            ),
                             &mut up,
                         )
                         .await;
@@ -281,7 +267,7 @@ impl Core {
                 Ok(Ok(done)) => done,
                 Ok(Err(_)) => {
                     return Err(ToolError::new(
-                        "service_unavailable",
+                        ErrorCode::ServiceUnavailable,
                         "poll interrupted",
                         Outcome::Failed,
                     ));
@@ -355,14 +341,16 @@ impl Core {
             kwargs.insert("orderby".into(), json!(o));
         }
         let groups = self
-            .sub(
-                client,
-                &target,
-                &model,
-                "read_group",
-                json!([]),
-                kwargs,
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    &model,
+                    "read_group",
+                    json!([]),
+                    kwargs,
+                    &context,
+                ),
                 &mut up,
             )
             .await?;
@@ -430,22 +418,24 @@ impl Core {
         let mut up = Upstream::start();
         let context = Value::Object(call_context.clone());
         let rows = self
-            .sub(
-                client,
-                &target,
-                "ir.model.data",
-                "search_read",
-                json!([]),
-                kw(&[
-                    (
-                        "domain",
-                        json!([["module", "=", module], ["name", "=", name]]),
-                    ),
-                    ("fields", json!(["model", "res_id"])),
-                    ("limit", json!(2)),
-                    ("order", json!("id asc")),
-                ]),
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    "ir.model.data",
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        (
+                            "domain",
+                            json!([["module", "=", module], ["name", "=", name]]),
+                        ),
+                        ("fields", json!(["model", "res_id"])),
+                        ("limit", json!(2)),
+                        ("order", json!("id asc")),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await?;
@@ -459,7 +449,7 @@ impl Core {
             1 => {}
             _ => {
                 return Err(ToolError::new(
-                    "ambiguous",
+                    ErrorCode::Ambiguous,
                     format!("XML ID {xmlid} has multiple ir.model.data entries"),
                     Outcome::Failed,
                 ));
@@ -478,14 +468,16 @@ impl Core {
         let mut exists_context = call_context;
         exists_context.insert("active_test".into(), json!(false));
         let exists = self
-            .sub(
-                client,
-                &target,
-                &res_model,
-                "search_count",
-                json!([]),
-                kw(&[("domain", json!([["id", "=", res_id]]))]),
-                &Value::Object(exists_context),
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    &res_model,
+                    "search_count",
+                    json!([]),
+                    kw(&[("domain", json!([["id", "=", res_id]]))]),
+                    &Value::Object(exists_context),
+                ),
                 &mut up,
             )
             .await;
@@ -535,27 +527,29 @@ impl Core {
         let mut up = Upstream::start();
         let mut warnings: Warnings = Vec::new();
         let messages = self
-            .sub(
-                client,
-                &target,
-                "mail.message",
-                "search_read",
-                json!([]),
-                kw(&[
-                    (
-                        "domain",
-                        json!([["model", "=", model], ["res_id", "=", id]]),
-                    ),
-                    // Omit tracking_value_ids: it requires base.group_system in Odoo 16–19 or the entire read fails with AccessError.
-                    (
-                        "fields",
-                        json!(["date", "author_id", "message_type", "subtype_id", "body"]),
-                    ),
-                    ("offset", json!(offset)),
-                    ("limit", json!(limit + 1)),
-                    ("order", json!("id desc")),
-                ]),
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    "mail.message",
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        (
+                            "domain",
+                            json!([["model", "=", model], ["res_id", "=", id]]),
+                        ),
+                        // Omit tracking_value_ids: it requires base.group_system in Odoo 16–19 or the entire read fails with AccessError.
+                        (
+                            "fields",
+                            json!(["date", "author_id", "message_type", "subtype_id", "body"]),
+                        ),
+                        ("offset", json!(offset)),
+                        ("limit", json!(limit + 1)),
+                        ("order", json!("id desc")),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await?;
@@ -666,17 +660,19 @@ impl Core {
             "new_value_datetime",
         ];
         let described = self
-            .sub(
-                client,
-                target,
-                "mail.tracking.value",
-                "fields_get",
-                json!([]),
-                kw(&[
-                    ("allfields", json!(CANDIDATES)),
-                    ("attributes", json!(["type"])),
-                ]),
-                context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    "mail.tracking.value",
+                    "fields_get",
+                    json!([]),
+                    kw(&[
+                        ("allfields", json!(CANDIDATES)),
+                        ("attributes", json!(["type"])),
+                    ]),
+                    context,
+                ),
                 up,
             )
             .await;
@@ -693,19 +689,21 @@ impl Core {
             "field"
         };
         let tracks = self
-            .sub(
-                client,
-                target,
-                "mail.tracking.value",
-                "search_read",
-                json!([]),
-                kw(&[
-                    ("domain", json!([["mail_message_id", "in", message_ids]])),
-                    ("fields", json!(available)),
-                    ("limit", json!(MAX_TRACKING + 1)),
-                    ("order", json!("id asc")),
-                ]),
-                context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    "mail.tracking.value",
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        ("domain", json!([["mail_message_id", "in", message_ids]])),
+                        ("fields", json!(available)),
+                        ("limit", json!(MAX_TRACKING + 1)),
+                        ("order", json!("id asc")),
+                    ]),
+                    context,
+                ),
                 up,
             )
             .await;
@@ -729,14 +727,16 @@ impl Core {
         let mut info: HashMap<i64, Value> = HashMap::new();
         if !field_ids.is_empty() {
             let fields = self
-                .sub(
-                    client,
-                    target,
-                    "ir.model.fields",
-                    "read",
-                    json!([field_ids]),
-                    kw(&[("fields", json!(["name", "field_description", "ttype"]))]),
-                    context,
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        "ir.model.fields",
+                        "read",
+                        json!([field_ids]),
+                        kw(&[("fields", json!(["name", "field_description", "ttype"]))]),
+                        context,
+                    ),
                     up,
                 )
                 .await;
@@ -824,14 +824,16 @@ impl Core {
         let mut rights = Map::new();
         for op in ["read", "write", "create", "unlink"] {
             let r = self
-                .sub(
-                    client,
-                    &target,
-                    &model,
-                    "check_access_rights",
-                    json!([]),
-                    kw(&[("operation", json!(op)), ("raise_exception", json!(false))]),
-                    &context,
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        &target,
+                        &model,
+                        "check_access_rights",
+                        json!([]),
+                        kw(&[("operation", json!(op)), ("raise_exception", json!(false))]),
+                        &context,
+                    ),
                     &mut up,
                 )
                 .await;
@@ -857,30 +859,32 @@ impl Core {
         let mut continuations = Map::new();
         let by_model = json!([["model_id.model", "=", model]]);
         let acls = self
-            .sub(
-                client,
-                &target,
-                "ir.model.access",
-                "search_read",
-                json!([]),
-                kw(&[
-                    ("domain", by_model.clone()),
-                    (
-                        "fields",
-                        json!([
-                            "name",
-                            "group_id",
-                            "perm_read",
-                            "perm_write",
-                            "perm_create",
-                            "perm_unlink"
-                        ]),
-                    ),
-                    ("offset", json!(offset)),
-                    ("limit", json!(limit + 1)),
-                    ("order", json!("id asc")),
-                ]),
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    "ir.model.access",
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        ("domain", by_model.clone()),
+                        (
+                            "fields",
+                            json!([
+                                "name",
+                                "group_id",
+                                "perm_read",
+                                "perm_write",
+                                "perm_create",
+                                "perm_unlink"
+                            ]),
+                        ),
+                        ("offset", json!(offset)),
+                        ("limit", json!(limit + 1)),
+                        ("order", json!("id asc")),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await;
@@ -902,31 +906,33 @@ impl Core {
             Value::Array(rows)
         });
         let rules = self
-            .sub(
-                client,
-                &target,
-                "ir.rule",
-                "search_read",
-                json!([]),
-                kw(&[
-                    ("domain", by_model),
-                    (
-                        "fields",
-                        json!([
-                            "name",
-                            "groups",
-                            "domain_force",
-                            "perm_read",
-                            "perm_write",
-                            "perm_create",
-                            "perm_unlink"
-                        ]),
-                    ),
-                    ("offset", json!(offset)),
-                    ("limit", json!(limit + 1)),
-                    ("order", json!("id asc")),
-                ]),
-                &context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    &target,
+                    "ir.rule",
+                    "search_read",
+                    json!([]),
+                    kw(&[
+                        ("domain", by_model),
+                        (
+                            "fields",
+                            json!([
+                                "name",
+                                "groups",
+                                "domain_force",
+                                "perm_read",
+                                "perm_write",
+                                "perm_create",
+                                "perm_unlink"
+                            ]),
+                        ),
+                        ("offset", json!(offset)),
+                        ("limit", json!(limit + 1)),
+                        ("order", json!("id asc")),
+                    ]),
+                    &context,
+                ),
                 &mut up,
             )
             .await;
@@ -972,14 +978,16 @@ impl Core {
     ) -> Result<Option<HashSet<i64>>, ToolError> {
         const NAMES: [&str; 3] = ["all_group_ids", "groups_id", "group_ids"];
         let described = self
-            .sub(
-                client,
-                target,
-                "res.users",
-                "fields_get",
-                json!([]),
-                kw(&[("allfields", json!(NAMES)), ("attributes", json!(["type"]))]),
-                context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    "res.users",
+                    "fields_get",
+                    json!([]),
+                    kw(&[("allfields", json!(NAMES)), ("attributes", json!(["type"]))]),
+                    context,
+                ),
                 up,
             )
             .await;
@@ -1000,14 +1008,17 @@ impl Core {
             ));
         }
         let user = self
-            .read_call_with(
-                client,
-                target,
-                "res.users",
-                "read",
-                |uid| json!([[uid]]),
-                kw(&[("fields", json!([field]))]),
-                context,
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    "res.users",
+                    "read",
+                    Value::Null,
+                    kw(&[("fields", json!([field]))]),
+                    context,
+                )
+                .with_args(|uid| json!([[uid]])),
                 up,
             )
             .await;

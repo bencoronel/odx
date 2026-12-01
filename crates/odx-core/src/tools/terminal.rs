@@ -1,17 +1,18 @@
 //! Terminal tools: an agent reads the desktop Terminal's sessions and asks the app to run a command or show a tab.
 //! Reads come from the sessions the app saves in the vault; running and showing go to the app through
 //! [`DesktopRequest`], since the Terminal (its tabs, parser and confirmations) lives in the window.
+use crate::ErrorCode;
 use crate::{
     clients::{Capability, ClientIdentity},
     execution::Core,
     output::{Outcome, ToolError, ToolOutput},
+    shell::MAX_COMMAND,
     tools::args::{Args, common},
 };
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-const MAX_COMMAND: usize = 4096;
 const SHOW_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// What the core asks of the desktop window. The app answers on `reply`; dropping it reports the window as gone.
@@ -165,25 +166,38 @@ fn command_blocks(entries: &[Value]) -> Vec<Value> {
 impl Core {
     /// Connect the desktop window; without it, `terminal_run` and `show` report the app as unavailable.
     pub fn set_desktop(&self, requests: mpsc::UnboundedSender<DesktopRequest>) {
-        if let Ok(mut desktop) = self.desktop.lock() {
-            *desktop = Some(requests);
-        }
+        *self
+            .desktop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests);
     }
 
     fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
         self.desktop
             .lock()
-            .ok()
-            .and_then(|desktop| desktop.as_ref().map(|tx| tx.send(request).is_ok()))
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|tx| tx.send(request).is_ok())
             .filter(|sent| *sent)
             .map(drop)
             .ok_or_else(|| {
                 ToolError::new(
-                    "unavailable",
+                    ErrorCode::Unavailable,
                     "the Odx desktop app is not running",
                     Outcome::NotSent,
                 )
             })
+    }
+
+    async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
+        let s = self.inner.lock().await;
+        let v = s.vault()?;
+        Ok(v.data()
+            .clients
+            .iter()
+            .find(|g| g.id == client.client_id)
+            .map(|g| g.label.clone())
+            .unwrap_or_default())
     }
 
     /// Saved tabs on environments this client may use; other tabs do not exist for it.
@@ -191,14 +205,6 @@ impl Core {
         &self,
         client: &ClientIdentity,
     ) -> Result<(Vec<SavedTab>, Option<String>), ToolError> {
-        // Terminal tabs show Odoo records: reading them needs odoo:read, like any read tool.
-        if !client.capabilities.contains(&Capability::OdooRead) {
-            return Err(ToolError::new(
-                "forbidden",
-                "client lacks odoo:read capability",
-                Outcome::NotSent,
-            ));
-        }
         let data = self
             .shell_sessions()
             .await
@@ -225,7 +231,7 @@ impl Core {
             .find(|tab| tab.id == terminal)
             .ok_or_else(|| {
                 ToolError::new(
-                    "not_found",
+                    ErrorCode::NotFound,
                     format!("no terminal {terminal}; list them with terminals"),
                     Outcome::NotSent,
                 )
@@ -317,16 +323,7 @@ impl Core {
             }
             _ => return Err(ToolError::invalid("give either terminal or env")),
         };
-        let client_label = {
-            let s = self.inner.lock().await;
-            let v = s.vault()?;
-            v.data()
-                .clients
-                .iter()
-                .find(|g| g.id == client.client_id)
-                .map(|g| g.label.clone())
-                .unwrap_or_default()
-        };
+        let client_label = self.client_label(client).await?;
         let (reply, answer) = oneshot::channel();
         self.send_desktop(DesktopRequest::Run {
             terminal,
@@ -342,20 +339,24 @@ impl Core {
         let data = match tokio::time::timeout(timeout, answer).await {
             Err(_) => {
                 return Err(ToolError::new(
-                    "timeout",
+                    ErrorCode::Timeout,
                     "the Terminal did not finish in time; the command may still be running, see terminal_read",
                     Outcome::Uncertain,
                 ));
             }
             Ok(Err(_)) => {
                 return Err(ToolError::new(
-                    "unavailable",
+                    ErrorCode::Unavailable,
                     "the Odx window closed before answering",
                     Outcome::Uncertain,
                 ));
             }
             Ok(Ok(Err(message))) => {
-                return Err(ToolError::new("terminal", message, Outcome::NotSent));
+                return Err(ToolError::new(
+                    ErrorCode::Terminal,
+                    message,
+                    Outcome::NotSent,
+                ));
             }
             Ok(Ok(Ok(data))) => data,
         };
@@ -381,15 +382,16 @@ impl Core {
             reply,
         })?;
         match tokio::time::timeout(SHOW_TIMEOUT, answer).await {
-            Ok(Ok(Ok(_))) => Ok(ToolOutput {
-                data: json!({ "shown": { "terminal": terminal } }),
-                meta: Map::new(),
-                format: crate::output::Format::Compact,
-                trunc: 200,
-            }),
-            Ok(Ok(Err(message))) => Err(ToolError::new("terminal", message, Outcome::NotSent)),
+            Ok(Ok(Ok(_))) => Ok(ToolOutput::compact(
+                json!({ "shown": { "terminal": terminal } }),
+            )),
+            Ok(Ok(Err(message))) => Err(ToolError::new(
+                ErrorCode::Terminal,
+                message,
+                Outcome::NotSent,
+            )),
             _ => Err(ToolError::new(
-                "unavailable",
+                ErrorCode::Unavailable,
                 "the Odx window did not come forward",
                 Outcome::NotSent,
             )),
@@ -401,13 +403,6 @@ impl Core {
         client: &ClientIdentity,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
-        if !client.capabilities.contains(&Capability::OdooRead) {
-            return Err(ToolError::new(
-                "forbidden",
-                "client lacks odoo:read capability",
-                Outcome::NotSent,
-            ));
-        }
         let mut args = Args::for_tool("show_table", arguments)?;
         let title = args.str("title")?;
         if title.trim().is_empty() || title.chars().count() > 200 {
@@ -426,16 +421,7 @@ impl Core {
         let (columns, rows) = normalize_table_input(raw_columns, raw_rows)?;
         let row_count = rows.len();
         let col_count = columns.len();
-        let client_label = {
-            let s = self.inner.lock().await;
-            let v = s.vault()?;
-            v.data()
-                .clients
-                .iter()
-                .find(|g| g.id == client.client_id)
-                .map(|g| g.label.clone())
-                .unwrap_or_default()
-        };
+        let client_label = self.client_label(client).await?;
         let (reply, answer) = oneshot::channel();
         self.send_desktop(DesktopRequest::ShowTable {
             terminal: terminal.clone(),
@@ -448,15 +434,16 @@ impl Core {
             reply,
         })?;
         match tokio::time::timeout(SHOW_TIMEOUT, answer).await {
-            Ok(Ok(Ok(_))) => Ok(ToolOutput {
-                data: json!({ "opened": true, "terminal": terminal, "title": title, "columns": col_count, "rows": row_count }),
-                meta: Map::new(),
-                format: crate::output::Format::Compact,
-                trunc: 200,
-            }),
-            Ok(Ok(Err(message))) => Err(ToolError::new("terminal", message, Outcome::NotSent)),
+            Ok(Ok(Ok(_))) => Ok(ToolOutput::compact(
+                json!({ "opened": true, "terminal": terminal, "title": title, "columns": col_count, "rows": row_count }),
+            )),
+            Ok(Ok(Err(message))) => Err(ToolError::new(
+                ErrorCode::Terminal,
+                message,
+                Outcome::NotSent,
+            )),
             _ => Err(ToolError::new(
-                "unavailable",
+                ErrorCode::Unavailable,
                 "the Odx window did not open the table",
                 Outcome::NotSent,
             )),
@@ -508,33 +495,23 @@ impl Core {
             reply,
         })?;
         match tokio::time::timeout(SHOW_TIMEOUT, answer).await {
-            Ok(Ok(Ok(_))) => Ok(ToolOutput {
-                data: json!({ "opened": true, "env": target.env.name, "url": url }),
-                meta: Map::new(),
-                format: crate::output::Format::Compact,
-                trunc: 200,
-            }),
-            Ok(Ok(Err(message))) => Err(ToolError::new("desktop", message, Outcome::NotSent)),
+            Ok(Ok(Ok(_))) => Ok(ToolOutput::compact(
+                json!({ "opened": true, "env": target.env.name, "url": url }),
+            )),
+            Ok(Ok(Err(message))) => Err(ToolError::new(
+                ErrorCode::Desktop,
+                message,
+                Outcome::NotSent,
+            )),
             _ => Err(ToolError::new(
-                "unavailable",
+                ErrorCode::Unavailable,
                 "the Odx desktop app did not open the browser",
                 Outcome::NotSent,
             )),
         }
     }
 
-    pub(crate) async fn tool_export_csv(
-        &self,
-        client: &ClientIdentity,
-        arguments: Value,
-    ) -> Result<ToolOutput, ToolError> {
-        if !client.capabilities.contains(&Capability::OdooRead) {
-            return Err(ToolError::new(
-                "forbidden",
-                "client lacks odoo:read capability",
-                Outcome::NotSent,
-            ));
-        }
+    pub(crate) async fn tool_export_csv(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("export_csv", arguments)?;
         let raw_name = args.str("filename")?;
         let filename = sanitize_csv_filename(&raw_name)?;
@@ -558,21 +535,18 @@ impl Core {
             reply,
         })?;
         match tokio::time::timeout(SHOW_TIMEOUT, answer).await {
-            Ok(Ok(Ok(result))) => Ok(ToolOutput {
-                data: json!({
-                    "saved": true,
-                    "path": result.get("path").cloned().unwrap_or(Value::Null),
-                    "columns": col_count,
-                    "rows": row_count,
-                    "delimiter": delimiter.to_string(),
-                }),
-                meta: Map::new(),
-                format: crate::output::Format::Compact,
-                trunc: 200,
-            }),
-            Ok(Ok(Err(message))) => Err(ToolError::new("export", message, Outcome::NotSent)),
+            Ok(Ok(Ok(result))) => Ok(ToolOutput::compact(json!({
+                "saved": true,
+                "path": result.get("path").cloned().unwrap_or(Value::Null),
+                "columns": col_count,
+                "rows": row_count,
+                "delimiter": delimiter.to_string(),
+            }))),
+            Ok(Ok(Err(message))) => {
+                Err(ToolError::new(ErrorCode::Export, message, Outcome::NotSent))
+            }
             _ => Err(ToolError::new(
-                "unavailable",
+                ErrorCode::Unavailable,
                 "the Odx desktop app did not complete the export",
                 Outcome::NotSent,
             )),
@@ -584,13 +558,6 @@ impl Core {
         client: &ClientIdentity,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
-        if !client.capabilities.contains(&Capability::OdooRead) {
-            return Err(ToolError::new(
-                "forbidden",
-                "client lacks odoo:read capability",
-                Outcome::NotSent,
-            ));
-        }
         let mut args = Args::for_tool("views", arguments)?;
         let (format, trunc) = common(&mut args)?;
         let views = self.views().await.map_err(ToolError::from)?;
@@ -670,18 +637,7 @@ impl Core {
         })
     }
 
-    pub(crate) async fn tool_view_save(
-        &self,
-        client: &ClientIdentity,
-        arguments: Value,
-    ) -> Result<ToolOutput, ToolError> {
-        if !client.capabilities.contains(&Capability::OdooRead) {
-            return Err(ToolError::new(
-                "forbidden",
-                "client lacks odoo:read capability",
-                Outcome::NotSent,
-            ));
-        }
+    pub(crate) async fn tool_view_save(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("view_save", arguments)?;
         let id = args.str_opt("id")?;
         let name = args.str("name")?;
@@ -734,12 +690,9 @@ impl Core {
             .await
             .map_err(ToolError::from)?;
         let _ = self.send_desktop(DesktopRequest::ViewsChanged);
-        Ok(ToolOutput {
-            data: json!({ "saved": true, "id": saved.id, "name": saved.name, "model": saved.model }),
-            meta: Map::new(),
-            format: crate::output::Format::Compact,
-            trunc: 200,
-        })
+        Ok(ToolOutput::compact(
+            json!({ "saved": true, "id": saved.id, "name": saved.name, "model": saved.model }),
+        ))
     }
 }
 

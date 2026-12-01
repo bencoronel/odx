@@ -8,13 +8,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use zeroize::Zeroizing;
 
 /// Serialize in-process create, reset and open operations sharing temporary/destination paths.
 static OPENING: Mutex<()> = Mutex::new(());
-
-/// Saved Shell output stays well under the 16 MiB configuration limit.
-const MAX_SHELL_SESSIONS: usize = 8 * 1024 * 1024;
 
 pub struct Vault {
     pub(crate) database: Arc<Database>,
@@ -70,19 +66,9 @@ impl Vault {
             ));
         }
         let data = VaultData {
-            global_disabled_context: Default::default(),
-            global_headers: vec![],
-            environments: vec![],
             global_context: serde_json::json!({}),
             clients: vec![crate::clients::new_stdio_grant()],
-            rules: vec![],
-            views: vec![],
-            settings: Default::default(),
-            proxies: vec![],
-            default_proxy: None,
-            tag_colors: Default::default(),
-            clock_floor: None,
-            mcp_json: false,
+            ..Default::default()
         };
         // Build in a temporary file and publish atomically to avoid partial databases.
         let temp = path.with_extension("sqlite3.creating");
@@ -115,26 +101,21 @@ impl Vault {
             data,
             clock: crate::config::Clock::new(floor),
         };
-        // Add the reserved local profile once to older vaults without changing existing grants.
-        if !vault
+        // Add the reserved local profile once to older vaults without changing existing grants, and keep its label.
+        let stdio = |g: &crate::clients::ClientGrant| g.id == crate::clients::STDIO_CLIENT_ID;
+        let missing = !vault.data.clients.iter().any(stdio);
+        let relabel = vault
             .data
             .clients
             .iter()
-            .any(|g| g.id == crate::clients::STDIO_CLIENT_ID)
-        {
+            .any(|g| stdio(g) && g.label != crate::clients::STDIO_CLIENT_LABEL);
+        if missing || relabel {
             vault.update(|data| {
-                data.clients.push(crate::clients::new_stdio_grant());
-                Ok(())
-            })?;
-        }
-        if vault.data.clients.iter().any(|g| {
-            g.id == crate::clients::STDIO_CLIENT_ID && g.label != crate::clients::STDIO_CLIENT_LABEL
-        }) {
-            vault.update(|data| {
-                for grant in &mut data.clients {
-                    if grant.id == crate::clients::STDIO_CLIENT_ID {
-                        grant.label = crate::clients::STDIO_CLIENT_LABEL.into();
-                    }
+                if missing {
+                    data.clients.push(crate::clients::new_stdio_grant());
+                }
+                for grant in data.clients.iter_mut().filter(|g| stdio(g)) {
+                    grant.label = crate::clients::STDIO_CLIENT_LABEL.into();
                 }
                 Ok(())
             })?;
@@ -167,71 +148,11 @@ impl Vault {
     }
     pub(crate) fn save(&mut self) -> Result<()> {
         self.data.clock_floor = Some(self.clock.now());
-        let clear = Zeroizing::new(serde_json::to_vec(&self.data)?);
-        if clear.len() > 16 * 1024 * 1024 {
-            return Err(OdxError::validation(
-                "validation.settings.config_too_large",
-                "configuration exceeds 16 MiB",
-            ));
-        }
+        let clear = crate::database::encode_config(&self.data)?;
         // Async callers retain their state guard but yield the worker thread.
         crate::database::blocking(|| {
             self.database.transaction(|tx| {
                 tx.execute("UPDATE config SET data=?1 WHERE id=1", [clear.as_slice()])?;
-                Ok(())
-            })
-        })
-    }
-    /// Shell history uses its own table without rewriting configuration.
-    pub(crate) fn shell_history(&self) -> Result<Vec<crate::shell::HistoryEntry>> {
-        crate::database::blocking(|| crate::shell::history(&*self.database.lock()?))
-    }
-    pub(crate) fn shell_history_add(
-        &self,
-        command: &str,
-        environment: Option<String>,
-    ) -> Result<()> {
-        crate::database::blocking(|| {
-            self.database
-                .transaction(|tx| crate::shell::add_history(tx, command, environment))
-        })
-    }
-    /// Saved Shell tabs as the desktop serialized them; `None` before the first save.
-    pub(crate) fn shell_sessions(&self) -> Result<Option<String>> {
-        use rusqlite::OptionalExtension;
-        crate::database::blocking(|| {
-            let data = self
-                .database
-                .lock()?
-                .query_row("SELECT data FROM shell_sessions WHERE id=1", [], |r| {
-                    r.get::<_, Vec<u8>>(0)
-                })
-                .optional()?;
-            data.map(|bytes| String::from_utf8(bytes).map_err(|_| OdxError::Persistence))
-                .transpose()
-        })
-    }
-    pub(crate) fn shell_sessions_save(&self, data: &str) -> Result<()> {
-        if data.len() > MAX_SHELL_SESSIONS {
-            return Err(OdxError::validation(
-                "validation.shell.sessions_too_large",
-                "shell sessions exceed 8 MiB",
-            ));
-        }
-        crate::database::blocking(|| {
-            self.database.transaction(|tx| {
-                tx.execute(
-                    "INSERT INTO shell_sessions(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                    [data.as_bytes()],
-                )?;
-                Ok(())
-            })
-        })
-    }
-    pub(crate) fn shell_history_clear(&self) -> Result<()> {
-        crate::database::blocking(|| {
-            self.database.transaction(|tx| {
-                tx.execute("DELETE FROM shell_history", [])?;
                 Ok(())
             })
         })
@@ -262,6 +183,7 @@ fn publish(temp: &Path, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::MAX_SHELL_SESSIONS;
 
     #[test]
     fn shell_sessions_survive_reopening_and_reject_oversized_data() {

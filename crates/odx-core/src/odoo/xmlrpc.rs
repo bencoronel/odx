@@ -1,5 +1,5 @@
 //! Odoo 16–19 XML-RPC: /xmlrpc/2/<service> with integer faultCode. Sources: odoo/addons/base/controllers/rpc.py (16–18) and addons/rpc/controllers/xmlrpc.py (19). Odoo uses allow_none=False and textual dates/binaries; also accept nil, i8, dateTime.iso8601 and base64. Reject DTDs and custom entities; allow predefined and numeric XML references.
-use super::jsonrpc::{OdooClient, read_limited, scrub};
+use super::jsonrpc::{OdooClient, decode_off_thread, read_limited, scrub};
 use crate::{
     config::Environment,
     error::{OdxError, Result},
@@ -47,14 +47,9 @@ pub(crate) async fn call(
     }
     let bytes = read_limited(response, env, max_response).await?;
     let size = bytes.len();
-    // Like parse_json: large responses are decoded off the async workers.
-    let decoded = if size <= 1024 * 1024 {
-        decode_response(&bytes)
-    } else {
-        tokio::task::spawn_blocking(move || decode_response(&bytes))
-            .await
-            .map_err(|_| OdxError::Upstream("XML-RPC decoding was interrupted".into()))?
-    };
+    let decoded = decode_off_thread(bytes, decode_response)
+        .await
+        .ok_or_else(|| OdxError::Upstream("XML-RPC decoding was interrupted".into()))?;
     match decoded? {
         Ok(value) => Ok((value, size)),
         Err(fault) => Err(OdxError::Remote(scrub(&fault_message(&fault), env))),

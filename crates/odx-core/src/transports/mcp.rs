@@ -1,11 +1,12 @@
 //! Stateless MCP server, revision 2026-07-28. Validate params._meta per request. Identity comes from the locally authorized channel, never clientInfo. Core execution applies the current grant.
 //! An `initialize` request instead opens a 2025-06-18 session for clients without 2026-07-28 support; both profiles share the same tools and authorization.
+use crate::ErrorCode;
 use crate::{
     clients::{Capability, ClientIdentity},
     config::validate_json,
     execution::Core,
     output::{self, Format, ToolError},
-    tools::catalog::{TOOLS, tool_definitions},
+    tools::registry::{TOOLS, tool_definitions},
 };
 use serde_json::{Value, json};
 use std::{
@@ -353,7 +354,7 @@ impl McpConnection {
             .to_string();
         let out = self.out.clone();
         // Check identity existence; the core enforces the current grant.
-        if crate::tools::catalog::tool(&name).is_none() {
+        if crate::tools::registry::tool(&name).is_none() {
             tokio::spawn(async move {
                 let _ = out
                     .send(error(
@@ -394,7 +395,7 @@ impl McpConnection {
                 &id,
                 &arguments,
                 &ToolError::new(
-                    "capacity_exceeded",
+                    ErrorCode::CapacityExceeded,
                     "too many concurrent calls on this connection",
                     output::Outcome::NotSent,
                 ),
@@ -412,7 +413,7 @@ impl McpConnection {
             let mut arguments = arguments;
             // The desktop setting makes JSON the default for calls that leave format out.
             if arguments.get("format").is_none()
-                && crate::tools::catalog::SCHEMA["$defs"][name.as_str()]["properties"]
+                && crate::tools::registry::SCHEMA["$defs"][name.as_str()]["properties"]
                     .get("format")
                     .is_some()
                 && core.mcp_json().await.unwrap_or(false)

@@ -27,20 +27,132 @@ pub fn authorize(env: &Environment, effect: Effect, now: DateTime<Utc>) -> Resul
     }
 }
 
+impl Effect {
+    /// The one effect classification from method and positional arguments: Delete for `unlink` or
+    /// any relational delete command, Write otherwise. Callers that know the call is a read keep Read.
+    pub fn classify(method: &str, args: &Value) -> Effect {
+        if method == "unlink" || crate::tools::mutations::has_relational_delete(args) {
+            Effect::Delete
+        } else {
+            Effect::Write
+        }
+    }
+}
+
+/// Every rule that blocks a call, by kind. A caller takes the one its order of checks reaches first.
+#[derive(Debug, Clone, Copy)]
+pub struct Blocks<'r> {
+    /// A block rule matching the call itself.
+    pub rule: Option<&'r Rule>,
+    /// Field protection on a known read method.
+    pub field: Option<&'r Rule>,
+    /// Field protection on a method whose effect Odx cannot inspect.
+    pub opaque: Option<&'r Rule>,
+}
+
+impl<'r> Blocks<'r> {
+    /// The rule to trace when any kind blocks: call rule, then field, then opaque.
+    pub fn first(&self) -> Option<&'r Rule> {
+        self.rule.or(self.field).or(self.opaque)
+    }
+}
+
+/// What may happen to a call, decided once from rules and the environment's write mode.
+#[derive(Debug, Clone, Copy)]
+pub enum Decision<'r> {
+    Blocked(Blocks<'r>),
+    /// The environment does not allow writes.
+    ReadOnly,
+    /// Sent without approval: reads and free-write modes.
+    Free,
+    /// An automatic approval rule authorizes it.
+    Rule {
+        id: &'r str,
+        revision: u64,
+    },
+    /// A human must approve this specific request.
+    Individual,
+}
+
+/// The single authorization decision: block rules, field protection and opaque methods first,
+/// then the environment's write mode, then approval rules. Logging and audit stay with the caller.
+pub fn decide<'r>(
+    rules: &'r [Rule],
+    env: &Environment,
+    call: &EffectiveCall,
+    effect: &Effect,
+    now: DateTime<Utc>,
+) -> Decision<'r> {
+    decide_with(rules, env, call, effect, now, None)
+}
+
+/// `decide`, with the relations a read's domain paths resolved to: the call is then matched on
+/// those relations instead of blocking every relational path that could not be resolved.
+pub(crate) fn decide_with<'r>(
+    rules: &'r [Rule],
+    env: &Environment,
+    call: &EffectiveCall,
+    effect: &Effect,
+    now: DateTime<Utc>,
+    relations: Option<&ReadRelations>,
+) -> Decision<'r> {
+    let read_method = crate::tools::registry::is_read_method(call.method);
+    let blocks = Blocks {
+        rule: match relations {
+            Some(relations) => matching_block_with_domain(rules, call, effect, now, true)
+                .or_else(|| matching_read_relations(rules, call, relations, now)),
+            None => matching_block(rules, call, effect, now),
+        },
+        field: (*effect == Effect::Read || read_method)
+            .then(|| first_field_block(rules, call.environment_id, call.model, call.method, now))
+            .flatten(),
+        opaque: (!read_method && !matches!(call.method, "create" | "write" | "unlink"))
+            .then(|| first_any_field_block(rules, call.environment_id, call.model, now))
+            .flatten(),
+    };
+    if blocks.first().is_some() {
+        return Decision::Blocked(blocks);
+    }
+    match authorize(env, effect.clone(), now) {
+        Err(_) => Decision::ReadOnly,
+        Ok(false) => Decision::Free,
+        Ok(true) => matching_rule(rules, call, effect, now).map_or(Decision::Individual, |rule| {
+            Decision::Rule {
+                id: &rule.id,
+                revision: rule.revision,
+            }
+        }),
+    }
+}
+
 /// Write authorization source stored in requests and audit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum Authorization {
     /// Human decision for this specific request.
     Individual,
     /// Automatic approval rule and the revision used to authorize.
-    Rule { rule_id: String, rule_revision: u64 },
+    Rule {
+        rule_id: String,
+        #[cfg_attr(test, ts(as = "u32"))]
+        rule_revision: u64,
+    },
     /// Environment's temporary or permanent free-write mode.
     Free,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum RuleKind {
     /// Any method arguments with a known record count.
     Method,
@@ -53,6 +165,11 @@ pub enum RuleKind {
 /// What a rule does. Missing values in encrypted vaults mean the legacy approval action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum RuleAction {
     #[default]
     Approve,
@@ -62,6 +179,11 @@ pub enum RuleAction {
 /// Rule scope. Environment rules retain the old environment_id field for vault compatibility.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum RuleScope {
     #[default]
     Environment,
@@ -122,9 +244,7 @@ pub(crate) fn validate_persisted_rules(rules: &[Rule]) -> Result<()> {
         return Err(OdxError::Persistence);
     }
     for rule in rules {
-        if let Some(selector) = &rule.model_selector {
-            validate_model_selector(selector).map_err(|_| OdxError::Persistence)?;
-        }
+        validate_model_selector(&rule.model_selector).map_err(|_| OdxError::Persistence)?;
         for selector in &rule.field_selectors {
             validate_selector(selector).map_err(|_| OdxError::Persistence)?;
         }
@@ -134,6 +254,11 @@ pub(crate) fn validate_persisted_rules(rules: &[Rule]) -> Result<()> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum Selector {
     Exact { value: String },
     Regex { pattern: String },
@@ -141,6 +266,11 @@ pub enum Selector {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub enum ModelSelector {
     #[default]
     All,
@@ -153,47 +283,151 @@ pub enum ModelSelector {
 }
 
 /// Persisted approval or block rule. Approval rules never authorize unlink or relational deletes.
+/// Always in the selector form: deserializing converts older shapes (see `StoredRule`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredRule")]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct Rule {
     pub id: String,
-    #[serde(default)]
     pub action: RuleAction,
-    #[serde(default)]
     pub scope: RuleScope,
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
-    pub model_selector: Option<ModelSelector>,
-    #[serde(default)]
+    pub model_selector: ModelSelector,
+    /// read/write/delete. Never empty; approval rules are always `["write"]`.
     pub operations: Vec<String>,
-    #[serde(default)]
+    /// Fields rules: exact field names for approval rules; exact or regex for block rules,
+    /// where none means every field.
     pub field_selectors: Vec<Selector>,
     pub environment_id: String,
+    /// Kept for vaults read by alpha.8 builds, which require it. Matching uses `model_selector`.
     pub model: String,
     pub method: String,
     pub kind: RuleKind,
-    /// Fields rules only: sorted unique allowed fields.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fields: Option<Vec<String>>,
     /// Values rules only: exact values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
+    #[cfg_attr(test, ts(optional))]
     pub values: Option<Map<String, Value>>,
     /// Exact effective context match: global < environment < call.
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Map<String, Value>,
     /// Maximum records per call; the count must be known.
     pub max_records: u32,
     /// No deadline means valid until deleted.
     pub expires_at: Option<DateTime<Utc>>,
     /// Increment on edits; requests authorized under older revisions cannot dispatch.
+    #[cfg_attr(test, ts(as = "u32"))]
     pub revision: u64,
     pub created_at: DateTime<Utc>,
+}
+
+/// A rule as alpha.7 and the first selector-less builds stored it. Loading normalizes it once to
+/// `Rule`: `id` and `revision` are kept, so stored `Authorization::Rule` entries stay valid.
+///   - no `model_selector`: `Exact(model)`;
+///   - no `operations`: every operation for a block rule, `["write"]` for an approval rule;
+///   - `fields` (fields rules): approval rules take exactly these as their `field_selectors`
+///     (matching never read the selectors); block rules add them to the selectors (matching
+///     was the union of both). Absent `fields` keeps the selectors, so the conversion is idempotent.
+#[derive(Deserialize)]
+struct StoredRule {
+    id: String,
+    #[serde(default)]
+    action: RuleAction,
+    #[serde(default)]
+    scope: RuleScope,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    model_selector: Option<ModelSelector>,
+    #[serde(default)]
+    operations: Vec<String>,
+    #[serde(default)]
+    field_selectors: Vec<Selector>,
+    environment_id: String,
+    model: String,
+    method: String,
+    kind: RuleKind,
+    #[serde(default)]
+    fields: Option<Vec<String>>,
+    #[serde(default)]
+    values: Option<Map<String, Value>>,
+    context: Map<String, Value>,
+    max_records: u32,
+    expires_at: Option<DateTime<Utc>>,
+    revision: u64,
+    created_at: DateTime<Utc>,
+}
+
+fn canonical_operations(action: RuleAction, operations: Vec<String>) -> Vec<String> {
+    match (operations.is_empty(), action) {
+        (false, _) => operations,
+        (true, RuleAction::Block) => ["read", "write", "delete"].map(String::from).to_vec(),
+        (true, RuleAction::Approve) => vec!["write".into()],
+    }
+}
+
+/// Add the exact `fields` list to the selectors of a fields rule.
+fn merge_exact_fields(mut selectors: Vec<Selector>, fields: Vec<String>) -> Vec<Selector> {
+    for value in fields {
+        let selector = Selector::Exact { value };
+        if !selectors.contains(&selector) {
+            selectors.push(selector);
+        }
+    }
+    selectors
+}
+
+impl From<StoredRule> for Rule {
+    fn from(stored: StoredRule) -> Self {
+        let field_selectors = match stored.fields {
+            Some(fields) if stored.kind == RuleKind::Fields => {
+                let mut selectors = stored.field_selectors;
+                if stored.action == RuleAction::Approve {
+                    selectors.clear();
+                }
+                merge_exact_fields(selectors, fields)
+            }
+            _ => stored.field_selectors,
+        };
+        Self {
+            model_selector: stored.model_selector.unwrap_or(ModelSelector::Exact {
+                value: stored.model.clone(),
+            }),
+            operations: canonical_operations(stored.action, stored.operations),
+            field_selectors,
+            id: stored.id,
+            action: stored.action,
+            scope: stored.scope,
+            name: stored.name,
+            environment_id: stored.environment_id,
+            model: stored.model,
+            method: stored.method,
+            kind: stored.kind,
+            values: stored.values,
+            context: stored.context,
+            max_records: stored.max_records,
+            expires_at: stored.expires_at,
+            revision: stored.revision,
+            created_at: stored.created_at,
+        }
+    }
 }
 
 /// Admin rule creation (no id) or update.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct RuleDraft {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub id: Option<String>,
     #[serde(default)]
     pub action: RuleAction,
@@ -202,6 +436,7 @@ pub struct RuleDraft {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub model_selector: Option<ModelSelector>,
     #[serde(default)]
     pub operations: Vec<String>,
@@ -212,17 +447,28 @@ pub struct RuleDraft {
     pub method: String,
     pub kind: RuleKind,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub fields: Option<Vec<String>>,
     #[serde(default)]
+    #[cfg_attr(test, ts(type = "unknown"))]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub values: Option<Value>,
+    #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Value,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub max_records: u64,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub expires_at: Option<DateTime<Utc>>,
 }
 
 /// Admin rule view with validity based on the vault clock.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct RuleView {
     #[serde(flatten)]
     pub rule: Rule,
@@ -230,8 +476,14 @@ pub struct RuleView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
 pub struct RuleTrace {
     pub rule_id: String,
+    #[cfg_attr(test, ts(as = "u32"))]
     pub rule_revision: u64,
 }
 
@@ -241,10 +493,11 @@ pub const MAX_RULE_RECORDS: u64 = 1000;
 impl RuleDraft {
     /// Validate without broadening rules: reject unrepresentable conditions rather than ignoring fields.
     pub fn into_rule(self, now: DateTime<Utc>) -> Result<Rule> {
-        if let Some(selector) = &self.model_selector {
-            validate_model_selector(selector)?;
-        }
-        if let Some(ModelSelector::Exact { value }) = &self.model_selector
+        let model_selector = self.model_selector.unwrap_or_else(|| ModelSelector::Exact {
+            value: self.model.clone(),
+        });
+        validate_model_selector(&model_selector)?;
+        if let ModelSelector::Exact { value } = &model_selector
             && !crate::tools::args::valid_model(value)
         {
             return Err(OdxError::validation(
@@ -295,10 +548,7 @@ impl RuleDraft {
         if self.action == RuleAction::Block
             && self.kind == RuleKind::Fields
             && self.field_selectors.is_empty()
-            && self
-                .fields
-                .as_deref()
-                .is_none_or(|fields| fields.is_empty())
+            && self.fields.as_deref().is_none_or(<[String]>::is_empty)
         {
             return Err(OdxError::validation(
                 "validation.rule.selectors_required",
@@ -314,12 +564,6 @@ impl RuleDraft {
                     "invalid exact field selector",
                 ));
             }
-        }
-        if !crate::tools::args::valid_model(&self.model) && self.model_selector.is_none() {
-            return Err(OdxError::validation(
-                "validation.rule.model_invalid",
-                "invalid model",
-            ));
         }
         if !crate::tools::args::valid_method(&self.method) && self.method != "all" {
             return Err(OdxError::validation(
@@ -346,7 +590,7 @@ impl RuleDraft {
             ));
         }
         if self.action == RuleAction::Approve
-            && crate::tools::catalog::READ_METHODS.contains(&self.method.as_str())
+            && crate::tools::registry::is_read_method(&self.method)
         {
             return Err(OdxError::validation(
                 "validation.rule.read_method_not_needed",
@@ -355,8 +599,15 @@ impl RuleDraft {
         }
         let payload_method = matches!(self.method.as_str(), "create" | "write");
         let (fields, values) = match (self.kind, self.fields, self.values) {
-            (RuleKind::Fields, None, None) if self.action == RuleAction::Block => (None, None),
-            (RuleKind::Method, None, None) => (None, None),
+            (RuleKind::Fields, None, None) if self.action == RuleAction::Block => {
+                (Vec::new(), None)
+            }
+            (RuleKind::Fields, None, None)
+                if payload_method && !self.field_selectors.is_empty() =>
+            {
+                (Vec::new(), None)
+            }
+            (RuleKind::Method, None, None) => (Vec::new(), None),
             (RuleKind::Fields, Some(fields), None)
                 if payload_method || self.action == RuleAction::Block =>
             {
@@ -384,7 +635,7 @@ impl RuleDraft {
                         "duplicate fields",
                     ));
                 }
-                (Some(sorted), None)
+                (sorted, None)
             }
             (RuleKind::Values, None, Some(Value::Object(values))) if payload_method => {
                 if values.is_empty() {
@@ -399,7 +650,7 @@ impl RuleDraft {
                         "relational deletes require individual approval",
                     ));
                 }
-                (None, Some(values))
+                (Vec::new(), Some(values))
             }
             (RuleKind::Fields | RuleKind::Values, _, _) if !payload_method => {
                 return Err(OdxError::validation(
@@ -434,6 +685,18 @@ impl RuleDraft {
                 "expiry must be in the future",
             ));
         }
+        // An approval rule matches exactly its field list, whatever selectors come with it.
+        let mut selectors = self.field_selectors;
+        if self.action == RuleAction::Approve && !fields.is_empty() {
+            selectors.clear();
+        }
+        let field_selectors = merge_exact_fields(selectors, fields);
+        if field_selectors.len() > 1000 {
+            return Err(OdxError::validation(
+                "validation.rule.selectors_count",
+                "at most 1000 field selectors are allowed",
+            ));
+        }
         let environment_id = if self.scope == RuleScope::Global {
             String::new()
         } else {
@@ -444,14 +707,13 @@ impl RuleDraft {
             action: self.action,
             scope: self.scope,
             name: self.name,
-            model_selector: self.model_selector,
-            operations: self.operations,
-            field_selectors: self.field_selectors,
+            model_selector,
+            operations: canonical_operations(self.action, self.operations),
+            field_selectors,
             environment_id,
             model: self.model,
             method: self.method,
             kind: self.kind,
-            fields,
             values,
             context,
             max_records: self.max_records as u32,
@@ -481,7 +743,7 @@ impl Rule {
             || self.action != RuleAction::Approve
             || call.method == "unlink"
             || (self.scope != RuleScope::Global && self.environment_id != call.environment_id)
-            || !model_matches(self, call.model)
+            || !model_matches(self, call.model, false)
             || (self.method != "all" && self.method != call.method)
             || self.is_expired(now)
         {
@@ -500,18 +762,21 @@ impl Rule {
         match self.kind {
             RuleKind::Method => true,
             RuleKind::Fields => {
-                let Some(fields) = &self.fields else {
-                    return false;
+                let allowed = |key: &str| {
+                    self.field_selectors
+                        .iter()
+                        .any(|s| matches!(s, Selector::Exact { value } if value == key))
                 };
-                // Command lists write comodel records outside the field list and max_records.
-                payloads(call).is_some_and(|list| {
-                    list.iter().all(|p| {
-                        p.iter().all(|(k, v)| {
-                            fields.binary_search(k).is_ok()
-                                && !crate::tools::mutations::is_command_list(v)
+                // No exact field listed authorizes nothing. Command lists write comodel records
+                // outside the field list and max_records.
+                !self.field_selectors.is_empty()
+                    && payloads(call).is_some_and(|list| {
+                        list.iter().all(|p| {
+                            p.iter().all(|(k, v)| {
+                                allowed(k) && !crate::tools::mutations::is_command_list(v)
+                            })
                         })
                     })
-                })
             }
             RuleKind::Values => {
                 let Some(values) = &self.values else {
@@ -540,28 +805,21 @@ fn field_selector_matches(selector: &Selector, path: &str) -> bool {
             .any(|part| block_selector_matches(selector, part))
 }
 
-fn model_matches(rule: &Rule, model: &str) -> bool {
-    match rule.model_selector.as_ref() {
-        None => rule.model == model,
-        Some(ModelSelector::All) => true,
-        Some(ModelSelector::Exact { value }) => value == model,
-        Some(ModelSelector::Regex { pattern }) => {
-            compiled_regex(pattern).is_some_and(|regex| regex.is_match(model))
-        }
-    }
-}
-
-fn block_model_matches(rule: &Rule, model: &str) -> bool {
-    match rule.model_selector.as_ref() {
-        None => rule.model == model,
-        Some(ModelSelector::All) => true,
-        Some(ModelSelector::Exact { value }) => value == model,
-        Some(ModelSelector::Regex { pattern }) => block_selector_matches(
+/// `fail_closed` (block rules): a regex that cannot be used matches every model, so a malformed
+/// policy never turns into access. Approval rules never match on one.
+fn model_matches(rule: &Rule, model: &str, fail_closed: bool) -> bool {
+    match &rule.model_selector {
+        ModelSelector::All => true,
+        ModelSelector::Exact { value } => value == model,
+        ModelSelector::Regex { pattern } if fail_closed => block_selector_matches(
             &Selector::Regex {
                 pattern: pattern.clone(),
             },
             model,
         ),
+        ModelSelector::Regex { pattern } => {
+            compiled_regex(pattern).is_some_and(|regex| regex.is_match(model))
+        }
     }
 }
 
@@ -571,72 +829,60 @@ fn operation_matches(rule: &Rule, effect: &Effect) -> bool {
         Effect::Write => "write",
         Effect::Delete => "delete",
     };
-    if !rule.operations.is_empty() {
-        if rule.action == RuleAction::Block
-            && rule
-                .operations
-                .iter()
-                .any(|op| !["read", "write", "delete"].contains(&op.as_str()))
-        {
-            return true;
-        }
-        return rule.operations.iter().any(|op| op == operation);
-    }
-    if rule.action == RuleAction::Block {
+    // An unknown operation in a block rule blocks everything.
+    if rule.action == RuleAction::Block
+        && rule
+            .operations
+            .iter()
+            .any(|op| !["read", "write", "delete"].contains(&op.as_str()))
+    {
         return true;
     }
-    matches!(effect, Effect::Write) // legacy rules were approval rules for writes
+    rule.operations.iter().any(|op| op == operation)
 }
 
-fn selected_field(field: &str, selectors: &[Selector], legacy: &[String]) -> bool {
+fn selected_field(field: &str, selectors: &[Selector]) -> bool {
     selectors.iter().any(|s| field_selector_matches(s, field))
-        || legacy
-            .iter()
-            .any(|f| f == field || field.split('.').any(|part| f == part))
 }
 
-fn contains_write_field(value: &Value, selectors: &[Selector], legacy: &[String]) -> bool {
+fn contains_write_field(value: &Value, selectors: &[Selector]) -> bool {
     match value {
-        Value::Array(values) => values
-            .iter()
-            .any(|v| contains_write_field(v, selectors, legacy)),
+        Value::Array(values) => values.iter().any(|v| contains_write_field(v, selectors)),
         Value::Object(values) => values.iter().any(|(key, value)| {
-            selected_field(key, selectors, legacy) || contains_write_field(value, selectors, legacy)
+            selected_field(key, selectors) || contains_write_field(value, selectors)
         }),
         _ => false,
     }
 }
 
-fn query_field_matches(value: &str, selectors: &[Selector], legacy: &[String]) -> bool {
+fn query_field_matches(value: &str, selectors: &[Selector]) -> bool {
     let trimmed = value.trim();
     let head = trimmed.split([':', ' ', '\t']).next().unwrap_or("");
-    if selected_field(head, selectors, legacy) {
+    if selected_field(head, selectors) {
         return true;
     }
     if let Some((_, rest)) = trimmed.split_once('(')
         && let Some(inner) = rest.split(')').next()
     {
         let inner = inner.trim();
-        if !inner.is_empty() && selected_field(inner, selectors, legacy) {
+        if !inner.is_empty() && selected_field(inner, selectors) {
             return true;
         }
     }
     false
 }
 
-fn domain_contains_field(value: &Value, selectors: &[Selector], legacy: &[String]) -> bool {
+fn domain_contains_field(value: &Value, selectors: &[Selector]) -> bool {
     match value {
         Value::Array(values) => {
             if values.len() >= 3
                 && values[0]
                     .as_str()
-                    .is_some_and(|field| query_field_matches(field, selectors, legacy))
+                    .is_some_and(|field| query_field_matches(field, selectors))
             {
                 return true;
             }
-            values
-                .iter()
-                .any(|v| domain_contains_field(v, selectors, legacy))
+            values.iter().any(|v| domain_contains_field(v, selectors))
         }
         _ => false,
     }
@@ -739,15 +985,10 @@ pub(crate) fn matching_read_relations<'r>(
             rule.action == RuleAction::Block
                 && !rule.is_expired(now)
                 && (rule.scope == RuleScope::Global || rule.environment_id == call.environment_id)
-                && block_model_matches(rule, model)
+                && model_matches(rule, model, true)
                 && (rule.method == "all" || rule.method == call.method)
                 && operation_matches(rule, &Effect::Read)
-                && (rule.kind != RuleKind::Fields
-                    || selected_field(
-                        field,
-                        &rule.field_selectors,
-                        rule.fields.as_deref().unwrap_or_default(),
-                    ))
+                && (rule.kind != RuleKind::Fields || selected_field(field, &rule.field_selectors))
         })
     })
 }
@@ -773,16 +1014,16 @@ fn named_or_positional<'a>(
     parameter(call, index, name)
 }
 
-fn values_have_fields(value: Option<&Value>, selectors: &[Selector], legacy: &[String]) -> bool {
+fn values_have_fields(value: Option<&Value>, selectors: &[Selector]) -> bool {
     match value {
         Some(Value::String(text)) => text.split(',').any(|part| {
             let field = part.split_whitespace().next().unwrap_or("");
-            query_field_matches(field, selectors, legacy)
+            query_field_matches(field, selectors)
         }),
         Some(Value::Array(values)) => values.iter().any(|value| {
             value
                 .as_str()
-                .is_some_and(|field| query_field_matches(field, selectors, legacy))
+                .is_some_and(|field| query_field_matches(field, selectors))
         }),
         _ => false,
     }
@@ -791,7 +1032,6 @@ fn values_have_fields(value: Option<&Value>, selectors: &[Selector], legacy: &[S
 fn read_inference_matches(
     call: &EffectiveCall<'_>,
     selectors: &[Selector],
-    legacy: &[String],
     check_selection: bool,
 ) -> bool {
     if call.method == "fields_get" {
@@ -804,24 +1044,23 @@ fn read_inference_matches(
         "name_search" => named_or_positional(call, 1, "domain"),
         _ => None,
     };
-    if domain.is_some_and(|value| domain_contains_field(value, selectors, legacy)) {
+    if domain.is_some_and(|value| domain_contains_field(value, selectors)) {
         return true;
     }
     match call.method {
         "read" => {
-            check_selection
-                && values_have_fields(named_or_positional(call, 1, "fields"), selectors, legacy)
+            check_selection && values_have_fields(named_or_positional(call, 1, "fields"), selectors)
         }
         "search_read" => {
             (check_selection
-                && values_have_fields(named_or_positional(call, 1, "fields"), selectors, legacy))
-                || values_have_fields(named_or_positional(call, 4, "order"), selectors, legacy)
+                && values_have_fields(named_or_positional(call, 1, "fields"), selectors))
+                || values_have_fields(named_or_positional(call, 4, "order"), selectors)
         }
-        "search" => values_have_fields(named_or_positional(call, 3, "order"), selectors, legacy),
+        "search" => values_have_fields(named_or_positional(call, 3, "order"), selectors),
         "read_group" => {
-            values_have_fields(named_or_positional(call, 1, "fields"), selectors, legacy)
-                || values_have_fields(named_or_positional(call, 2, "groupby"), selectors, legacy)
-                || values_have_fields(named_or_positional(call, 5, "orderby"), selectors, legacy)
+            values_have_fields(named_or_positional(call, 1, "fields"), selectors)
+                || values_have_fields(named_or_positional(call, 2, "groupby"), selectors)
+                || values_have_fields(named_or_positional(call, 5, "orderby"), selectors)
         }
         _ => false,
     }
@@ -875,7 +1114,7 @@ pub(crate) fn matching_block_with_domain<'r>(
         rule.action == RuleAction::Block
             && !rule.is_expired(now)
             && (rule.scope == RuleScope::Global || rule.environment_id == call.environment_id)
-            && block_model_matches(rule, call.model)
+            && model_matches(rule, call.model, true)
             && (rule.method == "all" || rule.method == call.method)
             && (operation_matches(rule, effect)
                 || (matches!(effect, Effect::Delete)
@@ -893,18 +1132,17 @@ pub(crate) fn matching_block_with_domain<'r>(
                     false
                 } else {
                     let selectors = &rule.field_selectors;
-                    let fields = rule.fields.as_deref().unwrap_or_default();
-                    if selectors.is_empty() && fields.is_empty() {
+                    if selectors.is_empty() {
                         true
                     } else if matches!(effect, Effect::Read) {
-                        read_inference_matches(call, selectors, fields, true)
+                        read_inference_matches(call, selectors, true)
                     } else {
                         let payload = match call.method {
                             "create" => parameter(call, 0, "vals_list"),
                             "write" | "web_save" => parameter(call, 1, "vals"),
                             _ => None,
                         };
-                        payload.is_some_and(|value| contains_write_field(value, selectors, fields))
+                        payload.is_some_and(|value| contains_write_field(value, selectors))
                     }
                 }
             })
@@ -923,7 +1161,7 @@ pub fn first_field_block<'r>(
             && rule.kind == RuleKind::Fields
             && !rule.is_expired(now)
             && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
-            && block_model_matches(rule, model)
+            && model_matches(rule, model, true)
             && (rule.method == "all" || rule.method == method)
             && operation_matches(rule, &Effect::Read)
     })
@@ -940,7 +1178,7 @@ pub fn first_any_field_block<'r>(
             && rule.kind == RuleKind::Fields
             && !rule.is_expired(now)
             && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
-            && block_model_matches(rule, model)
+            && model_matches(rule, model, true)
     })
 }
 
@@ -972,16 +1210,11 @@ pub fn first_read_model_block<'r>(
         rule.action == RuleAction::Block
             && !rule.is_expired(now)
             && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
-            && block_model_matches(rule, model)
+            && model_matches(rule, model, true)
             && (rule.method == "all" || rule.method == method)
             && operation_matches(rule, &Effect::Read)
             && (rule.kind != RuleKind::Fields
-                || (method != "fields_get"
-                    && rule.field_selectors.is_empty()
-                    && rule
-                        .fields
-                        .as_deref()
-                        .is_none_or(|fields| fields.is_empty())))
+                || (method != "fields_get" && rule.field_selectors.is_empty()))
     })
 }
 
@@ -1004,18 +1237,13 @@ pub fn matching_read_inference_block<'r>(
             || rule.kind != RuleKind::Fields
             || rule.is_expired(now)
             || (rule.scope != RuleScope::Global && rule.environment_id != call.environment_id)
-            || !block_model_matches(rule, call.model)
+            || !model_matches(rule, call.model, true)
             || (rule.method != "all" && rule.method != call.method)
             || !operation_matches(rule, &Effect::Read)
         {
             return false;
         }
-        read_inference_matches(
-            call,
-            &rule.field_selectors,
-            rule.fields.as_deref().unwrap_or_default(),
-            false,
-        )
+        read_inference_matches(call, &rule.field_selectors, false)
     })
 }
 
@@ -1032,24 +1260,14 @@ pub fn field_is_blocked(
             && rule.kind == RuleKind::Fields
             && !rule.is_expired(now)
             && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
-            && block_model_matches(rule, model)
+            && model_matches(rule, model, true)
             && (rule.method == "all" || rule.method == method)
             && operation_matches(rule, &Effect::Read)
             && (rule.field_selectors.is_empty()
-                && rule
-                    .fields
-                    .as_deref()
-                    .is_none_or(|fields| fields.is_empty())
                 || rule
                     .field_selectors
                     .iter()
-                    .any(|s| field_selector_matches(s, field))
-                || rule
-                    .fields
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|f| f == field || field.split('.').any(|part| f == part)))
+                    .any(|s| field_selector_matches(s, field)))
     })
 }
 
@@ -1117,6 +1335,39 @@ pub fn has_explicit_read_fields(args: &[Value], kwargs: &Map<String, Value>, met
     fields.is_some_and(|fields| !fields.is_empty() && fields.iter().all(Value::is_string))
 }
 
+/// Field names the applicable rules name outright (a list or exact selectors) that they block. Regex
+/// selectors cannot be listed: such fields are simply absent from the metadata and never requested.
+pub(crate) fn declared_field_blocks(
+    rules: &[Rule],
+    environment_id: &str,
+    model: &str,
+    method: &str,
+    now: DateTime<Utc>,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for rule in rules.iter().filter(|rule| {
+        rule.action == RuleAction::Block
+            && rule.kind == RuleKind::Fields
+            && !rule.is_expired(now)
+            && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
+            && model_matches(rule, model, true)
+            && (rule.method == "all" || rule.method == method)
+    }) {
+        let exact = rule.field_selectors.iter().filter_map(|s| match s {
+            Selector::Exact { value } => Some(value.clone()),
+            Selector::Regex { .. } => None,
+        });
+        for name in exact {
+            if !names.contains(&name)
+                && field_is_blocked(rules, environment_id, model, method, &name, now)
+            {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 pub fn trace_field_rules(
     rules: &[Rule],
     environment_id: &str,
@@ -1132,7 +1383,7 @@ pub fn trace_field_rules(
             rule.action == RuleAction::Block
                 && !rule.is_expired(now)
                 && (rule.scope == RuleScope::Global || rule.environment_id == environment_id)
-                && block_model_matches(rule, model)
+                && model_matches(rule, model, true)
                 && (rule.method == "all" || rule.method == method)
                 && operation_matches(rule, &Effect::Read)
                 && fields.iter().any(|field| {
@@ -1409,9 +1660,108 @@ impl crate::execution::Core {
 /// Revoked rule-authorized requests close as not sent through dispatch; pre-send revalidation also enforces this.
 fn revoke_rule(s: &mut crate::execution::Inner, id: &str) {
     for approval in s.pending.values_mut() {
-        if matches!(&approval.authorization, Authorization::Rule { rule_id, .. } if rule_id == id) {
+        if matches!(&approval.details.authorization, Some(Authorization::Rule { rule_id, .. }) if rule_id == id)
+        {
             approval.revoke();
         }
+    }
+}
+
+/// What the post-response read policy needs to know about the call that ran.
+pub(crate) struct ReadCheck<'a> {
+    pub(crate) environment_id: &'a str,
+    pub(crate) model: &'a str,
+    pub(crate) method: &'a str,
+    /// Positional arguments and keyword arguments as sent.
+    pub(crate) args: &'a Value,
+    pub(crate) kwargs: &'a Value,
+    pub(crate) relations: Option<&'a ReadRelations>,
+}
+
+/// Post-response policy of a read: redact the rows, then refuse when a rule still blocks the call.
+/// `rules` and `now` are the vault's current snapshot, `initial` the one the call started with (its
+/// unexpired rules stay in force). The order of the checks decides which rule is reported.
+pub(crate) fn apply_read_policy(
+    (mut rules, now): (Vec<Rule>, DateTime<Utc>),
+    (initial_rules, initial_now): (Vec<Rule>, DateTime<Utc>),
+    check: &ReadCheck<'_>,
+    value: &mut Value,
+    details: &mut crate::audit::AuditDetails,
+) -> Result<()> {
+    let ReadCheck {
+        environment_id,
+        model,
+        method,
+        ..
+    } = *check;
+    if let Some(fields) = &details.redacted_fields
+        && let Some(rows) = value.as_array_mut()
+    {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            for field in fields {
+                row.insert(field.clone(), Value::String("[REDACTED]".into()));
+            }
+            row.insert(
+                "__odx_redacted_fields".into(),
+                Value::Array(fields.iter().cloned().map(Value::String).collect()),
+            );
+        }
+    }
+    rules.extend(
+        initial_rules
+            .into_iter()
+            .filter(|rule| !rule.is_expired(initial_now))
+            .map(|mut rule| {
+                rule.expires_at = None;
+                rule
+            }),
+    );
+    let redacted_fields = redact_read_rows(&rules, environment_id, model, method, value, now);
+    if let Some(fields) = &redacted_fields
+        && !fields.is_empty()
+    {
+        details.redacted_fields = Some(fields.clone());
+        details.policy_rules = Some(trace_field_rules(
+            &rules,
+            environment_id,
+            model,
+            method,
+            fields,
+            now,
+        ));
+    }
+    let (Some(args), Some(kwargs)) = (check.args.as_array(), check.kwargs.as_object()) else {
+        return Err(OdxError::Denied);
+    };
+    let effective = EffectiveCall {
+        environment_id,
+        model,
+        method,
+        args,
+        kwargs,
+    };
+    let block_rule = matching_read_inference_block(&rules, &effective, now)
+        .or_else(|| {
+            if let Some(relations) = check.relations {
+                matching_read_relations(&rules, &effective, relations, now)
+            } else {
+                matching_uncertain_relation(&rules, &effective, &Effect::Read, now)
+            }
+        })
+        .or_else(|| first_read_model_block(&rules, environment_id, model, method, now));
+    let missing_fields = has_field_block(&rules, environment_id, model, method, now)
+        && !has_explicit_read_fields(args, kwargs, method);
+    let block_rule = block_rule.or_else(|| {
+        (redacted_fields.is_none() || missing_fields)
+            .then(|| first_field_block(&rules, environment_id, model, method, now))
+            .flatten()
+    });
+    if redacted_fields.is_none() || block_rule.is_some() || missing_fields {
+        Err(block_rule.map_or(OdxError::Denied, |rule| {
+            OdxError::RuleDenied(vec![trace_rule(rule)])
+        }))
+    } else {
+        Ok(())
     }
 }
 
@@ -1573,6 +1923,76 @@ mod tests {
     }
 
     #[test]
+    fn stored_rules_convert_once_and_conversion_is_idempotent() {
+        let stored = |action: &str, fields: Value, selectors: Value| {
+            serde_json::json!({
+                "id":"r", "action":action, "environment_id":"e", "model":"res.partner", "method":"write",
+                "kind":"fields", "fields":fields, "field_selectors":selectors, "context":{},
+                "max_records":1, "expires_at":null, "revision":7, "created_at":Utc::now()
+            })
+        };
+        let exact = |v: &str| serde_json::json!({"kind":"exact","value":v});
+        let regex = serde_json::json!({"kind":"regex","pattern":"x"});
+        // Approval: only the exact list was ever matched, never the selectors next to it.
+        let approve: Rule = serde_json::from_value(stored(
+            "approve",
+            serde_json::json!(["b", "a"]),
+            serde_json::json!([exact("c")]),
+        ))
+        .unwrap();
+        assert_eq!(
+            approve.field_selectors,
+            [
+                Selector::Exact { value: "b".into() },
+                Selector::Exact { value: "a".into() }
+            ]
+        );
+        assert_eq!(approve.operations, ["write"]);
+        assert_eq!(approve.revision, 7);
+        // Block: the union of the selectors and the list.
+        let block: Rule = serde_json::from_value(stored(
+            "block",
+            serde_json::json!(["a"]),
+            serde_json::json!([regex, exact("a")]),
+        ))
+        .unwrap();
+        assert_eq!(block.field_selectors.len(), 2);
+        assert_eq!(block.operations, ["read", "write", "delete"]);
+        assert_eq!(
+            block.model_selector,
+            ModelSelector::Exact {
+                value: "res.partner".into()
+            }
+        );
+        for rule in [approve, block] {
+            let again: Rule = serde_json::from_value(serde_json::to_value(&rule).unwrap()).unwrap();
+            assert_eq!(again, rule);
+        }
+    }
+
+    #[test]
+    fn approval_drafts_take_exact_selectors_with_or_without_the_fields_alias() {
+        let draft = |extra: Value| -> Result<Rule> {
+            let mut v = serde_json::json!({
+                "environment_id":"e", "model":"res.partner", "method":"write", "kind":"fields",
+                "context":{}, "max_records":1
+            });
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<RuleDraft>(v)
+                .unwrap()
+                .into_rule(Utc::now())
+        };
+        let exact = |v: &str| serde_json::json!({"kind":"exact","value":v});
+        let selectors_only = draft(serde_json::json!({"field_selectors":[exact("a")]})).unwrap();
+        let alias =
+            draft(serde_json::json!({"fields":["a"], "field_selectors":[exact("b")]})).unwrap();
+        assert_eq!(selectors_only.field_selectors, alias.field_selectors);
+        assert!(draft(serde_json::json!({})).is_err());
+    }
+
+    #[test]
     fn fields_rules_never_match_x2many_commands() {
         let now = Utc::now();
         let rule = Rule {
@@ -1580,14 +2000,19 @@ mod tests {
             action: RuleAction::Approve,
             scope: RuleScope::Environment,
             name: String::new(),
-            model_selector: None,
-            operations: vec![],
-            field_selectors: vec![],
+            model_selector: ModelSelector::Exact {
+                value: "sale.order".into(),
+            },
+            operations: vec!["write".into()],
+            field_selectors: ["note", "order_line"]
+                .map(|value| Selector::Exact {
+                    value: value.into(),
+                })
+                .to_vec(),
             environment_id: "e".into(),
             model: "sale.order".into(),
             method: "write".into(),
             kind: RuleKind::Fields,
-            fields: Some(vec!["note".into(), "order_line".into()]),
             values: None,
             context: Map::new(),
             max_records: 1,
