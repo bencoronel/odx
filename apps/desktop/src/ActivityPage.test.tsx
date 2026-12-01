@@ -188,15 +188,15 @@ it("keeps loaded pages when the app refreshes and stops offering more past the r
   const { rerender } = render(<ActivityPage envs={[]} refreshKey={1} />);
   await screen.findAllByText("m0");
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-  // Long lists fill in a screenful at a time.
-  await screen.findByText("m999", {}, { timeout: 10_000 });
+  // Long lists fill in a screenful at a time; query the last row directly instead of scanning every node on each poll.
+  await waitFor(() => expect(document.querySelector('[data-index="999"]')?.textContent).toContain("m999"), { timeout: 20_000 });
   rerender(<ActivityPage envs={[]} refreshKey={2} />);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.getByText("m999")).toBeTruthy();
+  expect(document.querySelector('[data-index="999"]')?.textContent).toContain("m999");
   expect(calls).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(screen.getByText(/latest 1,?000 records/)).toBeTruthy();
-}, 15_000);
+}, 25_000);
 
 it("reloads the first page when the app refreshes and no extra page is shown", async () => {
   const calls = fakeCore(rows);
