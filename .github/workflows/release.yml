@@ -36,9 +36,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix apps/desktop
 
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: node --test scripts/
+      - run: node scripts/ratchet.mjs
+
       - name: Test
         run: |
           cargo test --workspace --locked
+          cargo build --locked -p odx-core --example rule_contract
           npm test --prefix apps/desktop
 
   appimage:

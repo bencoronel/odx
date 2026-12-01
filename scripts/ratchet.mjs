@@ -20,8 +20,44 @@ export const rules = [
     fix: "return or handle the error; keep unwrap/expect for invariants in tests" },
   { name: "rust-allow", ext: ".rs", source: rustSource, pattern: /#!?\[allow\(/g,
     fix: "fix the lint, or allow it once in [workspace.lints] with the reason" },
+  // The effect of a call (Delete for unlink or relational deletes) is classified once, in Effect::classify.
+  { name: "manual-effect-classification", ext: ".rs",
+    source: (path, text) => !/^crates\/odx-core\/src\/(?:policy|tools\/mutations)\.rs$/.test(path) && rustSource(path, text),
+    pattern: /\bmethod\s*==\s*"unlink"/g,
+    fix: "call policy::Effect::classify and policy::decide instead of re-deriving the effect" },
+  // Environment revisions only move through VaultData::touch, so pending approvals always notice; client grant revisions are another counter.
+  { name: "revision-bump", ext: ".rs",
+    source: (path, text) => path !== "crates/odx-core/src/clients.rs" && rustSource(path, text),
+    pattern: /\.revision\s*\+=\s*1\b/g,
+    fix: "bump environment revisions through VaultData::touch" },
   { name: "ts-any", ext: ".ts", source: tsSource, pattern: /\bas any\b|:\s*any\b|<any>|@ts-ignore|@ts-nocheck/g,
     fix: "use a checked type or `unknown` with narrowing" },
+  { name: "ts-as-never", ext: ".ts", source: tsSource, pattern: /\bas never\b/g,
+    fix: "type the value properly instead of casting through never" },
+  { name: "ts-local-storage", ext: ".ts", source: (path, text) => path !== "apps/desktop/src/prefs.ts" && tsSource(path, text), pattern: /\blocalStorage\./g,
+    fix: "read and write preferences through prefs.ts" },
+  // Pages are lazy-loaded by App.tsx; a static import elsewhere pulls them into the main bundle.
+  { name: "ts-page-import", ext: ".ts", source: (path, text) => path !== "apps/desktop/src/App.tsx" && tsSource(path, text),
+    pattern: /\bfrom\s+["']\.\/(?:Settings|Approvals|McpLocal|Activity|Shell|Views)Page["']/g,
+    fix: "load pages only through the lazy() imports in App.tsx; move shared code out of the page module" },
+  // The list of read methods lives in tools/registry.rs behind is_read_method.
+  { name: "rust-read-methods", ext: ".rs",
+    source: (path, text) => path !== "crates/odx-core/src/tools/registry.rs" && rustSource(path, text),
+    pattern: /\bREAD_METHODS\.contains/g,
+    fix: "call tools::registry::is_read_method" },
+  // One hit per non-test Rust file over 1200 lines (tests inside the file count); split by responsibility, as tools/catalog.rs was.
+  { name: "rust-module-size", ext: ".rs",
+    source: (path, text) => (path.startsWith("crates/") || path.startsWith("apps/")) && !/(^|\/)tests\//.test(path) && text.split("\n").length > 1200 && text,
+    pattern: /^/g,
+    fix: "split the module by responsibility instead of growing it" },
+  // Heuristic: a double-quoted Rust literal with a Spanish-only character (á é í ó ú ñ ¿ ¡). Shell texts go through DesktopTexts.
+  { name: "rust-spanish-literal", ext: ".rs",
+    source: (path, text) => path.startsWith("apps/desktop/src-tauri/src/") && rustSource(path, text),
+    pattern: /"[^"\n]*[áéíóúñ¿¡][^"\n]*"/g,
+    fix: "send user-facing text through DesktopTexts (translated by the window), not a Spanish literal" },
+  { name: "core-layering", ext: ".rs", source: (path, text) => path === "crates/odx-core/src/lib.rs" && text,
+    pattern: /\bpub mod (?:odoo|config|execution|approval|clients|environments|shell|activity)\b/g,
+    fix: "keep these modules private (`mod`) and re-export only the intended API" },
 ];
 
 export function count(rule, path, text) {

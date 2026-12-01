@@ -22,7 +22,7 @@ jobs:
       # Exceptions live in deny.toml, each with its reason and review date.
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check advisories licenses
+          command: check advisories licenses bans sources
 
   npm:
     runs-on: ubuntu-latest

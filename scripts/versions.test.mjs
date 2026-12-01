@@ -7,7 +7,9 @@ test("Cargo, npm and Tauri declare the same app version", () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const cargo = /\[workspace\.package\][^[]*?\nversion = "([^"]+)"/.exec(read("Cargo.toml"))?.[1];
   const npm = JSON.parse(read("apps/desktop/package.json")).version;
+  const lock = JSON.parse(read("apps/desktop/package-lock.json"));
   const tauri = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json")).version;
   assert.ok(cargo, "workspace.package.version in Cargo.toml");
-  assert.deepEqual({ npm, tauri }, { npm: cargo, tauri: cargo });
+  assert.deepEqual({ npm, tauri, lock: lock.version, lockRoot: lock.packages[""].version },
+    { npm: cargo, tauri: cargo, lock: cargo, lockRoot: cargo });
 });

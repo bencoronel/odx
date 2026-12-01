@@ -34,6 +34,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The tests regenerate apps/desktop/src/bindings from the Rust types; a committed copy that differs is stale.
+      - name: Bindings are up to date
+        run: |
+          git diff --exit-code -- apps/desktop/src/bindings
+          test -z "$(git status --porcelain -- apps/desktop/src/bindings)"
 
   frontend:
     runs-on: ubuntu-latest
