@@ -15,26 +15,32 @@ pub(super) struct AgentQueue {
     rename_all = "lowercase",
     rename_all_fields = "camelCase"
 )]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub enum AgentRequest {
     Run {
+        #[cfg_attr(test, ts(as = "u32"))]
         id: u64,
         terminal: Option<String>,
         env_id: String,
         command: String,
         client_id: String,
+        #[cfg_attr(test, ts(as = "u32"))]
         client_revision: u64,
         client_label: String,
         allow_writes: bool,
     },
     Show {
+        #[cfg_attr(test, ts(as = "u32"))]
         id: u64,
         terminal: String,
     },
     Table {
+        #[cfg_attr(test, ts(as = "u32"))]
         id: u64,
         terminal: String,
         title: String,
         columns: Vec<String>,
+        #[cfg_attr(test, ts(type = "unknown[][]"))]
         rows: Vec<Vec<serde_json::Value>>,
         model: Option<String>,
         footer: Option<String>,
@@ -205,13 +211,9 @@ pub fn serve_agents(
                         if content.len() > crate::files::MAX_EXPORT {
                             return Err("export exceeds maximum size".to_owned());
                         }
-                        let home = std::path::PathBuf::from(
-                            std::env::var_os("HOME")
-                                .ok_or_else(|| "HOME directory unavailable".to_owned())?,
-                        );
-                        let config = std::env::var_os("XDG_CONFIG_HOME")
-                            .map(std::path::PathBuf::from)
-                            .unwrap_or_else(|| home.join(".config"));
+                        let home = odx_core::home_dir()
+                            .ok_or_else(|| "HOME directory unavailable".to_owned())?;
+                        let config = odx_core::config_dir(&home);
                         let path = crate::files::write_new(
                             &crate::files::downloads_dir(&home, &config),
                             stem,

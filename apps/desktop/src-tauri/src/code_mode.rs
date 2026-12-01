@@ -13,6 +13,7 @@ const MANAGED: &str = "/etc/claude-code/managed-settings.json";
 
 #[derive(Serialize, PartialEq, Debug)]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub enum CodeMode {
     NoCli,
     TooOld {
@@ -28,7 +29,7 @@ pub enum CodeMode {
 fn settings_path() -> Option<PathBuf> {
     let dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".claude")))?;
+        .or_else(|| odx_core::home_dir().map(|home| home.join(".claude")))?;
     Some(dir.join("settings.json"))
 }
 

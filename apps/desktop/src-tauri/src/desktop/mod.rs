@@ -25,6 +25,9 @@ pub use window::*;
 pub const EXIT_DRAIN: std::time::Duration = std::time::Duration::from_secs(10);
 /// Longest wait for the lock on quit, which includes the window's Terminal flush.
 pub const EXIT_LOCK: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a closed window stays hidden with its WebView alive (about 200 MB of memory) before it is
+/// suspended. Reopening inside this time just shows it again, without a reload.
+const HIDDEN_SUSPEND_DELAY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// Deadline for WebKit to report a suspended window as destroyed.
 const DESTROY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -92,9 +95,10 @@ pub(super) struct TrayState {
 
 /// Text Rust shows itself (tray, notifications). The window owns the translations and sends them in its
 /// language (`desktop_set_texts`); English until then. `{who}`, `{method}`, `{model}`, `{environment}`
-/// and `{n}` are filled in here.
+/// and `{n}`, `{count}` are filled in here.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase", default)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub struct DesktopTexts {
     pub open: String,
     pub lock: String,
@@ -112,6 +116,7 @@ pub struct DesktopTexts {
     pub request: String,
     pub more_one: String,
     pub more_other: String,
+    pub view_results: String,
 }
 impl Default for DesktopTexts {
     fn default() -> Self {
@@ -132,6 +137,7 @@ impl Default for DesktopTexts {
             request: "{who} requests {method} on {model} · {environment}".into(),
             more_one: "1 more approval is pending".into(),
             more_other: "{n} more approvals are pending".into(),
+            view_results: "{environment}: {count} results".into(),
         }
     }
 }
@@ -156,6 +162,7 @@ pub fn set_texts(app: &AppHandle, texts: DesktopTexts) {
 }
 
 #[derive(Serialize, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub struct DesktopStatus {
     pub tray: bool,
     pub tray_error: Option<String>,
@@ -213,6 +220,8 @@ struct WindowSession {
     epoch: u64,
     ticket: u64,
     pending: Option<(u64, u64)>,
+    /// Bumped on every hide and show; a delayed suspension only runs if it is still the latest.
+    hidden: u64,
     destroying: bool,
     creating: bool,
     reopen: bool,
@@ -238,6 +247,18 @@ impl WindowSession {
         }
     }
 
+    /// The window was closed to the tray: the id the delayed suspension must still match.
+    fn hide(&mut self) -> u64 {
+        self.hidden = self.hidden.wrapping_add(1);
+        self.hidden
+    }
+    /// Start the suspension of a window hidden as `hidden`, unless it was shown or hidden again since.
+    fn request_hidden(&mut self, hidden: u64) -> Option<u64> {
+        if self.hidden != hidden {
+            return None;
+        }
+        self.request()
+    }
     fn request(&mut self) -> Option<u64> {
         if self.pending.is_some() || self.destroying {
             return None;
@@ -300,6 +321,7 @@ pub fn show_main(app: &AppHandle) {
             return;
         }
         state.pending = None;
+        state.hidden = state.hidden.wrapping_add(1);
         if state.creating {
             return;
         }
@@ -556,16 +578,27 @@ pub fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) 
         api.prevent_close();
         remember_main_bounds(window);
         save_main_placement(window.app_handle());
-        let ticket = {
-            let mut state = desktop.window.lock().unwrap();
-            state.request()
-        };
-        if let Some(ticket) = ticket {
-            let _ = window.hide();
-            if window.emit("desktop-suspend", ticket).is_err() {
-                cancel_suspend(window.app_handle(), ticket);
-            }
-        }
+        let _ = window.hide();
+        let hidden = desktop.window.lock().unwrap().hide();
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HIDDEN_SUSPEND_DELAY).await;
+            suspend_if_still_hidden(&app, hidden);
+        });
+    }
+}
+
+fn suspend_if_still_hidden(app: &AppHandle, hidden: u64) {
+    let ticket = app
+        .state::<Arc<Desktop>>()
+        .window
+        .lock()
+        .unwrap()
+        .request_hidden(hidden);
+    if let (Some(ticket), Some(window)) = (ticket, app.get_webview_window("main"))
+        && window.emit("desktop-suspend", ticket).is_err()
+    {
+        cancel_suspend(app, ticket);
     }
 }
 
@@ -695,6 +728,23 @@ mod tests {
         assert!(state.snapshot.is_some());
         state.clear();
         assert!(state.snapshot.is_none());
+    }
+
+    #[test]
+    fn a_hidden_window_suspends_only_if_it_stayed_hidden() {
+        let mut state = WindowSession::default();
+        let first = state.hide();
+        assert_eq!(state.request_hidden(first), Some(1));
+        // Shown again (show_main bumps `hidden`) and closed again: the first timer is stale.
+        let mut state = WindowSession::default();
+        let first = state.hide();
+        state.hidden = state.hidden.wrapping_add(1);
+        assert_eq!(state.request_hidden(first), None);
+        let second = state.hide();
+        assert_eq!(state.request_hidden(first), None);
+        assert_eq!(state.request_hidden(second), Some(1));
+        // A suspension already pending or running is not requested twice.
+        assert_eq!(state.request_hidden(second), None);
     }
 
     #[test]

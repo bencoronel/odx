@@ -4,13 +4,17 @@ use serde_json::{Value, json};
 
 /// Private desktop IPC error. External API/MCP error envelopes remain unchanged.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub struct AppError {
     pub code: String,
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    #[cfg_attr(test, ts(type = "Record<string, string | number>", optional))]
     pub params: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "\"not_sent\" | \"failed\" | \"uncertain\"", optional))]
     pub outcome: Option<&'static str>,
 }
 
@@ -26,42 +30,28 @@ impl AppError {
 
     pub(crate) fn tool(error: odx_core::ToolError) -> Self {
         let ui_code = error.ui_code;
-        let detail = matches!(
-            error.code,
-            "upstream_error" | "upstream_network" | "upstream_timeout"
-        )
-        .then_some(error.message);
+        let detail =
+            odx_core::output::shows_upstream_detail(error.code.as_str()).then_some(error.message);
         Self {
-            code: ui_code.unwrap_or(error.code).into(),
+            code: ui_code.unwrap_or(error.code.as_str()).into(),
             params: if ui_code.is_some() {
                 error.ui_params
             } else {
                 json!({})
             },
             detail,
-            outcome: Some(match error.outcome {
-                odx_core::output::Outcome::NotSent => "not_sent",
-                odx_core::output::Outcome::Failed => "failed",
-                odx_core::output::Outcome::Uncertain => "uncertain",
-            }),
+            outcome: Some(error.outcome.as_str()),
         }
     }
 }
 
 impl From<odx_core::error::OdxError> for AppError {
     fn from(error: odx_core::error::OdxError) -> Self {
-        let outcome = match &error {
-            odx_core::error::OdxError::Uncertain => Some("uncertain"),
-            odx_core::error::OdxError::Remote(_)
-            | odx_core::error::OdxError::Network { .. }
-            | odx_core::error::OdxError::HttpStatus { .. } => Some("failed"),
-            _ => Some("not_sent"),
-        };
         Self {
             code: error.code().into(),
             params: error.ui_params(),
             detail: error.safe_detail().map(str::to_owned),
-            outcome,
+            outcome: Some(error.outcome().as_str()),
         }
     }
 }
@@ -135,7 +125,7 @@ mod error_contract_tests {
     #[test]
     fn tool_uncertain_result_does_not_include_backend_text() {
         let error = AppError::tool(odx_core::ToolError::new(
-            "uncertain_result",
+            odx_core::ErrorCode::UncertainResult,
             "localized by the UI",
             odx_core::Outcome::Uncertain,
         ));

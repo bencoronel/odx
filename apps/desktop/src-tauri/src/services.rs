@@ -22,13 +22,16 @@ pub struct Services {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub struct Service {
+    #[cfg_attr(test, ts(type = "\"listening\" | \"stopped\" | \"error\""))]
     state: &'static str,
     address: Option<String>,
     error: Option<String>,
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub struct ServiceStatus {
     api: Service,
     mcp: Service,
@@ -38,6 +41,11 @@ pub struct ServiceStatus {
     connector_args: [&'static str; 1],
     api_url: String,
     /// Currently connected MCP clients.
+    // odx-core derives TS only in its own test build, so the type is referenced by file.
+    #[cfg_attr(
+        test,
+        ts(type = "Array<import(\"./McpConnectionInfo\").McpConnectionInfo>")
+    )]
     connections: Vec<odx_core::McpConnectionInfo>,
 }
 
@@ -57,6 +65,7 @@ fn connector_command() -> String {
 /// Agent CLIs Odx can register itself with, as in the MCP page snippets.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub enum Agent {
     Claude,
     Codex,
@@ -65,6 +74,7 @@ pub enum Agent {
 /// Whether an agent CLI is installed and points `odx` at this executable.
 #[derive(Serialize, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export, export_to = "../../src/bindings/"))]
 pub enum AgentSetup {
     NoCli,
     Missing,
@@ -85,7 +95,7 @@ impl Agent {
 
     /// PATH, plus ~/.local/bin: desktop launchers often miss it and Claude Code installs there.
     pub(crate) fn cli(self) -> Option<PathBuf> {
-        let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin"));
+        let home = odx_core::home_dir().map(|home| home.join(".local/bin"));
         std::env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
             .unwrap_or_default()
@@ -111,7 +121,9 @@ impl Agent {
             // Codex starts MCP servers with a reduced environment; the connector needs XDG_RUNTIME_DIR to find the app socket.
             Agent::Codex => {
                 let mut args = ["mcp", "add", crate::MCP_NAME].map(String::from).to_vec();
-                if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+                if let Some(dir) =
+                    odx_core::runtime_dir().and_then(|d| d.into_os_string().into_string().ok())
+                {
                     args.extend(["--env".into(), format!("XDG_RUNTIME_DIR={dir}")]);
                 }
                 args

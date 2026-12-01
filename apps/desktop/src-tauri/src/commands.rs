@@ -27,6 +27,7 @@ pub async fn vault_unlock(password: String, core: State<'_, Arc<Core>>) -> Resul
     drop(password);
     result
 }
+// Always `app.password_change_failed` on purpose: the cause (wrong current password, vault error) must not leak.
 #[tauri::command]
 pub async fn vault_change_password(
     current_password: String,
@@ -61,10 +62,22 @@ pub async fn activity_list(
 pub async fn activity_detail(
     request_id: String,
     core: State<'_, Arc<Core>>,
-) -> Result<Option<odx_core::audit::AuditDetails>, AppError> {
+) -> Result<Option<odx_core::AuditDetails>, AppError> {
     core.activity_details(request_id)
         .await
         .map_err(AppError::from)
+}
+/// Table windows only repeat a read to add a column: never a confirmed write or an agent's identity.
+fn window_may_call(label: &str, call: &odx_core::ShellCall) -> bool {
+    label == "main" || !(call.confirmed || call.client_id.is_some())
+}
+/// Run blocking work off the async runtime; a join failure is an operation failure.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| AppError::new("system.operation_failed"))
 }
 /// Desktop-only admin Shell with coded errors.
 #[tauri::command]
@@ -73,8 +86,7 @@ pub async fn shell_call(
     window: tauri::Window,
     core: State<'_, Arc<Core>>,
 ) -> Result<odx_core::ShellResult, AppError> {
-    // Table windows only repeat a read to add a column: never a confirmed write or an agent's identity.
-    if window.label() != "main" && (call.confirmed || call.client_id.is_some()) {
+    if !window_may_call(window.label(), &call) {
         return Err(AppError::tool(odx_core::ToolError::invalid(
             "only the main window can confirm writes or act for a client",
         )));
@@ -134,12 +146,8 @@ pub async fn shell_export(name: String, content: String) -> Result<String, AppEr
     if content.len() > MAX_EXPORT {
         return Err(AppError::new("app.invalid_input"));
     }
-    let home = std::path::PathBuf::from(
-        std::env::var_os("HOME").ok_or_else(|| AppError::new("system.operation_failed"))?,
-    );
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
+    let home = odx_core::home_dir().ok_or_else(|| AppError::new("system.operation_failed"))?;
+    let config = odx_core::config_dir(&home);
     let path = write_new(
         &downloads_dir(&home, &config),
         stem,
@@ -277,14 +285,9 @@ pub async fn environment_write_mode(
     minutes: Option<u32>,
     core: State<'_, Arc<Core>>,
 ) -> Result<(), AppError> {
-    if mode == WriteMode::Temporary {
-        let minutes = minutes.ok_or_else(|| AppError::new("app.invalid_input"))?;
-        return core
-            .set_temporary_write(&id, minutes)
-            .await
-            .map_err(AppError::from);
-    }
-    core.set_mode(&id, mode).await.map_err(AppError::from)
+    core.set_write_mode(&id, mode, minutes)
+        .await
+        .map_err(AppError::from)
 }
 #[tauri::command]
 pub async fn approvals_list(
@@ -561,9 +564,8 @@ pub async fn agent_setup(agent: crate::services::Agent) -> crate::services::Agen
 pub async fn agent_install(
     agent: crate::services::Agent,
 ) -> Result<crate::services::AgentSetup, AppError> {
-    tauri::async_runtime::spawn_blocking(move || crate::services::agent_install(agent))
-        .await
-        .map_err(|_| AppError::new("system.operation_failed"))?
+    blocking(move || crate::services::agent_install(agent))
+        .await?
         .map_err(|detail| AppError {
             detail: Some(detail),
             ..AppError::new("system.agent_install_failed")
@@ -588,9 +590,8 @@ pub async fn code_mode_set(
     if on {
         core.set_mcp_json(true).await.map_err(AppError::from)?;
     }
-    tauri::async_runtime::spawn_blocking(move || crate::code_mode::code_mode_set(on))
-        .await
-        .map_err(|_| AppError::new("system.operation_failed"))?
+    blocking(move || crate::code_mode::code_mode_set(on))
+        .await?
         .map_err(|detail| AppError {
             detail: Some(detail),
             ..AppError::new("system.code_mode_failed")
@@ -616,9 +617,8 @@ pub async fn window_present(window: tauri::WebviewWindow) {
 /// Keep the calling window above the others (or not).
 #[tauri::command]
 pub async fn window_keep_above(window: tauri::WebviewWindow, above: bool) -> Result<(), AppError> {
-    tauri::async_runtime::spawn_blocking(move || crate::desktop::keep_above(&window, above))
-        .await
-        .map_err(|_| AppError::new("system.operation_failed"))?
+    blocking(move || crate::desktop::keep_above(&window, above))
+        .await?
         .map_err(|detail| AppError {
             detail: Some(detail),
             ..AppError::new("system.operation_failed")
@@ -673,4 +673,26 @@ pub fn desktop_take_page(app: tauri::AppHandle) -> Option<String> {
 #[tauri::command]
 pub fn desktop_ready(app: tauri::AppHandle) -> Option<u64> {
     crate::desktop::pending_suspend(&app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(confirmed: bool, client_id: Option<&str>) -> odx_core::ShellCall {
+        serde_json::from_value(serde_json::json!({
+            "environment_id": "e", "model": "res.partner", "method": "search_read",
+            "confirmed": confirmed, "client_id": client_id,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_the_main_window_may_confirm_or_act_for_a_client() {
+        for (confirmed, client) in [(true, None), (false, Some("c")), (true, Some("c"))] {
+            assert!(window_may_call("main", &call(confirmed, client)));
+            assert!(!window_may_call("table-1", &call(confirmed, client)));
+        }
+        assert!(window_may_call("table-1", &call(false, None)));
+    }
 }

@@ -120,4 +120,58 @@ mod tests {
             assert!(all.contains(&command), "{command}");
         }
     }
+    /// Table windows never get commands that write or administer configuration.
+    #[test]
+    fn table_windows_cannot_write_or_administer() {
+        const DENIED: &[&str] = &[
+            "vault_status",
+            "vault_create",
+            "vault_unlock",
+            "vault_change_password",
+            "vault_lock",
+            "vault_reset",
+            "environment_save",
+            "environment_update",
+            "environment_clone",
+            "environment_delete",
+            "environment_write_mode",
+            "environment_tags_set",
+            "environment_organization_set",
+            "environment_proxy_set",
+            "environment_open_url",
+            "rule_save",
+            "rule_delete",
+            "rules_list",
+            "approval_decide",
+            "approvals_list",
+            "view_save",
+            "view_delete",
+            "view_run",
+            "client_update",
+            "settings_save",
+            "mcp_json_set",
+            "code_mode_set",
+            "agent_install",
+            "agent_reply",
+            "proxy_save",
+            "proxy_delete",
+            "proxy_default_set",
+            "context_set",
+            "headers_set",
+            "tag_color_set",
+            "mcp_disconnect",
+            "desktop_restart",
+            "shell_history_add",
+            "shell_history_clear",
+            "shell_sessions_save",
+            "table_window_open",
+        ];
+        let table = allowed(include_str!("../capabilities/table.json"));
+        for command in DENIED {
+            assert!(
+                !table.iter().any(|c| c == command),
+                "table.json grants {command}"
+            );
+        }
+    }
 }

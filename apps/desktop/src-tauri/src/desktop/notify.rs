@@ -61,6 +61,33 @@ pub fn notify(app: &AppHandle, title: String, body: String, approval: Option<Str
     notify_target(app, title, body, approval.map(NotifyTarget::Approval));
 }
 
+/// Run due saved views every 30 s; alerts notify in the window's language and refresh the Views page.
+pub fn watch_views(app: AppHandle, core: Arc<Core>) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            if let Ok(alerts) = core.run_due_views().await
+                && !alerts.is_empty()
+            {
+                let _ = app.emit("views-changed", ());
+                for alert in alerts {
+                    let body = match alert.error {
+                        Some(err) => format!("{}: {err}", alert.environment_name),
+                        None => texts(&app)
+                            .view_results
+                            .replace("{environment}", &alert.environment_name)
+                            .replace("{count}", &alert.count.to_string()),
+                    };
+                    let summary = format!("{} · {}", crate::APP_NAME, alert.view_name);
+                    notify_view_alert(&app, summary, body);
+                }
+            }
+        }
+    });
+}
+
 /// Notify a scheduled view monitor alert; clicking opens Odx on the Views page and requests taskbar attention.
 pub fn notify_view_alert(app: &AppHandle, title: String, body: String) {
     if let Some(window) = app.get_webview_window("main") {
@@ -197,29 +224,8 @@ pub fn notify_approvals(
                     }
                 }
                 _ = check.tick() => {
-                    let is_unlocked = core.status().await == "unlocked";
-                    let pending_count = if is_unlocked {
-                        core.approvals().await.map_or(0, |pending| pending.len())
-                    } else {
-                        0
-                    };
-                    let open_writes = if is_unlocked {
-                        core.environments().await.map_or(0, |envs| {
-                            envs.iter()
-                                // Like the Environments page: writes without approval, not approval mode.
-                                .filter(|e| {
-                                    matches!(
-                                        e.write_mode,
-                                        odx_core::WriteMode::Temporary | odx_core::WriteMode::Permanent
-                                    )
-                                })
-                                .count()
-                        })
-                    } else {
-                        0
-                    };
-                    update_tray_state(&app, !is_unlocked, pending_count, open_writes);
-                    let pending = pending_count > 0;
+                    refresh_tray_state(&app, &core).await;
+                    let pending = app.state::<Arc<Desktop>>().tray_state.lock().unwrap().pending_approvals > 0;
                     if pending != attention {
                         attention = pending;
                         set_tray_attention(&app, pending);

@@ -124,6 +124,25 @@ pub fn update_tray_state(
     }
 }
 
+/// Snapshot of lock state, pending approvals and open write modes, applied to the tray.
+pub async fn refresh_tray_state(app: &AppHandle, core: &Core) {
+    let unlocked = core.status().await == "unlocked";
+    let pending = if unlocked {
+        core.approvals().await.map_or(0, |p| p.len())
+    } else {
+        0
+    };
+    let open_writes = if unlocked {
+        core.environments().await.map_or(0, |envs| {
+            // Like the Environments page: writes without approval, not approval mode.
+            envs.iter().filter(|e| e.write_mode.allows_writes()).count()
+        })
+    } else {
+        0
+    };
+    update_tray_state(app, !unlocked, pending, open_writes);
+}
+
 pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
     let menu = tray_menu(app.handle()).map_err(|e| e.to_string())?;
     let mut builder = tauri::tray::TrayIconBuilder::with_id("main")
@@ -147,24 +166,11 @@ pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
             "close_writes" => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
+                    // Writes without approval only; approval mode stays as chosen.
                     if let Some(core) = app.try_state::<Arc<Core>>()
-                        && let Ok(envs) = core.environments().await
+                        && core.close_open_writes().await.is_ok()
                     {
-                        for env in envs {
-                            // Writes without approval only; approval mode stays as chosen.
-                            if matches!(
-                                env.write_mode,
-                                odx_core::WriteMode::Temporary | odx_core::WriteMode::Permanent
-                            ) {
-                                let _ = core.set_mode(&env.id, odx_core::WriteMode::ReadOnly).await;
-                            }
-                        }
-                        update_tray_state(
-                            &app,
-                            false,
-                            core.approvals().await.map_or(0, |p| p.len()),
-                            0,
-                        );
+                        refresh_tray_state(&app, &core).await;
                         let _ = app.emit("environments-changed", ());
                     }
                 });
@@ -173,7 +179,9 @@ pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     lock(&app).await;
-                    update_tray_state(&app, true, 0, 0);
+                    if let Some(core) = app.try_state::<Arc<Core>>() {
+                        refresh_tray_state(&app, &core).await;
+                    }
                 });
             }
             "quit" => quit(app, false),

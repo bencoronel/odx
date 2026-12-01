@@ -126,6 +126,7 @@ pub fn disable_trackpad_zoom(app: &AppHandle) {
             // SAFETY: WebKitGTK stores a live GObject gesture under this private key; we only remove its handlers and leave the object owned by WebKit.
             let gesture = unsafe { view.data::<gobject_ffi::GObject>("wk-view-zoom-gesture") };
             if let Some(gesture) = gesture {
+                // SAFETY: `gesture` is the live GObject returned just above, still owned by the view; the pointer is valid for this call and we only disconnect its handlers.
                 unsafe { gobject_ffi::g_signal_handlers_destroy(gesture.as_ptr()) };
             } else {
                 eprintln!("odx: WebKitGTK pinch handler unavailable");
