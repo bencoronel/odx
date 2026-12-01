@@ -1,77 +1,96 @@
+// Generated types: `cargo test -p odx-core` (and `-p odx-desktop`) regenerate src/bindings; CI fails when they drift.
 import { invoke } from "@tauri-apps/api/core";
-export type WriteMode = "read_only" | "approval" | "temporary" | "permanent";
-export type Stage = "dev" | "test" | "pre" | "pro";
-export type Environment = { id:string;name:string;url:string;database:string;login:string;protocol:string;detected_protocol?:string|null;context:Record<string,unknown>;write_mode:WriteMode;write_until?:string|null;has_secret:boolean;tags:string[];project?:string|null;stage?:Stage|null };
-export type Pending = { id:string;client_id?:string|null;client_label?:string|null;environment_id:string;environment_name:string;model:string;method:string;args:unknown;kwargs:unknown;context:Record<string,unknown>;created_at:string;expires_at:string };
-export type EnvironmentDraft = {name:string;url:string;database:string;login:string;protocol:"auto"|"legacy_jsonrpc"|"xmlrpc"|"json2";context:Record<string,unknown>;secret:string};
-export type Health = { environment_id:string;status:"ok"|"unreachable"|"auth_failed";server_version?:string|null;protocol?:string|null;latency_ms:number;error?:string|null;error_code?:string|null;error_params?:Record<string,string|number>|null;http_status?:number|null;network_error?:string|null };
-export type Capability = "odoo:read"|"odoo:write-request";
-export type Client = { local_stdio:boolean;id:string;label:string;environment_ids:string[];all_environments:boolean;last_used_at?:string|null;capabilities:Capability[];revoked:boolean;created_at:string;token_issued_at:string };
-export type Service = { state:"listening"|"stopped"|"error";address?:string|null;error?:string|null };
-export type ServiceStatus = { api:Service;mcp:Service;mcp_name:string;connector_command:string;connector_args:string[];api_url:string;connections:McpConnection[] };
-export type McpConnection = { id:number;client_id:string;client_label?:string|null;since:string;pid?:number|null;command?:string|null;cwd?:string|null;calls:number };
-export type ActivityFilter = { environment_id?:string;client_id?:string;q?:string;writes_only?:boolean;errors_only?:boolean;since?:string };
-export type AuditPayload = { text:string;truncated:boolean };
-export type Authorization = { kind:"individual" } | { kind:"rule";rule_id:string;rule_revision:number } | { kind:"free" };
-export type RuleTrace = { rule_id:string;rule_revision:number };
-export type AuditDetails = { request?:AuditPayload|null;response?:AuditPayload|null;error?:AuditPayload|null;error_code?:string|null;error_params?:Record<string,string|number>|null;duration_ms?:number|null;authorization?:Authorization|null;policy_rules?:RuleTrace[]|null;redacted_fields?:string[]|null };
-export type RuleKind = "method" | "fields" | "values";
-export type RuleAction = "approve" | "block";
-export type RuleScope = { kind:"environment" } | { kind:"global" };
-export type RuleSelector = { kind:"exact";value:string } | { kind:"regex";pattern:string };
-export type RuleModelSelector = { kind:"all" } | RuleSelector;
-export type RuleDraft = { id?:string;action?:RuleAction;scope?:RuleScope;name?:string;model_selector?:RuleModelSelector|null;operations?:string[];field_selectors?:RuleSelector[];environment_id:string;model:string;method:string;kind:RuleKind;fields?:string[];values?:Record<string,unknown>;context:Record<string,unknown>;max_records:number;expires_at?:string|null };
-export type Rule = { id:string;action:RuleAction;scope:RuleScope;name:string;model_selector?:RuleModelSelector|null;operations:string[];field_selectors:RuleSelector[];environment_id:string;model:string;method:string;kind:RuleKind;fields?:string[];values?:Record<string,unknown>;context:Record<string,unknown>;max_records:number;expires_at:string|null;revision:number;created_at:string;expired:boolean };
-export type ActivityEvent = { request_id?:string|null;at:string;environment_id:string;environment_name?:string|null;client_id?:string|null;client_label?:string|null;operation:string;outcome:string;write:boolean };
-/** Last row position; the next page starts after it. */
-export type ActivityCursor = { at:number;key:string };
-export type ActivityPage = { events:ActivityEvent[];next_cursor?:ActivityCursor|null };
+import type { ActivityCursor } from "./bindings/ActivityCursor";
+import type { AuditOutcome } from "./bindings/AuditOutcome";
+import type { ActivityEvent as ActivityEventBinding } from "./bindings/ActivityEvent";
+import type { ActivityFilter as ActivityFilterBinding } from "./bindings/ActivityFilter";
+import type { ActivityPage as ActivityPageBinding } from "./bindings/ActivityPage";
+import type { Agent } from "./bindings/Agent";
+import type { AgentRequest } from "./bindings/AgentRequest";
+import type { AgentSetup } from "./bindings/AgentSetup";
+import type { AuditDetails } from "./bindings/AuditDetails";
+import type { Capability } from "./bindings/Capability";
+import type { ClientView } from "./bindings/ClientView";
+import type { CodeMode } from "./bindings/CodeMode";
+import type { ContextEntry } from "./bindings/ContextEntry";
+import type { ContextSettings } from "./bindings/ContextSettings";
+import type { EnvironmentDraft } from "./bindings/EnvironmentDraft";
+import type { EnvironmentProxyInput } from "./bindings/EnvironmentProxyInput";
+import type { EnvironmentProxyView } from "./bindings/EnvironmentProxyView";
+import type { EnvironmentView } from "./bindings/EnvironmentView";
+import type { FaviconImage } from "./bindings/FaviconImage";
+import type { FaviconPage } from "./bindings/FaviconPage";
+import type { HeaderEntry } from "./bindings/HeaderEntry";
+import type { HeaderSettings } from "./bindings/HeaderSettings";
+import type { HealthReport } from "./bindings/HealthReport";
+import type { HistoryEntry } from "./bindings/HistoryEntry";
+import type { McpConnectionInfo } from "./bindings/McpConnectionInfo";
+import type { PendingApproval } from "./bindings/PendingApproval";
+import type { ProxiesView } from "./bindings/ProxiesView";
+import type { ProxyInput } from "./bindings/ProxyInput";
+import type { ProxyMode } from "./bindings/ProxyMode";
+import type { ProxyTestReport } from "./bindings/ProxyTestReport";
+import type { ProxyView } from "./bindings/ProxyView";
+import type { RuleDraft as RuleDraftBinding } from "./bindings/RuleDraft";
+import type { RuleView } from "./bindings/RuleView";
+import type { SavedView } from "./bindings/SavedView";
+import type { SavedViewDraft as SavedViewDraftBinding } from "./bindings/SavedViewDraft";
+import type { Service } from "./bindings/Service";
+import type { ServiceStatus } from "./bindings/ServiceStatus";
+import type { Settings } from "./bindings/Settings";
+import type { SettingsView as SettingsViewBinding } from "./bindings/SettingsView";
+import type { ShellCall as ShellCallBinding } from "./bindings/ShellCall";
+import type { ShellResult } from "./bindings/ShellResult";
+import type { Stage } from "./bindings/Stage";
+import type { ViewRunResult } from "./bindings/ViewRunResult";
+import type { ViewScheduleDraft } from "./bindings/ViewScheduleDraft";
+import type { WriteMode } from "./bindings/WriteMode";
+import type { Bound } from "./bindings/Bound";
+
+export type { ActivityCursor, Agent, AgentRequest, AgentSetup, AuditDetails, Capability, CodeMode, ContextEntry, ContextSettings, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WriteMode };
+export type { Authorization } from "./bindings/Authorization";
+export type { AlertCondition } from "./bindings/AlertCondition";
+export type { AuditPayload } from "./bindings/AuditPayload";
+export type { Protocol } from "./bindings/Protocol";
+export type { RuleAction } from "./bindings/RuleAction";
+export type { RuleKind } from "./bindings/RuleKind";
+export type { RuleScope } from "./bindings/RuleScope";
+export type { RuleTrace } from "./bindings/RuleTrace";
+export type { Selector as RuleSelector } from "./bindings/Selector";
+export type { ModelSelector as RuleModelSelector } from "./bindings/ModelSelector";
+export type { ViewRunSummary } from "./bindings/ViewRunSummary";
+export type { ViewSchedule } from "./bindings/ViewSchedule";
+
+// Names the frontend uses for the Rust view types.
+export type Environment = EnvironmentView;
+export type Pending = PendingApproval;
+export type Health = HealthReport;
+export type Client = ClientView;
+export type McpConnection = McpConnectionInfo;
+export type ProxyTest = ProxyTestReport;
+export type Rule = RuleView;
+
+export type Outcome = AuditOutcome;
+export type ActivityEvent = ActivityEventBinding;
+export type ActivityPage = ActivityPageBinding;
+// Request types: Rust defaults the fields the window may omit.
+export type ActivityFilter = Partial<ActivityFilterBinding>;
 /** `client_id`: an MCP client ran it through terminal_run; the core checks its grant and audits it under that client. */
-export type ShellCall = { environment_id:string;model:string;method:string;args?:unknown[];kwargs?:Record<string,unknown>;context?:Record<string,unknown>;confirmed?:boolean;client_id?:string;client_revision?:number };
-/** What an MCP agent asked of the window: run a Terminal command, or show a tab. */
-export type AgentRequest =
-  | { id:number;kind:"run";terminal?:string|null;envId:string;command:string;clientId:string;clientRevision:number;clientLabel:string;allowWrites:boolean }
-  | { id:number;kind:"show";terminal:string }
-  | { id:number;kind:"table";terminal:string;title:string;columns:string[];rows:unknown[][];model?:string|null;footer?:string|null;clientLabel:string };
-export type ShellResult = { data:unknown;write:boolean;upstream_ms:number;upstream_bytes:number };
-export type HistoryEntry = { at:string;environment?:string|null;command:string };
-export type HeaderEntry = { name:string;value:string;enabled:boolean };
-export type HeaderSettings = { headers:HeaderEntry[];inherited:HeaderEntry[] };
-/** Same shape read and saved. */
-export type ProxyInput = { name:string;url:string;username:string;password:string };
-export type ProxyView = ProxyInput & { id:string;environments:number };
-/** `default` is the id of the proxy environments use by default; null means direct. */
-export type ProxiesView = { proxies:ProxyView[];default:string|null };
-/** A proxy test that reached the server; `server_version` is null when it answered without one. */
-export type ProxyTest = { latency_ms:number;server_version:string|null };
-export type ProxyMode = "inherit"|"profile"|"direct";
-export type EnvironmentProxyView = { mode:ProxyMode;id?:string|null };
-export type EnvironmentProxyInput = { mode:"inherit" } | { mode:"direct" } | { mode:"profile";id:string };
-export type ContextEntry = { name:string;value:unknown;enabled:boolean };
-export type ContextSettings = { entries:ContextEntry[];inherited:Record<string,unknown> };
-/** Settings, editable only in the desktop window. */
-export type Settings = { global_concurrency:number;environment_concurrency:number;upstream_timeout_secs:number;approval_minutes:number;activity_days:number;activity_mib:number;output_hours:number;output_mib:number };
-export type SettingsView = { settings:Settings;defaults:Settings;bounds:Record<keyof Settings,{min:number;max:number}> };
-/** An agent CLI's registration of Odx: not installed, absent, current, or pointing at another executable path. */
-export type AlertCondition = { kind:"any_rows" } | { kind:"count_above";threshold:number } | { kind:"changed" };
-export type ViewRunSummary = { environment_id:string;environment_name:string;at:string;count:number;triggered:boolean;error?:string|null;duration_ms:number };
-export type ViewSchedule = { enabled:boolean;environment_ids:string[];interval_minutes:number;alert_on:AlertCondition;last_run_at?:string|null;last_runs:ViewRunSummary[] };
-export type ViewScheduleDraft = { enabled:boolean;environment_ids:string[];interval_minutes:number;alert_on:AlertCondition };
-export type SavedView = { id:string;name:string;description:string;model:string;domain:unknown[];fields:string[];order?:string|null;limit:number;schedule?:ViewSchedule|null;created_at:string;updated_at:string };
-export type SavedViewDraft = { id?:string;name:string;description:string;model:string;domain:unknown[];fields:string[];order?:string|null;limit:number;schedule?:ViewScheduleDraft|null };
-export type ViewRunResult = { view_id:string;environment_id:string;environment_name:string;rows:Record<string,unknown>[];total_count:number;duration_ms:number;at:string };
-export type AgentSetup = "no_cli" | "missing" | "added" | "outdated";
-/** Claude Code's Code Mode as found in its settings and version. */
-export type CodeMode = { state:"no_cli" | "blocked" | "off" | "on" } | { state:"too_old";version:string };
-export type Agent = "claude" | "codex";
+export type ShellCall = Omit<ShellCallBinding, "confirmed"> & { confirmed?: boolean };
+type RuleDraftDefaults = "action" | "scope" | "name" | "operations" | "field_selectors";
+export type RuleDraft = Omit<RuleDraftBinding, RuleDraftDefaults> & Partial<Pick<RuleDraftBinding, RuleDraftDefaults>>;
+export type SavedViewDraft = SavedViewDraftBinding;
+/** `bounds` is keyed by every setting. */
+export type SettingsView = Omit<SettingsViewBinding, "bounds"> & { bounds: Record<keyof Settings, Bound> };
+
 export const ipc = {
  openTableWindow:(table:unknown,title:string)=>invoke<void>("table_window_open",{table,title}),
  agentTake:()=>invoke<AgentRequest[]>("agent_take"), agentReply:(id:number,result?:unknown,error?:string)=>invoke<void>("agent_reply",{id,result:result ?? null,error:error ?? null}),
  agentSetup:(agent:Agent)=>invoke<AgentSetup>("agent_setup",{agent}), agentInstall:(agent:Agent)=>invoke<AgentSetup>("agent_install",{agent}), codeMode:()=>invoke<CodeMode>("code_mode_get"), setCodeMode:(on:boolean)=>invoke<CodeMode>("code_mode_set",{on}),
  restart:()=>invoke<void>("desktop_restart"),
  settings:()=>invoke<SettingsView>("settings_get"), saveSettings:(settings:Settings)=>invoke<SettingsView>("settings_save",{settings}), mcpJson:()=>invoke<boolean>("mcp_json_get"), setMcpJson:(on:boolean)=>invoke<void>("mcp_json_set",{on}),
- faviconPage:(id:string)=>invoke<{url:string;html:string}>("environment_favicon_page",{id}),
- faviconImage:(id:string,url:string)=>invoke<{content_type:string;data:number[]}>("environment_favicon_image",{id,url}),
+ faviconPage:(id:string)=>invoke<FaviconPage>("environment_favicon_page",{id}),
+ faviconImage:(id:string,url:string)=>invoke<FaviconImage>("environment_favicon_image",{id,url}),
  context:(environmentId?:string)=>invoke<ContextSettings>("context_get",{environmentId:environmentId ?? null}),
  saveContext:(entries:ContextEntry[],environmentId?:string)=>invoke<void>("context_set",{environmentId:environmentId ?? null,entries}),
  headers:(environmentId?:string)=>invoke<HeaderSettings>("headers_get",{environmentId:environmentId ?? null}),

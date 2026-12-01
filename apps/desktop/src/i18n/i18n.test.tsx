@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { createInstance } from "i18next";
 import { LanguageSelect } from "../LanguageSelector";
-import { resolveLanguage, i18n, languageStorageKey, resources, setLanguage } from "./index";
+import en from "./locales/en.json";
+import es from "./locales/es.json";
+import { resolveLanguage, i18n, languageStorageKey, setLanguage } from "./index";
 import { formatDateTime, formatNumber, formatRelativeTime } from "./format";
 
 afterEach(async () => { cleanup(); await setLanguage("en"); localStorage.clear(); });
@@ -17,7 +19,7 @@ it("uses English by default and preserves a saved language", () => {
 it("keeps catalog keys and interpolation variables aligned", () => {
   const entries = (value: object, prefix = ""): [string, string[]][] => Object.entries(value).flatMap(([key, child]) =>
     typeof child === "string" ? [[prefix + key, (child.match(/{{[^}]+}}/g) ?? []).sort()]] : entries(child, `${prefix}${key}.`));
-  expect(entries(resources.es.translation)).toEqual(entries(resources.en.translation));
+  expect(entries(es)).toEqual(entries(en));
 });
 
 it("changes language immediately, persists the selection and updates document language", async () => {
@@ -34,7 +36,7 @@ it("changes language immediately, persists the selection and updates document la
 it("uses English when a Spanish translation is missing", async () => {
   const instance = createInstance();
   await instance.init({ lng: "es", fallbackLng: "en", resources: {
-    en: resources.en, es: { translation: {} },
+    en: { translation: en }, es: { translation: {} },
   } });
   expect(instance.t("common.save")).toBe("Save");
 });

@@ -1,14 +1,10 @@
 import { i18n } from "./i18n";
+import type { AppError } from "./bindings/AppError";
 
-export type AppError = {
-  code: string;
-  params?: Record<string, string | number>;
-  detail?: string;
-  outcome?: "not_sent" | "failed" | "uncertain";
-};
+export type { AppError };
 export type ErrorState = string | AppError;
 
-const codeKeys: Record<string, string> = {
+export const codeKeys: Record<string, string> = {
   "app.locked": "errors.codes.locked",
   "app.unlock_failed": "errors.codes.unlockFailed",
   "app.invalid_input": "errors.codes.invalidInput",
@@ -22,13 +18,11 @@ const codeKeys: Record<string, string> = {
   "app.operation_failed": "errors.codes.operationFailed",
   "app.password_change_failed": "errors.codes.passwordChangeFailed",
   "app.client_update_failed": "clients.updateError",
-  "app.client_revoke_failed": "clients.revokeError",
   "app.environment_delete_failed": "environments.deleteError",
   "system.operation_failed": "errors.codes.operationFailed",
   "system.browser_open_failed": "errors.codes.browserOpenFailed",
   "system.agent_install_failed": "errors.codes.agentInstallFailed",
   "system.code_mode_failed": "errors.codes.codeModeFailed",
-  "service.api_bind_failed": "errors.codes.apiBindFailed",
   "service.mcp_socket_failed": "errors.codes.mcpSocketFailed",
   "upstream.uncertain_result": "errors.codes.uncertainResult",
   "upstream.auth_rejected": "errors.codes.upstreamAuth",
@@ -95,7 +89,6 @@ const codeKeys: Record<string, string> = {
   "validation.headers.reserved_name": "errors.validation.headersReservedName",
   "validation.headers.secret_reentry_required": "errors.validation.headersSecretReentryRequired",
   "validation.headers.value_invalid": "errors.validation.headersValueInvalid",
-  "validation.json.id_invalid": "errors.validation.jsonIdInvalid",
   "validation.json.integer_out_of_range": "errors.validation.jsonIntegerOutOfRange",
   "validation.json.too_deep": "errors.validation.jsonTooDeep",
   "validation.json.too_large": "errors.validation.jsonTooLarge",
@@ -148,6 +141,19 @@ const codeKeys: Record<string, string> = {
   "validation.vault.protected_memory_unavailable": "errors.validation.vaultProtectedMemoryUnavailable",
   "validation.vault.unreadable": "errors.validation.vaultUnreadable",
   "validation.vault.version_unsupported": "errors.validation.vaultVersionUnsupported",
+  "validation.environment.project_too_long": "errors.validation.environmentProjectTooLong",
+  "validation.environment.tag_color_invalid": "errors.validation.environmentTagColorInvalid",
+  "validation.environment.tag_required": "errors.validation.environmentTagRequired",
+  "validation.shell.sessions_too_large": "errors.validation.shellSessionsTooLarge",
+  "validation.view.description_too_long": "errors.validation.viewDescriptionTooLong",
+  "validation.view.domain_invalid": "errors.validation.viewDomainInvalid",
+  "validation.view.fields_invalid": "errors.validation.viewFieldsInvalid",
+  "validation.view.interval_invalid": "errors.validation.viewIntervalInvalid",
+  "validation.view.limit_invalid": "errors.validation.viewLimitInvalid",
+  "validation.view.limit_reached": "errors.validation.viewLimitReached",
+  "validation.view.model_invalid": "errors.validation.viewModelInvalid",
+  "validation.view.name_invalid": "errors.validation.viewNameInvalid",
+  "validation.view.schedule_environments_required": "errors.validation.viewScheduleEnvironmentsRequired",
   invalid_arguments: "errors.codes.invalidInput",
   unauthenticated: "errors.codes.unauthorized",
   not_found: "errors.codes.notFound",

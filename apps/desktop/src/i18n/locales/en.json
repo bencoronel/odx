@@ -66,14 +66,8 @@
       "title": "Activity"
     },
     "mcp": {
-      "title": "MCP",
-      "local": "Local",
-      "remote": "API"
+      "title": "MCP"
     },
-    "api": {
-      "title": "API"
-    },
-    "serverPending": "Pending · Server mode",
     "settings": {
       "title": "Settings"
     }
@@ -82,7 +76,6 @@
     "minimize": "Minimize",
     "maximize": "Maximize",
     "restore": "Restore",
-    "maximizeRestore": "Maximize or restore",
     "fullscreen": "Fullscreen",
     "exitFullscreen": "Exit fullscreen",
     "menu": "Window actions",
@@ -261,8 +254,6 @@
     "testOk": "Connected · Odoo {{version}} · {{latency}} ms",
     "databasesFound_one": "The server has 1 database; pick it or type another.",
     "databasesFound_other": "The server has {{count}} databases; pick one or type another.",
-    "serverTitle": "Server",
-    "accessTitle": "Access",
     "identityTitle": "Name and organization"
   },
   "settingsPage": {
@@ -463,7 +454,6 @@
     "updated": "Password updated. Use it the next time you unlock the vault."
   },
   "clients": {
-    "revokeError": "Could not revoke the client.",
     "allEnvironments": "All, including new ones",
     "environments": "Environments",
     "environmentScope": "Environment scope",
@@ -489,7 +479,6 @@
     "title": "Local MCP",
     "connectedAgents_one": "{{count}} agent connected",
     "connectedAgents_other": "{{count}} agents connected",
-    "checking": "Checking…",
     "checkingAgent": "Checking {{agent}}…",
     "format": {
       "json": "JSON responses by default",
@@ -1101,7 +1090,6 @@
       "headersReservedName": "This transport header is managed by the HTTP client.",
       "headersSecretReentryRequired": "Enter the saved sensitive header value again.",
       "headersValueInvalid": "Enter a valid HTTP header value.",
-      "jsonIdInvalid": "ID must be an exact positive integer.",
       "jsonIntegerOutOfRange": "The integer is outside the exact JSON number range.",
       "jsonTooDeep": "JSON nesting cannot exceed 32 levels.",
       "jsonTooLarge": "JSON input cannot exceed 1 MiB.",
@@ -1147,7 +1135,20 @@
       "vaultUnreadable": "Could not read the vault contents: {{reason}}",
       "vaultVersionUnsupported": "This vault version is not supported.",
       "environmentTagTooLong": "Tags are limited to 32 characters.",
-      "environmentTooManyTags": "An environment can have at most 20 tags."
+      "environmentTooManyTags": "An environment can have at most 20 tags.",
+      "environmentProjectTooLong": "The project name is limited to 80 characters.",
+      "environmentTagColorInvalid": "Unknown tag color.",
+      "environmentTagRequired": "Enter a tag name.",
+      "shellSessionsTooLarge": "The saved Terminal sessions exceed 8 MiB.",
+      "viewDescriptionTooLong": "The view description is limited to 300 characters.",
+      "viewDomainInvalid": "The domain must be a JSON array.",
+      "viewFieldsInvalid": "One of the field names is not valid.",
+      "viewIntervalInvalid": "The monitor interval must be between 5 minutes and 7 days.",
+      "viewLimitInvalid": "The record limit must be between 1 and 500.",
+      "viewLimitReached": "The maximum number of saved views (200) has been reached.",
+      "viewModelInvalid": "The Odoo model name is not valid.",
+      "viewNameInvalid": "The view name must be 1 to 120 characters.",
+      "viewScheduleEnvironmentsRequired": "Select at least one environment for an enabled monitor."
     },
     "codes": {
       "locked": "The vault is locked.",
@@ -1171,7 +1172,6 @@
       "browserOpenFailed": "The environment URL could not be opened in a browser.",
       "upstreamAuth": "Odoo rejected the environment credentials.",
       "notFound": "The requested item could not be found.",
-      "apiBindFailed": "The local API could not start. Its configured port may already be in use.",
       "mcpSocketFailed": "The local MCP connector socket could not be opened.",
       "agentInstallFailed": "Odx could not be added to the agent.",
       "codeModeFailed": "Code Mode could not be changed in the Claude Code settings."
@@ -1223,7 +1223,8 @@
     "pendingApprovals": "Pending approvals",
     "request": "{{who}} requests {{method}} on {{model}} · {{environment}}",
     "moreOne": "1 more approval is pending",
-    "moreOther": "{{n}} more approvals are pending"
+    "moreOther": "{{n}} more approvals are pending",
+    "viewResults": "{{environment}}: {{count}} results"
   },
   "updates": {
     "title": "Updates",
@@ -1353,11 +1354,9 @@
     "filterPlaceholder": "Filter by name or model",
     "noMatches": "No views match.",
     "emptyTitle": "No saved views yet",
-    "emptyDescription": "Save reusable read-only Odoo queries (like SQL views) to run them in one click or schedule automatic checks with desktop alerts.",
     "create": "New view",
     "createTitle": "New saved view",
     "editTitle": "Edit saved view",
-    "dialogDescription": "Saved views always run read-only and respect your redaction and blocking rules.",
     "templatesTitle": "Odoo templates",
     "templates": {
       "failedEmails": "Failed emails",
@@ -1405,7 +1404,6 @@
     "scheduleActive": "Active",
     "scheduleOff": "Off",
     "configureSchedule": "Configure",
-    "scheduleHint": "Enable a schedule to run this view automatically in the background and receive desktop alerts.",
     "enableSchedule": "Run automatically on a schedule",
     "interval": "Check every",
     "intervals": {

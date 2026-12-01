@@ -66,14 +66,8 @@
       "title": "Actividad"
     },
     "mcp": {
-      "title": "MCP",
-      "local": "Local",
-      "remote": "API"
+      "title": "MCP"
     },
-    "api": {
-      "title": "API"
-    },
-    "serverPending": "Pendiente · Modo servidor",
     "settings": {
       "title": "Ajustes"
     }
@@ -82,7 +76,6 @@
     "minimize": "Minimizar",
     "maximize": "Maximizar",
     "restore": "Restaurar",
-    "maximizeRestore": "Maximizar o restaurar",
     "fullscreen": "Pantalla completa",
     "exitFullscreen": "Salir de pantalla completa",
     "menu": "Acciones de ventana",
@@ -261,8 +254,6 @@
     "testOk": "Conexión correcta · Odoo {{version}} · {{latency}} ms",
     "databasesFound_one": "El servidor tiene 1 base de datos; puedes elegirla o escribir otra.",
     "databasesFound_other": "El servidor tiene {{count}} bases de datos; elige una o escribe otra.",
-    "serverTitle": "Servidor",
-    "accessTitle": "Acceso",
     "identityTitle": "Nombre y organización"
   },
   "settingsPage": {
@@ -463,7 +454,6 @@
     "updated": "Contraseña actualizada. Utilízala en el próximo desbloqueo."
   },
   "clients": {
-    "revokeError": "No se pudo revocar el cliente.",
     "allEnvironments": "Todos, también los nuevos",
     "environments": "Entornos",
     "environmentScope": "Alcance de entornos",
@@ -489,7 +479,6 @@
     "title": "MCP local",
     "connectedAgents_one": "{{count}} agente conectado",
     "connectedAgents_other": "{{count}} agentes conectados",
-    "checking": "Comprobando…",
     "checkingAgent": "Comprobando {{agent}}…",
     "format": {
       "json": "Respuestas en JSON por defecto",
@@ -1101,7 +1090,6 @@
       "headersReservedName": "Esta cabecera de transporte la gestiona el cliente HTTP.",
       "headersSecretReentryRequired": "Vuelve a escribir el valor guardado de la cabecera sensible.",
       "headersValueInvalid": "Escribe un valor de cabecera HTTP válido.",
-      "jsonIdInvalid": "El ID debe ser un entero positivo exacto.",
       "jsonIntegerOutOfRange": "El entero está fuera del intervalo exacto de números JSON.",
       "jsonTooDeep": "El JSON no puede superar 32 niveles de profundidad.",
       "jsonTooLarge": "La entrada JSON no puede superar 1 MiB.",
@@ -1147,7 +1135,20 @@
       "vaultUnreadable": "No se pudo leer el contenido del almacén: {{reason}}",
       "vaultVersionUnsupported": "Esta versión del almacén no es compatible.",
       "environmentTagTooLong": "Las etiquetas tienen como máximo 32 caracteres.",
-      "environmentTooManyTags": "Un entorno puede tener como máximo 20 etiquetas."
+      "environmentTooManyTags": "Un entorno puede tener como máximo 20 etiquetas.",
+      "environmentProjectTooLong": "El nombre del proyecto está limitado a 80 caracteres.",
+      "environmentTagColorInvalid": "Color de etiqueta desconocido.",
+      "environmentTagRequired": "Indica el nombre de la etiqueta.",
+      "shellSessionsTooLarge": "Las sesiones guardadas del Terminal superan los 8 MiB.",
+      "viewDescriptionTooLong": "La descripción de la vista está limitada a 300 caracteres.",
+      "viewDomainInvalid": "El dominio debe ser un array JSON.",
+      "viewFieldsInvalid": "Alguno de los nombres de campo no es válido.",
+      "viewIntervalInvalid": "El intervalo del monitor debe estar entre 5 minutos y 7 días.",
+      "viewLimitInvalid": "El límite de registros debe estar entre 1 y 500.",
+      "viewLimitReached": "Se ha alcanzado el máximo de vistas guardadas (200).",
+      "viewModelInvalid": "El nombre del modelo de Odoo no es válido.",
+      "viewNameInvalid": "El nombre de la vista debe tener entre 1 y 120 caracteres.",
+      "viewScheduleEnvironmentsRequired": "Selecciona al menos un entorno para un monitor activado."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",
@@ -1171,7 +1172,6 @@
       "browserOpenFailed": "No se pudo abrir la URL del entorno en un navegador.",
       "upstreamAuth": "Odoo rechazó las credenciales del entorno.",
       "notFound": "No se encontró el elemento solicitado.",
-      "apiBindFailed": "No se pudo iniciar la API local. Puede que el puerto configurado ya esté ocupado.",
       "mcpSocketFailed": "No se pudo abrir el socket del conector MCP local.",
       "agentInstallFailed": "No se pudo añadir Odx al agente.",
       "codeModeFailed": "No se pudo cambiar Code Mode en los ajustes de Claude Code."
@@ -1223,7 +1223,8 @@
     "pendingApprovals": "Aprobaciones pendientes",
     "request": "{{who}} solicita {{method}} en {{model}} · {{environment}}",
     "moreOne": "Hay 1 aprobación más pendiente",
-    "moreOther": "Hay {{n}} aprobaciones más pendientes"
+    "moreOther": "Hay {{n}} aprobaciones más pendientes",
+    "viewResults": "{{environment}}: {{count}} resultados"
   },
   "updates": {
     "title": "Actualizaciones",
@@ -1353,11 +1354,9 @@
     "filterPlaceholder": "Filtrar por nombre o modelo",
     "noMatches": "Ninguna vista coincide.",
     "emptyTitle": "Todavía no hay vistas guardadas",
-    "emptyDescription": "Guarda consultas de solo lectura sobre Odoo (como vistas SQL) para lanzarlas en un clic o programar comprobaciones automáticas con alertas de escritorio.",
     "create": "Nueva vista",
     "createTitle": "Nueva vista guardada",
     "editTitle": "Editar vista guardada",
-    "dialogDescription": "Las vistas guardadas se ejecutan siempre en solo lectura y respetan tus reglas de bloqueo y redacción.",
     "templatesTitle": "Plantillas de Odoo",
     "templates": {
       "failedEmails": "Correos en error",
@@ -1405,7 +1404,6 @@
     "scheduleActive": "Activo",
     "scheduleOff": "Desactivado",
     "configureSchedule": "Configurar",
-    "scheduleHint": "Activa una programación para ejecutar esta vista en segundo plano y recibir alertas de escritorio.",
     "enableSchedule": "Ejecutar automáticamente según programación",
     "interval": "Comprobar cada",
     "intervals": {
