@@ -206,7 +206,13 @@ pub fn notify_approvals(
                     let open_writes = if is_unlocked {
                         core.environments().await.map_or(0, |envs| {
                             envs.iter()
-                                .filter(|e| !matches!(e.write_mode, odx_core::WriteMode::ReadOnly))
+                                // Like the Environments page: writes without approval, not approval mode.
+                                .filter(|e| {
+                                    matches!(
+                                        e.write_mode,
+                                        odx_core::WriteMode::Temporary | odx_core::WriteMode::Permanent
+                                    )
+                                })
                                 .count()
                         })
                     } else {

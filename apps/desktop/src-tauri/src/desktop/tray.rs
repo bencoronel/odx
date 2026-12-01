@@ -151,7 +151,11 @@ pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
                         && let Ok(envs) = core.environments().await
                     {
                         for env in envs {
-                            if !matches!(env.write_mode, odx_core::WriteMode::ReadOnly) {
+                            // Writes without approval only; approval mode stays as chosen.
+                            if matches!(
+                                env.write_mode,
+                                odx_core::WriteMode::Temporary | odx_core::WriteMode::Permanent
+                            ) {
                                 let _ = core.set_mode(&env.id, odx_core::WriteMode::ReadOnly).await;
                             }
                         }

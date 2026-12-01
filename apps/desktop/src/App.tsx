@@ -388,6 +388,7 @@ export default function App() {
   </div>
     <ServiceStatusBar vault={status} services={services} pending={pending.length}
       openWrites={envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").length}
+      openWriteNames={envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").map((e) => e.name)}
       openOpenWrites={() => { setOpenWritesSignal((n) => n + 1); setPage("environments"); }}
       openMcp={() => setPage("mcp")} openApprovals={() => setPage("approvals")} />
     <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} setPage={setPage} lock={lock}
