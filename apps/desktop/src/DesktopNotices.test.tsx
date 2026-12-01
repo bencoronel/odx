@@ -4,7 +4,7 @@ import { DesktopNoticeList } from "./DesktopNotices";
 afterEach(cleanup);
 
 it("shows nothing when tray and notifications work", () => {
-  const { container } = render(<DesktopNoticeList status={{ tray: true }} />);
+  const { container } = render(<DesktopNoticeList status={{ tray: true, tray_error: null, notifications_error: null }} />);
   expect(container.textContent).toBe("");
 });
 

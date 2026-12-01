@@ -6,7 +6,8 @@ import { UpdateNotice } from "./Updates";
 import { useTranslation } from "react-i18next";
 import { banner } from "./ui";
 
-export type DesktopStatus = { tray: boolean; tray_error?: string | null; notifications_error?: string | null };
+import type { DesktopStatus } from "./bindings/DesktopStatus";
+export type { DesktopStatus };
 
 /** Report unavailable tray or notifications. */
 export function DesktopNoticeList({ status }: { status: DesktopStatus | null }) {

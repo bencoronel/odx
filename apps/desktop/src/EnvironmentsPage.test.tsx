@@ -2,18 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentsPage from "./EnvironmentsPage";
 import { ROOM_FOR_ACTIVITY } from "./EnvironmentActivity";
-import { ipc, type Environment } from "./ipc";
+import { ipc, type Environment, type ActivityEvent, type Pending } from "./ipc";
 import { envFixture, envNamed } from "./test/fixtures";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-vi.mock("./ipc", () => ({ ipc: { faviconPage: vi.fn().mockResolvedValue({ url: "https://example.test/", html: "" }), faviconImage: vi.fn().mockRejectedValue(new Error("no icon")), headers: vi.fn().mockResolvedValue({ headers: [], inherited: [] }), context: vi.fn().mockResolvedValue({ entries: [], inherited: {} }), environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }), tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setOrganization: vi.fn().mockResolvedValue(undefined), rules: vi.fn().mockResolvedValue([]), deleteRule: vi.fn().mockResolvedValue(undefined), activity: vi.fn().mockResolvedValue({ events: [] }) } }));
+vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setOrganization: vi.fn().mockResolvedValue(undefined), deleteRule: vi.fn().mockResolvedValue(undefined), activity: vi.fn().mockResolvedValue({ events: [] }) }));
 // Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
 const health = vi.hoisted(() => new Map<string, string>());
 vi.mock("./HealthChip", () => ({
   HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
-  connectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
+  hasConnectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
 }));
 afterEach(() => {
   cleanup();
@@ -244,7 +244,7 @@ it("only saves the proxy when it changed", async () => {
 it("asks before saving the connection when the environment has pending requests", async () => {
   vi.mocked(ipc.environmentProxy).mockResolvedValue({ mode: "inherit", id: null });
   const update = vi.fn().mockResolvedValue({ ...env });
-  const pending = [{ id: "p1", environment_id: "fixture", environment_name: "Fixture", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
+  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "fixture", environment_name: "Fixture", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
   render(withProps({ update, pending }));
   editConnection();
   // Editing before the proxy loads still shows the selector when ready.
@@ -487,7 +487,7 @@ it("creating the first environment leaves the list empty instead of saying nothi
 it("edits a rule from the environment, keeping its target, id and current expiry", async () => {
   const { ipc } = await import("./ipc");
   const expires = new Date(Date.now() + 86_400_000).toISOString();
-  const rule = { id: "r1", environment_id: "fixture", model: "res.partner", method: "write", kind: "fields", fields: ["name"], context: { lang: "es_ES" },
+  const rule = { id: "r1", environment_id: "fixture", model: "res.partner", method: "write", kind: "fields", field_selectors: [{ kind: "exact", value: "name" }], context: { lang: "es_ES" },
     max_records: 5, expires_at: expires, revision: 1, created_at: "2026-10-01T00:00:00Z", expired: false };
   vi.mocked(ipc.rules).mockResolvedValue([rule] as never);
   const save = vi.fn().mockResolvedValue({});
@@ -505,7 +505,7 @@ it("edits a rule from the environment, keeping its target, id and current expiry
 });
 
 it("never turns an expired rule permanent on edit: it starts with a 24 h expiry", async () => {
-  const rule = { id: "r2", environment_id: "fixture", model: "res.partner", method: "write", kind: "method", context: {},
+  const rule = { id: "r2", environment_id: "fixture", model: "res.partner", method: "write", kind: "method", field_selectors: [], context: {},
     max_records: 1, expires_at: "2026-01-01T00:00:00Z", revision: 1, created_at: "2025-12-01T00:00:00Z", expired: true };
   vi.mocked(ipc.rules).mockResolvedValue([rule] as never);
   const save = vi.fn().mockResolvedValue({});
@@ -518,18 +518,6 @@ it("never turns an expired rule permanent on edit: it starts with a 24 h expiry"
   const expires = Date.parse(save.mock.lastCall![0].expires_at);
   expect(expires - Date.now()).toBeGreaterThan(23 * 3_600_000);
   expect(expires - Date.now()).toBeLessThanOrEqual(24 * 3_600_000);
-});
-
-it("keeps legacy fields when the new selector list is empty", async () => {
-  vi.mocked(ipc.rules).mockResolvedValue([{ id: "legacy", environment_id: "fixture", model: "res.partner", method: "write", kind: "fields", fields: ["name"], field_selectors: [], context: {}, max_records: 1, revision: 1, created_at: "2026-10-01T00:00:00Z", expired: false }] as never);
-  const save = vi.fn().mockResolvedValue({});
-  Object.assign(ipc, { saveRule: save });
-  render(page());
-  fireEvent.click(screen.getByRole("button", { name: "Rules" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Edit rule" }));
-  expect(screen.getByRole("textbox", { name: /^Fields/ })).toHaveProperty("value", "name");
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ fields: ["name"], field_selectors: [{ kind: "exact", value: "name" }] })));
 });
 
 it("creates a global block from Rules without a pending approval", async () => {
@@ -652,8 +640,8 @@ it("filters to environments whose connection check failed", () => {
 it("shows recent activity only when the details keep their full width and the column fits", async () => {
   expect(ROOM_FOR_ACTIVITY).toBe(1144);
   vi.mocked(ipc.activity).mockResolvedValue({ events: [
-    { request_id: "r1", at: new Date().toISOString(), environment_id: env.id, client_label: "Claude", operation: "write:res.partner", outcome: "succeeded", write: true },
-  ] });
+    { request_id: "r1", at: new Date().toISOString(), environment_id: env.id, client_label: "Claude", operation: "write:res.partner", outcome: "succeeded", write: true } as ActivityEvent,
+  ], next_cursor: null });
   const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
   const observer = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} } as unknown as typeof ResizeObserver;

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ServiceStatus from "./ServiceStatus";
 import App from "./App";
-import { ipc, type Service, type ServiceStatus as Services } from "./ipc";
+import { ipc, type Service, type ServiceStatus as Services, type Pending, type McpConnection } from "./ipc";
 
 vi.mock("./ipc", () => ({ ipc: {
   status: vi.fn(), environments: vi.fn(), approvals: vi.fn(), clients: vi.fn(), serviceStatus: vi.fn(), lock: vi.fn(), decide: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock("./ipc", () => ({ ipc: {
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
 vi.mock("./WindowTitleBar", () => ({ WindowTitleBar: () => null }));
 
-const listening: Service = { state: "listening", address: "127.0.0.1:8770" };
+const listening: Service = { state: "listening", address: "127.0.0.1:8770", error: null };
 const services = (api: Service, mcp: Service = listening, connections: Services["connections"] = []): Services => ({
   api, mcp, connections, mcp_name: "odx", connector_command: "/tmp/fixture-Odx", connector_args: ["mcp-stdio"], api_url: "http://127.0.0.1:8770/api/v1",
 });
@@ -20,7 +20,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("shows listening services as active only while the vault is unlocked", () => {
   const openMcp = vi.fn();
-  render(<ServiceStatus vault="unlocked" services={services(listening, listening, [{ id: 1, client_id: "c", client_label: "Agent", since: "2026-10-16T10:00:00Z", calls: 2, cwd: "~/fixture" }])} pending={2} openMcp={openMcp} />);
+  render(<ServiceStatus vault="unlocked" services={services(listening, listening, [{ id: 1, client_id: "c", client_label: "Agent", since: "2026-10-16T10:00:00Z", calls: 2, cwd: "~/fixture" } as McpConnection])} pending={2} openMcp={openMcp} />);
   const mcp = within(bar()).getByRole("button", { name: /MCP active · 1 connection/ });
   expect(mcp.getAttribute("data-tip")).toMatch(/~\/fixture · since .* · 2 calls/);
   fireEvent.click(mcp);
@@ -32,7 +32,7 @@ it("shows listening services as active only while the vault is unlocked", () => 
 });
 
 it("distinguishes a stopped service from one that failed, with its error", () => {
-  render(<ServiceStatus vault="unlocked" services={services({ state: "stopped" }, { state: "error", error: "service.mcp_socket_failed" })} openMcp={vi.fn()} />);
+  render(<ServiceStatus vault="unlocked" services={services({ state: "stopped" } as Service, { state: "error", address: null, error: "service.mcp_socket_failed" })} openMcp={vi.fn()} />);
   expect(bar().textContent).not.toContain("API");
   const mcp = within(bar()).getByRole("button", { name: /MCP error/ });
   expect(mcp.className).toContain("text-danger");
@@ -41,7 +41,7 @@ it("distinguishes a stopped service from one that failed, with its error", () =>
 });
 
 it("hides service states until the vault is unlocked", () => {
-  const { rerender } = render(<ServiceStatus vault="locked" services={services({ state: "stopped" })} openMcp={vi.fn()} />);
+  const { rerender } = render(<ServiceStatus vault="locked" services={services({ state: "stopped" } as Service)} openMcp={vi.fn()} />);
   expect(bar().textContent).not.toContain("Vault locked");
   expect(bar().textContent).not.toContain("MCP");
   expect(bar().textContent).not.toContain("API");
@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.mocked(ipc.environments).mockResolvedValue([]);
   vi.mocked(ipc.approvals).mockResolvedValue([]);
   vi.mocked(ipc.clients).mockResolvedValue([]);
-  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" }));
+  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
   vi.mocked(ipc.activity).mockResolvedValue({ events: [], next_cursor: null });
   vi.mocked(ipc.headers).mockResolvedValue({ headers: [], inherited: [] });
   vi.mocked(ipc.context).mockResolvedValue({ entries: [], inherited: {} });
@@ -97,7 +97,7 @@ it("keeps the sidebar and service status across pages without refetching on navi
 
 it("starts locked without announcing services as ready", async () => {
   vi.mocked(ipc.status).mockResolvedValue("locked");
-  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" }));
+  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByText("Unlock Odx to access saved environments");
   expect(bar().textContent).not.toContain("Vault locked");
@@ -113,7 +113,7 @@ it("drops the active status when the vault is locked outside the window", async 
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByText(/MCP active/);
   vi.mocked(ipc.status).mockResolvedValue("locked");
-  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" }));
+  vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
   await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
   await waitFor(() => expect(bar().textContent).not.toContain("Vault locked"));
   expect(bar().textContent).not.toContain("active");
@@ -121,12 +121,12 @@ it("drops the active status when the vault is locked outside the window", async 
 });
 
 it("locking from the sidebar drops pending work and navigation and shows the unlock screen", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T10:05:00Z" }]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T10:05:00Z" } as Pending]);
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByRole("button", { name: "1 pending approval" });
   vi.mocked(ipc.lock).mockImplementation(async () => {
     vi.mocked(ipc.status).mockResolvedValue("locked");
-    vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" }));
+    vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
   });
   fireEvent.click(screen.getByRole("button", { name: "Lock vault" }));
   await screen.findByRole("heading", { name: "Vault locked" });
@@ -205,7 +205,7 @@ it("follows the system theme live by default and keeps an explicit choice", asyn
 });
 
 it("approves a write in place and reports a refresh failure without blocking", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() }]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   const approve = await screen.findByRole("button", { name: "Approve" });
@@ -217,7 +217,7 @@ it("approves a write in place and reports a refresh failure without blocking", a
 });
 
 it("confirms an unlink approval and closes the dialog at once", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "unlink", args: [[1]], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() }]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "unlink", args: [[1]], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   vi.mocked(ipc.decide).mockReturnValue(new Promise(() => undefined));
@@ -231,7 +231,7 @@ it("confirms an unlink approval and closes the dialog at once", async () => {
 
 
 it("rejects a selected batch after one confirmation, with a reason for the agent", async () => {
-  const write = (id: string) => ({ id, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
+  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
   vi.mocked(ipc.approvals).mockResolvedValue([write("a"), write("b")]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
@@ -248,7 +248,7 @@ it("rejects a selected batch after one confirmation, with a reason for the agent
 });
 
 it("starts a batch rejection in the reason field, so Enter rejects", async () => {
-  const write = (id: string) => ({ id, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
+  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
   vi.mocked(ipc.approvals).mockResolvedValue([write("a"), write("b")]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
@@ -263,7 +263,7 @@ it("starts a batch rejection in the reason field, so Enter rejects", async () =>
 });
 
 it("keeps the approvals filter when switching pages", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() }]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   fireEvent.change(await screen.findByRole("searchbox", { name: "Filter requests" }), { target: { value: "partner" } });

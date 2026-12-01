@@ -1,5 +1,5 @@
 import { forgetHealth } from "./HealthChip";
-import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -10,27 +10,42 @@ import CommandPalette from "./CommandPalette";
 import UnlockScreen from "./UnlockScreen";
 import EnvironmentsPage from "./EnvironmentsPage";
 import type { FormDraft } from "./EnvironmentForm";
-import { CallDetails, methodTone } from "./ApprovalDetails";
+import { CallDetails } from "./ApprovalDetails";
 import { PageLoadBoundary } from "./PageLoadBoundary";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
 import { Icon } from "./Icon";
-import { Banner, Button, Chip, IconButton, Props, appWindow, banner, field, method } from "./ui";
-import Sidebar, { PAGE_ORDER, type Page } from "./Sidebar";
+import { Banner, Button, Chip, IconButton, Props, appWindow, banner, field, method, methodTone } from "./ui";
+import Sidebar, { PAGE_ORDER, pages, type Page } from "./Sidebar";
 import ServiceStatusBar from "./ServiceStatus";
 import DesktopNotices from "./DesktopNotices";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { discardRestoredWindowState, hasWindowState, storedTheme, useWindowState, usePreventUnload, useWindowLifecycle, type Theme } from "./windowState";
 import { modalOpen } from "./modal";
+import { PageVisibleProvider, useStable } from "./pageVisibility";
 
 // Secondary pages load on first visit; Environments, the default page, stays in the main chunk.
-const SettingsPage = lazy(() => import("./SettingsPage"));
-const ApprovalsPage = lazy(() => import("./ApprovalsPage"));
-const McpLocalPage = lazy(() => import("./McpLocalPage"));
-const ActivityPage = lazy(() => import("./ActivityPage"));
-const ShellPage = lazy(() => import("./ShellPage"));
-const ViewsPage = lazy(() => import("./ViewsPage"));
+/** A lazy page whose chunk may be prefetched: once loaded, new mounts render it at once instead of suspending
+    (a fallback that shows even for a moment holds the page back for React's 300 ms reveal throttle). */
+function lazyPage<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+  const Lazy = lazy(load);
+  let ready: ComponentType<P> | undefined;
+  const prefetch = () => load().then((module) => { ready = module.default; }, () => undefined);
+  // Chosen at mount: swapping the component type later would remount a visible page.
+  const Page = (props: P) => { const [Component] = useState<ComponentType<P>>(() => ready ?? Lazy); return <Component {...props as P & object} />; };
+  return Object.assign(Page, { prefetch });
+}
+const SettingsPage = lazyPage(() => import("./SettingsPage"));
+const ApprovalsPage = lazyPage(() => import("./ApprovalsPage"));
+const McpLocalPage = lazyPage(() => import("./McpLocalPage"));
+const ActivityPage = lazyPage(() => import("./ActivityPage"));
+const ShellPage = lazyPage(() => import("./ShellPage"));
+const ViewsPage = lazyPage(() => import("./ViewsPage"));
+const lazyPages = [SettingsPage, ApprovalsPage, McpLocalPage, ActivityPage, ShellPage, ViewsPage];
+
+/** Keep the previous value when a refresh brings nothing new, so unchanged data re-renders nothing. */
+const keep = <T,>(shown: T, next: T) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next;
 
 function initialPage(): Page {
   try {
@@ -63,6 +78,21 @@ export default function App() {
   const [shellVisited, setShellVisited] = useState(() => initialPage() === "shell" || hasWindowState("shell.tabs"));
 
   useEffect(() => { if (page === "shell") setShellVisited(true); }, [page]);
+  // Pages stay mounted once visited (hidden when inactive) so their data, scroll and filters survive a switch.
+  const visited = useRef(new Set<Page>());
+  // Locking unmounts the pages, so the next unlock starts from the page on screen only.
+  if (status === "unlocked") visited.current.add(page); else visited.current.clear();
+  // Download and parse the page chunks when idle, so a first visit does not wait for them.
+  useEffect(() => {
+    if (status !== "unlocked") return;
+    const load = () => lazyPages.forEach((page) => void page.prefetch());
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(load, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(load, 500);
+    return () => window.clearTimeout(id);
+  }, [status]);
 
   // Remember the last page on this device.
   useEffect(() => { try { localStorage.setItem("odx.page", page); } catch { /* Preferencia opcional. */ } }, [page]);
@@ -98,6 +128,8 @@ export default function App() {
   useEffect(() => { if (page === "environments") setEnvironmentFocus(null); }, [page, environmentFocus]);
   // Not cleared on arrival like environmentFocus: Approvals loads lazily and would mount after the reset.
   const [approvalFocus, setApprovalFocus] = useState<string | null>(null);
+  // Approvals stays mounted, so the focus must change again for the next notification to select its request.
+  useEffect(() => { if (page !== "approvals") setApprovalFocus(null); }, [page]);
 
   // Tray and notifications are drawn by Rust; keep them in the window's language.
   // Tray and notification texts the desktop shell shows itself; it fills in the {…} parts.
@@ -109,13 +141,14 @@ export default function App() {
       aClient: t("desktop.aClient"),
       pendingApproval: t("desktop.pendingApproval"), pendingApprovals: t("desktop.pendingApprovals"),
       request: t("desktop.request", { who: "{who}", method: "{method}", model: "{model}", environment: "{environment}" }),
-      moreOne: t("desktop.moreOne"), moreOther: t("desktop.moreOther", { n: "{n}" }) };
+      moreOne: t("desktop.moreOne"), moreOther: t("desktop.moreOther", { n: "{n}" }),
+      viewResults: t("desktop.viewResults", { environment: "{environment}", count: "{count}" }) };
     void invoke("desktop_set_texts", { texts }).catch(() => undefined);
   }, [i18n.resolvedLanguage, t]);
 
   // Keep the native OS window title aligned with the active workspace page.
   useEffect(() => {
-    const pageTitle = status === "unlocked" ? t(`nav.${page === "shell" ? "terminal" : page}` as never) : "";
+    const pageTitle = status === "unlocked" ? t(pages[page].title) : "";
     const next = pageTitle ? `Odx — ${pageTitle}` : "Odx";
     void Promise.resolve().then(() => getCurrentWindow().setTitle?.(next)).catch(() => undefined);
   }, [page, status, i18n.resolvedLanguage, t]);
@@ -201,10 +234,10 @@ export default function App() {
     if (next === "unlocked") {
       const [environments, approvals, clientList, serviceStatus] = await Promise.all([ipc.environments(), ipc.approvals(), ipc.clients(), ipc.serviceStatus()]);
       if (current !== refreshes.current) return;
-      setEnvs(environments);
-      setPending(approvals);
-      setClients(clientList);
-      setServices(serviceStatus);
+      setEnvs((shown) => keep(shown, environments));
+      setPending((shown) => keep(shown, approvals));
+      setClients((shown) => keep(shown, clientList));
+      setServices((shown) => keep(shown, serviceStatus));
       setRefreshKey((k) => k + 1);
     } else {
       if (current !== refreshes.current) return;
@@ -276,7 +309,7 @@ export default function App() {
   }
 
   // Pending Shell changes are saved first: once locked, the vault rejects them.
-  const lock = () => void run(async () => { await flushShellSessions(); await ipc.lock(); });
+  const lock = useStable(() => void run(async () => { await flushShellSessions(); await ipc.lock(); }));
 
   /** Return the operation result and propagate its errors. Show refresh failures without losing the result. */
   async function mutate<T>(f: () => Promise<T>): Promise<T> {
@@ -314,6 +347,52 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  // Page props: stable identities, so the memoized pages re-render only when their data changes.
+  type EnvProps = ComponentProps<typeof EnvironmentsPage>;
+  type ApprovalProps = ComponentProps<typeof ApprovalsPage>;
+  const refreshPage = useStable(refresh);
+  const openShellFor = useStable((env: string, command?: string) => { setShellTarget({ env, command }); setPage("shell"); });
+  const openShellEnv = useStable((env: Environment) => openShellFor(env.name));
+  const openActivity = useStable((env: Environment) => { setActivityEnv(env.id); setPage("activity"); });
+  const onShellHandled = useCallback(() => setShellTarget(null), []);
+  const onSaveAsView = useCallback((draft: SavedViewDraft) => { setViewDraft(draft); setPage("views"); }, []);
+  const onDraftConsumed = useCallback(() => setViewDraft(null), []);
+  const onHeadersSaved = useStable(async () => { envs.forEach((e) => forgetHealth(e.id)); await refresh(); });
+  const onConfigureEnvironment = useStable((draft: FormDraft) => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); });
+  const changePassword = useStable(async (current: string, next: string) => { setBusy(true); setError(""); try { await ipc.changePassword(current, next); } finally { setBusy(false); } });
+  const saveEnvironment: EnvProps["save"] = useStable((draft, tags, proxy, org) => mutate(async () => {
+    const created = await ipc.saveEnvironment(draft);
+    setCreatingEnvironment(false);
+    // The environment already exists; report a tag, proxy or organization failure without reopening the form.
+    if (tags.length) await ipc.setTags(created.id, tags).catch((reason) => setError(normalizeAppError(reason)));
+    if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch((reason) => setError(normalizeAppError(reason)));
+    if (org && (org.project || org.stage)) await ipc.setOrganization(created.id, org.project, org.stage).catch((reason) => setError(normalizeAppError(reason)));
+    return created;
+  }));
+  const updateEnvironment: EnvProps["update"] = useStable((id, draft) => mutate(() => ipc.updateEnvironment(id, draft)));
+  const removeEnvironment: EnvProps["remove"] = useStable((id) => run(() => ipc.deleteEnvironment(id, true)));
+  const cloneEnvironment: EnvProps["clone"] = useStable((id, name) => mutate(() => ipc.cloneEnvironment(id, name)));
+  const closeOpenWrites = useStable(() => run(async () => {
+    const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
+    await Promise.all(open.map((e) => ipc.mode(e.id, "read_only")));
+  }).then(() => undefined));
+  const changeMode: EnvProps["changeMode"] = useStable((env, mode) => {
+    if (mode === "temporary" || mode === "permanent") { setMinutes("60"); setModeDecision({ environment: env, mode }); }
+    else void run(() => ipc.mode(env.id, mode));
+  });
+  const updateClient = useStable((id: string, label: string, ids: string[] | null, caps: Parameters<typeof ipc.updateClient>[3]) =>
+    run(() => ipc.updateClient(id, label, ids, caps)).then((ok) => { if (!ok) throw { code: "app.client_update_failed" }; }));
+  const decide: ApprovalProps["decide"] = useStable((approval, approve, reason) =>
+    // Irreversible deletions still need an explicit confirmation.
+    approve && approval.method === "unlink" ? setDecision({ approvals: [approval], approve }) : void decideAll([approval], approve, reason));
+  const decideMany: ApprovalProps["decideMany"] = useStable((approvals, approve) => { setBatchReason(""); setDecision({ approvals, approve }); });
+  const openApprovalInShell: ApprovalProps["openInShell"] = useStable((approval, command) => openShellFor(approval.environment_name, command));
+  const openEnvironment = useStable((id: string) => { setEnvironmentFocus(id); setPage("environments"); });
+
+  const pane = (id: Page, node: () => ReactNode) => visited.current.has(id) && <div key={id} className="flex flex-col flex-1 min-h-0 min-w-0" hidden={page !== id}>
+    <PageVisibleProvider value={page === id}><PageLoadBoundary>{node()}</PageLoadBoundary></PageVisibleProvider>
+  </div>;
+
   const themeToggle = <IconButton aria-label={shown === "dark" ? t("app.theme.useLight") : t("app.theme.useDark")} data-tip={shown === "dark" ? t("app.theme.light") : t("app.theme.dark")} onClick={() => setTheme(shown === "dark" ? "light" : "dark")}><Icon name={shown === "dark" ? "sun" : "moon"} /></IconButton>;
 
   if (status !== "unlocked") {
@@ -330,65 +409,27 @@ export default function App() {
     <main className="flex-1 min-w-0 min-h-0 flex flex-col" id="main-content" aria-busy={busy}>
       {error && <div className={banner({ tone: "danger", page: true })} role="alert"><Icon name="alert" /><span className="grow">{formatAppError(error)}</span><IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton></div>}
       <div className="flex flex-col flex-1 min-h-0 min-w-0" hidden={page !== "shell"}>
-        {shellVisited && <PageLoadBoundary>
-          <ShellPage envs={envs} visible={page === "shell"} connectTo={shellTarget?.env} command={shellTarget?.command} onConnectHandled={() => setShellTarget(null)}
+        {shellVisited && <PageVisibleProvider value={page === "shell"}><PageLoadBoundary>
+          <ShellPage envs={envs} visible={page === "shell"} connectTo={shellTarget?.env} command={shellTarget?.command} onConnectHandled={onShellHandled}
             agentRequests={agentRequests} onAgentHandled={agentHandled}
-            onSaveAsView={(draft) => { setViewDraft(draft); setPage("views"); }} />
-        </PageLoadBoundary>}
+            onSaveAsView={onSaveAsView} />
+        </PageLoadBoundary></PageVisibleProvider>}
       </div>
-      <PageLoadBoundary key={page}>
-      {page === "settings" ? <SettingsPage theme={theme} setTheme={setTheme} busy={busy} pendingCount={pending.length}
-        onContextSaved={refresh}
-        onHeadersSaved={async () => { envs.forEach((e) => forgetHealth(e.id)); await refresh(); }}
-        onConfigureEnvironment={(draft) => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); }}
-        lock={lock}
-        changePassword={async (current, next) => { setBusy(true); setError(""); try { await ipc.changePassword(current, next); } finally { setBusy(false); } }} />
-        : page === "environments" ? <EnvironmentsPage
-        envs={envs}
-        pending={pending}
-        focusId={environmentFocus}
-        openWritesSignal={openWritesSignal}
-        refresh={refresh}
-        busy={busy}
-        creating={creatingEnvironment}
-        setCreating={setCreatingEnvironment}
-        draftRef={environmentDraft}
-        save={(draft, tags, proxy, org) => mutate(async () => {
-          const created = await ipc.saveEnvironment(draft);
-          setCreatingEnvironment(false);
-          // The environment already exists; report a tag, proxy or organization failure without reopening the form.
-          if (tags.length) await ipc.setTags(created.id, tags).catch((reason) => setError(normalizeAppError(reason)));
-          if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch((reason) => setError(normalizeAppError(reason)));
-          if (org && (org.project || org.stage)) await ipc.setOrganization(created.id, org.project, org.stage).catch((reason) => setError(normalizeAppError(reason)));
-          return created;
-        })}
-        update={(id, draft) => mutate(() => ipc.updateEnvironment(id, draft))}
-        remove={(id) => run(() => ipc.deleteEnvironment(id, true))}
-        clone={(id, name) => mutate(() => ipc.cloneEnvironment(id, name))}
-        openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
-        openActivity={(env) => { setActivityEnv(env.id); setPage("activity"); }}
-        closeOpenWrites={() => run(async () => {
-          const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
-          await Promise.all(open.map((e) => ipc.mode(e.id, "read_only")));
-        }).then(() => undefined)}
-        changeMode={(env, mode) => {
-          if (mode === "temporary" || mode === "permanent") { setMinutes("60"); setModeDecision({ environment: env, mode }); }
-          else void run(() => ipc.mode(env.id, mode));
-        }}
-      /> : page === "shell" ? null : page === "views" ? <ViewsPage envs={envs} initialDraft={viewDraft} onDraftConsumed={() => setViewDraft(null)} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "activity" ? <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={(env, command) => { setShellTarget({ env, command }); setPage("shell"); }} /> : page === "mcp" ? <McpLocalPage
-        clients={clients}
-        services={services}
-        envs={envs}
-        busy={busy}
-        update={(id, label, ids, caps) => run(() => ipc.updateClient(id, label, ids, caps)).then((ok) => { if (!ok) throw { code: "app.client_update_failed" }; })}
-      /> : <ApprovalsPage pending={pending} envs={envs} deciding={deciding} focusId={approvalFocus}
-        // Irreversible deletions still need an explicit confirmation.
-        decide={(approval, approve, reason) => approve && approval.method === "unlink" ? setDecision({ approvals: [approval], approve }) : void decideAll([approval], approve, reason)}
-        decideMany={(approvals, approve) => { setBatchReason(""); setDecision({ approvals, approve }); }}
-        openInShell={(approval, command) => { setShellTarget({ env: approval.environment_name, command }); setPage("shell"); }}
-        openEnvironment={(id) => { setEnvironmentFocus(id); setPage("environments"); }}
-        filter={approvalFilter} setFilter={setApprovalFilter} />}
-      </PageLoadBoundary>
+      {pane("settings", () => <SettingsPage theme={theme} setTheme={setTheme} busy={busy} pendingCount={pending.length}
+        onContextSaved={refreshPage} onHeadersSaved={onHeadersSaved} onConfigureEnvironment={onConfigureEnvironment}
+        lock={lock} changePassword={changePassword} />)}
+      {pane("environments", () => <EnvironmentsPage
+        envs={envs} pending={pending} focusId={environmentFocus} openWritesSignal={openWritesSignal} refresh={refreshPage} busy={busy}
+        creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
+        save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
+        openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
+      />)}
+      {pane("views", () => <ViewsPage envs={envs} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} openInShell={openShellFor} />)}
+      {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
+      {pane("mcp", () => <McpLocalPage clients={clients} services={services} envs={envs} busy={busy} update={updateClient} />)}
+      {pane("approvals", () => <ApprovalsPage pending={pending} envs={envs} deciding={deciding} focusId={approvalFocus}
+        decide={decide} decideMany={decideMany} openInShell={openApprovalInShell} openEnvironment={openEnvironment}
+        filter={approvalFilter} setFilter={setApprovalFilter} />)}
     </main>
   </div>
     <ServiceStatusBar vault={status} services={services} pending={pending.length}

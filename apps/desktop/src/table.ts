@@ -1,4 +1,5 @@
 import type { OdooCall } from "./shell/commands";
+import { ipc } from "./ipc";
 
 // Result tables: the data, its text forms and exports. Rendering lives in TableBlock.tsx.
 
@@ -49,3 +50,14 @@ export const toCsv = (table: Table, delimiter = ",") => "\uFEFF" + [table.column
   .join("\r\n");
 /** Semicolon-delimited CSV with UTF-8 BOM, for Spanish/European Excel locales. */
 export const toExcelCsv = (table: Table) => toCsv(table, ";");
+
+/** `label`: the name shown in a save menu. */
+export const exportFormats = {
+  csv: { label: "CSV", ext: "csv", encode: toCsv },
+  "csv-excel": { label: "CSV (Excel ;)", ext: "csv", encode: toExcelCsv },
+  json: { label: "JSON", ext: "json", encode: toJson },
+};
+export type ExportFormat = keyof typeof exportFormats;
+/** Saves the table to Downloads; resolves to the written path. */
+export const saveTable = (table: Table, format: ExportFormat) =>
+  ipc.shellExport(exportName(table, exportFormats[format].ext), exportFormats[format].encode(table));

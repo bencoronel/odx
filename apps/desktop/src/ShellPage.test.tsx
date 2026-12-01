@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ShellPage, { HINT_DELAY_MS, SAVE_DELAY_MS } from "./ShellPage";
 import App from "./App";
-import { ipc, type AgentRequest, type Environment } from "./ipc";
+import { ipc, type AgentRequest, type Environment, type Health, type HistoryEntry } from "./ipc";
 import { captureWindowState } from "./windowState";
 import { envNamed, shellResult } from "./test/fixtures";
 import { command, newSession, stubScroll } from "./test/terminal";
@@ -16,7 +16,7 @@ beforeEach(() => {
   stubScroll();
   vi.mocked(ipc.shellHistory).mockResolvedValue([]);
   vi.mocked(ipc.shellHistoryAdd).mockResolvedValue(undefined);
-  vi.mocked(ipc.check).mockImplementation(async (id) => ({ environment_id: id, status: "ok", latency_ms: 1 }));
+  vi.mocked(ipc.check).mockImplementation(async (id) => ({ environment_id: id, status: "ok", latency_ms: 1 } as Health));
   vi.mocked(ipc.shell).mockResolvedValue(shellResult([]));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -387,9 +387,9 @@ it("reorders tabs by dragging them, within the pinned or unpinned group", async 
 
 it("searches history backwards with Ctrl+R like bash", async () => {
   vi.mocked(ipc.shellHistory).mockResolvedValue([
-    { at: "2026-01-01T00:00:00Z", command: "count res.partner" },
-    { at: "2026-01-02T00:00:00Z", command: "search res.partner -l 5" },
-    { at: "2026-01-03T00:00:00Z", command: "whoami" },
+    { at: "2026-01-01T00:00:00Z", command: "count res.partner" } as HistoryEntry,
+    { at: "2026-01-02T00:00:00Z", command: "search res.partner -l 5" } as HistoryEntry,
+    { at: "2026-01-03T00:00:00Z", command: "whoami" } as HistoryEntry,
   ]);
   render(<ShellPage envs={envs} />);
   await openSession("A");
@@ -471,6 +471,7 @@ it("answers uhg with read calls only, looking the user up by the environment log
     if (call.model === "ir.model.data") return [{ model: "res.groups", res_id: 4 }];
     if (call.method === "fields_get") return { groups_id: { type: "many2many" } };
     if (call.method === "search_count") return 1;
+    return undefined;
   });
   render(<ShellPage envs={envs} />);
   await connectA();
@@ -589,8 +590,8 @@ it("inserts newlines with Shift+Enter, submits multi-line commands and flags syn
 
 it("suggests the newest matching history command and accepts it with the right arrow", async () => {
   vi.mocked(ipc.shellHistory).mockResolvedValue([
-    { at: "2026-10-19T10:00:00Z", command: "search res.partner -l 5" },
-    { at: "2026-10-19T10:01:00Z", command: "search res.users -l 1" },
+    { at: "2026-10-19T10:00:00Z", command: "search res.partner -l 5" } as HistoryEntry,
+    { at: "2026-10-19T10:01:00Z", command: "search res.users -l 1" } as HistoryEntry,
   ]);
   render(<ShellPage envs={envs} />);
   await openSession("A");
@@ -910,7 +911,7 @@ it("asks for the environment when opening a session and keeps it and its write m
 });
 
 it("keeps a failed session on its environment; its Error chip says why and retries on click", async () => {
-  vi.mocked(ipc.check).mockResolvedValueOnce({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" });
+  vi.mocked(ipc.check).mockResolvedValueOnce({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" } as Health);
   render(<ShellPage envs={envs} />);
   newSession("A");
   const chip = await within(panel()).findByRole("button", { name: "Retry connection" });
@@ -923,7 +924,7 @@ it("keeps a failed session on its environment; its Error chip says why and retri
   fireEvent.click(chip);
   const retrying = within(panel()).getByRole("button", { name: "Retrying…" }) as HTMLButtonElement;
   expect(retrying.disabled).toBe(true);
-  answer({ environment_id: "A", status: "ok", latency_ms: 1 });
+  answer({ environment_id: "A", status: "ok", latency_ms: 1 } as Health);
   await connectedTo("A");
   expect(ipc.check).toHaveBeenCalledTimes(2);
   expect(within(panel()).queryByRole("button", { name: /Retry/ })).toBeNull();
@@ -1014,14 +1015,14 @@ it("shows the connection only on the status chip, never as output", async () => 
   newSession("A");
   expect(within(panel()).getByRole("button", { name: "Connecting…" })).toBeTruthy();
   expect(within(panel()).queryByText(/Ctrl\+C discards/)).toBeNull();
-  answer({ environment_id: "A", status: "ok", server_version: "17.0", latency_ms: 42 });
+  answer({ environment_id: "A", status: "ok", server_version: "17.0", latency_ms: 42 } as Health);
   await connectedTo("A");
   expect(panel().querySelector(".term-mode")?.getAttribute("data-tip")).toBe("Approval required\nOdoo 17.0 · 42 ms");
   expect(panel().querySelector(".term-out")?.textContent).not.toMatch(/Connect|17\.0/);
 });
 
 it("keeps Odoo commands typed instead of sending them while disconnected, and still runs local ones", async () => {
-  vi.mocked(ipc.check).mockResolvedValue({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" });
+  vi.mocked(ipc.check).mockResolvedValue({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" } as Health);
   render(<ShellPage envs={envs} />);
   newSession("A");
   await within(panel()).findByRole("button", { name: "Retry connection" });
@@ -1155,7 +1156,7 @@ it("reads values by their field type and marks each command block by outcome", a
 
 const tabId = (index: number) => screen.getAllByRole("tab")[index].id.replace("shell-tab-", "");
 const agentRun = (id: number, fields: Partial<Extract<AgentRequest, { kind: "run" }>>): AgentRequest =>
-  ({ id, kind: "run", envId: "A", command: "count res.partner", clientId: "c1", clientRevision: 1, clientLabel: "Claude", allowWrites: false, ...fields });
+  ({ id, kind: "run", envId: "A", command: "count res.partner", clientId: "c1", clientRevision: 1, clientLabel: "Claude", allowWrites: false, ...fields } as AgentRequest);
 
 it("runs an agent's command in its tab without bringing it forward, marked with the agent and audited as it", async () => {
   answer(() => 42);
@@ -1269,7 +1270,7 @@ it("opens a table in its own window with the fields that describe it", async () 
 });
 
 it("drops the greeting and the restore note once a command runs, not when one is held back", async () => {
-  vi.mocked(ipc.check).mockResolvedValueOnce({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" });
+  vi.mocked(ipc.check).mockResolvedValueOnce({ environment_id: "A", status: "unreachable", latency_ms: 1, error: "offline" } as Health);
   vi.mocked(ipc.shellSessions).mockResolvedValue(JSON.stringify({ version: 1, activeId: "t1", tabs: [savedTab("t1", "A", "whoami")] }));
   render(<ShellPage envs={envs} />);
   await screen.findByRole("tabpanel");

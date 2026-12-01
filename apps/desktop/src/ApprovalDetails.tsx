@@ -3,11 +3,7 @@ import type { Pending } from "./ipc";
 import { useTranslation } from "react-i18next";
 import { Json } from "./json";
 import { isRecord } from "./shell/commands";
-import { valuesTable, valuesTables, type Tone } from "./ui";
-
-export function methodTone(method: string): Tone {
-  return method === "unlink" ? "danger" : ["create", "write"].includes(method) ? "warn" : "info";
-}
+import { valuesTable, valuesTables } from "./ui";
 
 const isEmpty = (value: unknown) => value == null || (typeof value === "object" && Object.keys(value).length === 0);
 

@@ -32,7 +32,7 @@ const sampleView: SavedView = {
     interval_minutes: 15,
     alert_on: { kind: "any_rows" },
     last_run_at: "2026-11-26T12:00:00Z",
-    last_runs: [{ environment_id: "env-1", environment_name: "Acme Pro", at: "2026-11-26T12:00:00Z", count: 2, triggered: true, error: null, duration_ms: 48 }],
+    last_runs: [{ environment_id: "env-1", environment_name: "Acme Pro", at: "2026-11-26T12:00:00Z", count: 2, triggered: true, duration_ms: 48 }],
   },
   created_at: "2026-11-26T10:00:00Z",
   updated_at: "2026-11-26T10:00:00Z",

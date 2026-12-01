@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentForm from "./EnvironmentForm";
 import EnvironmentsPage from "./EnvironmentsPage";
-import { ipc } from "./ipc";
+import { ipc, type Health } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
-vi.mock("./ipc", () => ({ ipc: { faviconPage: vi.fn().mockResolvedValue({ url: "https://example.test/", html: "" }), faviconImage: vi.fn().mockRejectedValue(new Error("no icon")), headers: vi.fn().mockResolvedValue({ headers: [], inherited: [] }), context: vi.fn().mockResolvedValue({ entries: [], inherited: {} }), environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }), tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn(), rules: vi.fn().mockResolvedValue([]) } }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, connectionProblem: () => false, useHealthChanges: () => 0 }));
+vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn() }));
+vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); localStorage.removeItem("odx.collapsed.connection"); });
 
 it("creates with automatic detection without opening advanced options", async () => {
@@ -80,7 +80,7 @@ it("loads databases on request, tests without a name, suggests the name and save
   for (const [label, value] of [[/^User/, "user"], [/^API key or password/, "fixture-secret"]] as const) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
-  vi.mocked(ipc.checkDraft).mockResolvedValueOnce({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 });
+  vi.mocked(ipc.checkDraft).mockResolvedValueOnce({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 } as Health);
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
   expect((await screen.findByRole("status")).textContent).toContain("Odoo 17.0 · 42 ms");
   expect(ipc.checkDraft).toHaveBeenCalledWith(expect.objectContaining({ name: "draft", database: "other-db", secret: "fixture-secret" }), { mode: "inherit" });
@@ -123,7 +123,7 @@ it("drops a connection test result that arrives after the values changed", async
   }
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
   fireEvent.change(screen.getByLabelText(/^Odoo URL/), { target: { value: "https://new.example.test" } });
-  answer({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 });
+  answer({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 } as Health);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.queryByText(/Odoo 17\.0/)).toBeNull();
 });
@@ -147,7 +147,7 @@ it("prefills the user and database defaults from settings", () => {
 
 it("creates and tests the environment through the proxy chosen in the form", async () => {
   vi.mocked(ipc.proxies).mockResolvedValueOnce({ proxies: [{ id: "vpn", name: "VPN", url: "socks5h://vpn.test:1080", username: "", password: "", environments: 0 }], default: null });
-  vi.mocked(ipc.checkDraft).mockResolvedValueOnce({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 });
+  vi.mocked(ipc.checkDraft).mockResolvedValueOnce({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 } as Health);
   const save = vi.fn().mockResolvedValue(undefined);
   render(<EnvironmentForm busy={false} tagSuggestions={[]} save={save} cancel={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));

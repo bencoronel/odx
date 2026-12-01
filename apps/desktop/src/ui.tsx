@@ -1,4 +1,5 @@
 import type { ComponentProps } from "react";
+import type { Outcome } from "./ipc";
 
 /** Shared primitives as Tailwind utilities. Nothing merges conflicting utilities, so a variation is a prop: callers add only
  * classes the primitive does not set, or a longhand of one it sets (`pt-*` over `py-*`, `w-*` over `size-*`), which Tailwind
@@ -10,7 +11,7 @@ export const tones = { ok: "tone-ok", info: "tone-info", warn: "tone-warn", dang
 export type Tone = keyof typeof tones;
 
 /** Audit outcome labels and tones, shared by the Activity page and an environment's recent activity. */
-export const outcomes: Record<string, { label: string; tone: Tone }> = {
+export const outcomes: Record<Outcome, { label: string; tone: Tone }> = {
   succeeded: { label: "activity.outcomes.succeeded", tone: "ok" },
   attempted: { label: "activity.outcomes.attempted", tone: "neutral" },
   pending: { label: "activity.outcomes.pending", tone: "info" },
@@ -23,6 +24,11 @@ export const outcomes: Record<string, { label: string; tone: Tone }> = {
   expired: { label: "activity.outcomes.expired", tone: "neutral" },
   revoked: { label: "activity.outcomes.revoked", tone: "neutral" },
 };
+
+/** One tone per method everywhere; `write` marks any other write method (e.g. action_confirm) as warn. */
+export function methodTone(method: string, write?: boolean): Tone {
+  return method === "unlink" ? "danger" : write || ["create", "write"].includes(method) ? "warn" : "info";
+}
 
 const buttonVariants = {
   default: "border-line-strong bg-surface text-fg shadow-xs enabled:hover:bg-hover",

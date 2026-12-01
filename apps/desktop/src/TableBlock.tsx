@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Icon } from "./Icon";
 import CopyButton from "./CopyButton";
 import { highlight } from "./shell/highlight";
@@ -8,11 +9,13 @@ import type { OdooCall } from "./shell/commands";
 import { formatDateTime, formatNumber } from "./i18n/format";
 import { useDismiss } from "./ContextMenu";
 import { termMenu } from "./ui";
-import { cellText, isIds, isM2o, toJson, toMarkdown, toTsv, type Link, type Table } from "./table";
+import { useStable } from "./pageVisibility";
+import { useFillIn } from "./fillIn";
+import { cellText, isIds, isM2o, toJson, toMarkdown, toTsv, type ExportFormat, type Link, type Table } from "./table";
 
 /** Cell clicks: follow a record or relation, or open a long value. */
 /** What a table can do. In a session all of it; in a table window only reading: the optional ones need the session. */
-export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolean) => void; inspect?: (title: string, value: unknown) => void; exportTable?: (table: Table, format: "csv" | "csv-excel" | "json") => void; saveAsView?: (table: Table) => void;
+export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolean) => void; inspect?: (title: string, value: unknown) => void; exportTable?: (table: Table, format: ExportFormat) => void; saveAsView?: (table: Table) => void;
   /** A model's fields for header tooltips, when loaded. */
   fields: (model: string) => Field[] | undefined;
   /** The call as a Python script against this tab's environment, without its API key. */
@@ -51,9 +54,10 @@ function fieldNamed(fields: Field[] | undefined, name: string): Field | undefine
   return map.get(name);
 }
 
+/** `t` comes from the row: a translation hook per cell would subscribe tens of thousands of times. */
+type T = TFunction;
 /** `edges`: the selection's outline on this cell (inset shadows on the sides that border unselected cells). */
-function Cell({ value, column, model, row, pos, active, selected, edges, pin }: { value: unknown; column: string; model?: string; row: Record<string, unknown>; pos?: string; active?: boolean; selected?: boolean; edges?: string; pin?: boolean }) {
-  const { t } = useTranslation();
+function Cell({ t, value, column, model, row, pos, active, selected, edges, pin }: { t: T; value: unknown; column: string; model?: string; row: Record<string, unknown>; pos?: string; active?: boolean; selected?: boolean; edges?: string; pin?: boolean }) {
   const actions = useContext(CellActions);
   const typed = typedValue(value, model ? fieldNamed(actions?.fields(model), column) : undefined);
   const text = typed?.text ?? cellText(value);
@@ -80,6 +84,41 @@ function Cell({ value, column, model, row, pos, active, selected, edges, pin }: 
 
 /** Rows a table draws in the output before "show all". */
 const SHOWN_ROWS = 50;
+/** Rows drawn per step: a table that shows every row (show all, a table window) fills in step by step instead of blocking
+ * the window for as long as it takes to build tens of thousands of cells. */
+const CHUNK = 25;
+
+/** One body row. Memoized: moving the cursor or growing a selection re-renders the rows it touches, not every row. `selected` is
+ * the selection's cells, only for rows it touches (or borders); `activeC` the cursor's column when it is in this row, else -1. */
+const TableRow = memo(function TableRow({ row, i, columns, model, pinned, code, aliases, endCell, activeC, selected, onRowHead }: {
+  row: unknown[]; i: number; columns: string[]; model?: string; pinned: boolean; code?: number[]; aliases?: string[]; endCell: boolean;
+  activeC: number; selected: Set<string> | null; onRowHead: (r: number, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void;
+}) {
+  const { t } = useTranslation();
+  const actions = useContext(CellActions);
+  const values = useMemo(() => Object.fromEntries(columns.map((c, j) => [c, row[j]])), [columns, row]);
+  const has = (r: number, c: number) => !!selected?.has(`${r}:${c}`);
+  /** Outline the selected blocks like a spreadsheet: a side gets a line where the neighbour is not selected. */
+  const edgesOf = (c: number) => {
+    if (!has(i, c)) return undefined;
+    const line = "var(--accent)";
+    return [!has(i - 1, c) && `inset 0 1px 0 ${line}`, !has(i, c + 1) && `inset -1px 0 0 ${line}`, !has(i + 1, c) && `inset 0 -1px 0 ${line}`, !has(i, c - 1) && `inset 1px 0 0 ${line}`]
+      .filter(Boolean).join(", ") || undefined;
+  };
+  return <tr>
+    <td className="term-row-head" data-selected={(!!selected && columns.every((_, c) => selected.has(`${i}:${c}`))) || undefined} onMouseDown={(event) => { if (event.button !== 0) return; event.preventDefault(); onRowHead(i, event); }}>{i + 1}</td>
+    {row.map((v, j) => {
+      const pos = `${i}:${j}`;
+      const on = activeC === j;
+      const picked = has(i, j);
+      const edges = edgesOf(j);
+      return code?.includes(j)
+        ? <td key={j} data-cell={pos} data-active={on || undefined} data-selected={picked || undefined} style={edges ? { boxShadow: edges } : undefined}>{actions?.insert
+          ? <button type="button" className="underline-offset-2 cursor-pointer hover:underline [text-align:inherit]" tabIndex={-1} data-tip={t("shell.editCommand")} onDoubleClick={() => actions.insert?.(String(v))}>{highlight(String(v), aliases)}</button>
+          : highlight(String(v), aliases)}</td>
+        : <Cell key={j} t={t} value={v} column={columns[j]} model={model} row={values} pos={pos} active={on} selected={picked} edges={edges} pin={pinned && j === 0} />;
+    })}{endCell && <td className="term-header-end" />}</tr>;
+});
 
 /** Many2one values sort by name; empty values go last in both directions. */
 function compareCells(a: unknown, b: unknown): number {
@@ -114,26 +153,28 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
   useDismiss(!!selection, () => scroller.current, () => setSelection(null));
   const [copied, setCopied] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  const rows = sort === null ? table.rows : [...table.rows].sort((a, b) => {
+  const rows = useMemo(() => sort === null ? table.rows : [...table.rows].sort((a, b) => {
     const [x, y] = [a[sort.column], b[sort.column]];
     if (empty(x) || empty(y)) return Number(empty(x)) - Number(empty(y));
     return sort.desc ? compareCells(y, x) : compareCells(x, y);
-  });
+  }), [table.rows, sort]);
   // The output draws the first rows until asked for all: a long session keeps a small page to scroll. Sorting, totals,
   // copying and exporting use every row; the table window (bare) draws them all.
   // shortcut: find-in-output only sees drawn rows; "show all" makes the rest searchable.
   const [all, setAll] = useState(false);
-  const shown = bare || all ? rows : rows.slice(0, SHOWN_ROWS);
+  const target = bare || all ? rows.length : Math.min(SHOWN_ROWS, rows.length);
+  const [drawn, setDrawn] = useFillIn(target, CHUNK, CHUNK);
+  const shown = useMemo(() => rows.slice(0, drawn), [rows, drawn]);
   // A sum per numeric column (record ids aside), over the rows shown: \grep filters first. Empty values count as nothing.
-  const totals = rows.length > 1 ? table.columns.map((column, j) => {
+  const totals = useMemo(() => rows.length > 1 ? table.columns.map((column, j) => {
     if (column === "id" || !rows.every((row) => row[j] === null || row[j] === false || typeof row[j] === "number")) return null;
     const values = rows.map((row) => row[j]).filter((value): value is number => typeof value === "number");
     return values.length ? { sum: values.reduce((a, b) => a + b, 0), count: values.length } : null;
-  }) : null;
+  }) : null, [rows, table.columns]);
   const totalsShown = totals?.some(Boolean) ? totals : null;
   const record = (row: unknown[]) => Object.fromEntries(table.columns.map((c, j) => [c, row[j]]));
-  // Ascending, descending, then back to the original order.
-  const cycle = (column: number) => setSort(sort?.column !== column ? { column, desc: false } : sort.desc ? null : { column, desc: true });
+  // Ascending, descending, then back to the original order; the new order is drawn from the top, as the old rows no longer apply.
+  const cycle = (column: number) => { setSort(sort?.column !== column ? { column, desc: false } : sort.desc ? null : { column, desc: true }); setDrawn(CHUNK); };
   // The id column stays visible while scrolling sideways.
   const pinned = table.columns[0] === "id" || table.columns[0] === "#";
   const cellKey = (r: number, c: number) => `${r}:${c}`;
@@ -142,7 +183,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
     for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++) cells.add(cellKey(r, c));
     return cells;
   };
-  const lastRow = shown.length - 1;
+  const lastRow = target - 1;
   const lastColumn = table.columns.length - 1;
   /** Shift extends from the anchor, Ctrl adds or removes, otherwise the target replaces the selection. */
   const choose = (target: Set<string>, anchor: { r: number; c: number }, end: { r: number; c: number }, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
@@ -165,16 +206,11 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
     if (event.shiftKey && selection) return setSelection({ ...selection, cells: box({ r: selection.anchor.r, c: 0 }, { r, c: lastColumn }) });
     choose(box({ r, c: 0 }, { r, c: lastColumn }), { r, c: 0 }, { r, c: lastColumn }, event);
   };
-  /** Outline the selected blocks like a spreadsheet: a side gets a line where the neighbour is not selected. */
-  const edgesOf = (r: number, c: number) => {
-    const has = (row: number, column: number) => !!selection?.cells.has(cellKey(row, column));
-    if (!has(r, c)) return undefined;
-    const line = "var(--accent)";
-    return [!has(r - 1, c) && `inset 0 1px 0 ${line}`, !has(r, c + 1) && `inset -1px 0 0 ${line}`, !has(r + 1, c) && `inset 0 -1px 0 ${line}`, !has(r, c - 1) && `inset 1px 0 0 ${line}`]
-      .filter(Boolean).join(", ") || undefined;
-  };
   const selectedColumn = (c: number) => !!selection && shown.length > 0 && shown.every((_, r) => selection.cells.has(cellKey(r, c)));
-  const selectedRow = (r: number) => !!selection && table.columns.every((_, c) => selection.cells.has(cellKey(r, c)));
+  // Rows the selection touches or borders: only those need to know the selection.
+  const selectedRows = useMemo(() => { const set = new Set<number>(); if (selection) for (const key of selection.cells) set.add(Number(key.slice(0, key.indexOf(":")))); return set; }, [selection]);
+  const onRowHead = useStable(selectRow);
+  const single = (selection?.cells.size ?? 0) <= 1;
   /** One cell copies as its value; more copy as TSV with the headers of their columns, blanks where a row skips one. */
   const selectionText = () => {
     const keys = selection?.cells.size ? [...selection.cells].map((key) => key.split(":").map(Number)) : active ? [[active.r, active.c]] : [];
@@ -196,12 +232,14 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
   }, [active]);
 
   function onKey(event: KeyboardEvent<HTMLDivElement>) {
-    if (expanded || !shown.length || event.altKey) return;
+    if (expanded || !target || event.altKey) return;
     const at = active ?? { r: 0, c: 0 };
-    const last = { r: shown.length - 1, c: table.columns.length - 1 };
+    const last = { r: target - 1, c: table.columns.length - 1 };
     const move = (r: number, c: number) => {
       event.preventDefault();
       const to = { r: Math.max(0, Math.min(last.r, r)), c: Math.max(0, Math.min(last.c, c)) };
+      // A row not drawn yet is drawn now, so the cursor lands on it.
+      setDrawn((n) => Math.max(n, to.r + CHUNK));
       setActive(to);
       setKeyboard(true);
       // Shift+arrows grow the selection from its anchor; plain arrows move a one-cell selection.
@@ -253,7 +291,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
       }}>
       {expanded ? shown.map((row, i) => { const values = record(row); return <table key={i} className="term-table expanded"><tbody>
         <tr><th colSpan={2}>{t("shell.record", { index: i + 1 })}</th></tr>
-        {table.columns.map((c, j) => <tr key={c}><th data-tip={about(c)}>{c}</th><Cell value={row[j]} column={c} model={table.model} row={values} /></tr>)}
+        {table.columns.map((c, j) => <tr key={c}><th data-tip={about(c)}>{c}</th><Cell t={t} value={row[j]} column={c} model={table.model} row={values} /></tr>)}
       </tbody></table>; })
         : <table className="term-table" data-copied={copied || undefined}><thead><tr>
           <th className="term-row-head" aria-label={t("shell.selectAll")} data-tip={t("shell.selectAll")} onMouseDown={(event) => { event.preventDefault(); setSelection({ cells: box({ r: 0, c: 0 }, { r: lastRow, c: lastColumn }), anchor: { r: 0, c: 0 } }); }} />
@@ -265,25 +303,15 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
             <Icon name={sort?.column === j && sort.desc ? "caretDown" : "caretUp"} className={sort?.column === j ? "on" : undefined} />
           </button>
         </th>)}{headerEnd && <th className="term-header-end">{headerEnd}</th>}</tr></thead>
-          <tbody>{shown.map((row, i) => { const values = record(row); return <tr key={i}>
-            <td className="term-row-head" data-selected={selectedRow(i) || undefined} onMouseDown={(event) => { if (event.button !== 0) return; event.preventDefault(); selectRow(i, event); }}>{i + 1}</td>
-            {row.map((v, j) => {
-            const pos = `${i}:${j}`;
-            const on = active?.r === i && active.c === j && (keyboard || (selection?.cells.size ?? 0) <= 1);
-            const selected = selection?.cells.has(pos);
-            const edges = edgesOf(i, j);
-            return table.code?.includes(j)
-              ? <td key={j} data-cell={pos} data-active={on || undefined} data-selected={selected || undefined} style={edges ? { boxShadow: edges } : undefined}>{actions?.insert
-                ? <button type="button" className="underline-offset-2 cursor-pointer hover:underline [text-align:inherit]" tabIndex={-1} data-tip={t("shell.editCommand")} onDoubleClick={() => actions.insert?.(String(v))}>{highlight(String(v), aliases)}</button>
-                : highlight(String(v), aliases)}</td>
-              : <Cell key={j} value={v} column={table.columns[j]} model={table.model} row={values} pos={pos} active={on} selected={selected} edges={edges} pin={pinned && j === 0} />;
-          })}{headerEnd && <td className="term-header-end" />}</tr>; })}</tbody>
+          <tbody>{shown.map((row, i) => <TableRow key={i} row={row} i={i} columns={table.columns} model={table.model} pinned={pinned} code={table.code} aliases={aliases} endCell={!!headerEnd}
+            activeC={active?.r === i && (keyboard || single) ? active.c : -1}
+            selected={selection && (selectedRows.has(i - 1) || selectedRows.has(i) || selectedRows.has(i + 1)) ? selection.cells : null} onRowHead={onRowHead} />)}</tbody>
           {totalsShown && <tfoot><tr><td className="term-row-head" aria-label={t("shell.total")}>Σ</td>{totalsShown.map((total, j) => <td key={j} className={[pinned && j === 0 && "pin", total && "num"].filter(Boolean).join(" ") || undefined}>
             {total && <span data-tip={t("shell.average", { value: formatNumber(total.sum / total.count, { maximumFractionDigits: 2 }) })}>{formatNumber(total.sum, { maximumFractionDigits: 2 })}</span>}
           </td>)}{headerEnd && <td className="term-header-end" />}</tr></tfoot>}
         </table>}
     </div>
-    {shown.length < rows.length && <button type="button" className="block mt-1 py-0.5 text-accent-text text-xs cursor-pointer hover:underline" onClick={() => setAll(true)}>{t("shell.showAllRows", { shown: shown.length, count: rows.length })}</button>}
+    {!bare && !all && shown.length < rows.length && <button type="button" className="block mt-1 py-0.5 text-accent-text text-xs cursor-pointer hover:underline" onClick={() => setAll(true)}>{t("shell.showAllRows", { shown: shown.length, count: rows.length })}</button>}
     {!bare && <div className="term-foot flex items-center gap-3 min-h-6 pt-0.5 text-fg-3">
       <span className="flex-1 min-w-0 truncate">{footer ? `(${footer})` : ""}{copied ? ` · ${t("common.copied")}` : ""}</span>
       <span className="inline-flex flex-none items-center gap-1.5 select-none">

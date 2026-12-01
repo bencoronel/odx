@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { ipc, type Agent, type AgentSetup, type Client, type CodeMode as CodeModeState, type Environment, type McpConnection, type ServiceStatus } from "./ipc";
 import { formatDateTime } from "./i18n/format";
 import { Icon } from "./Icon";
@@ -9,7 +9,7 @@ import { relativeTime, useNow } from "./time";
 import { usePreventUnload } from "./windowState";
 import { Banner, Button, PanelHeader, Segment, Segmented, StatusDot, banner, cx, panel, panelBody, settingRow } from "./ui";
 
-export default function McpLocalPage({ clients, services, envs, busy, update }: {
+function McpLocalPage({ clients, services, envs, busy, update }: {
   clients: Client[];
   services: ServiceStatus | null;
   envs: Environment[];
@@ -213,3 +213,5 @@ function CodeMode() {
     {error && <Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
   </div>;
 }
+
+export default memo(McpLocalPage);

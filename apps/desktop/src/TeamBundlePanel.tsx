@@ -6,9 +6,9 @@ import { StageBadge } from "./StageBadge";
 import { isHexColor, setTagColor, TAG_COLORS, type TagColor } from "./tagColors";
 import type { FormDraft, Protocol } from "./EnvironmentForm";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
+import { readSnippets, writeSnippets } from "./prefs";
 import { Banner, Button, PanelHeader, cx, panel, panelBody, settingRow } from "./ui";
 
-const SNIPPETS_KEY = "odx.shell.snippets";
 
 export type BundleEnvironment = {
   name: string;
@@ -43,13 +43,6 @@ export type TeamBundle = {
   snippets: BundleSnippet[];
   tag_colors: Record<string, string>;
 };
-
-function readSnippets(): { id: string; name: string; command: string }[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(SNIPPETS_KEY) ?? "[]");
-    return Array.isArray(raw) ? raw.filter((s) => typeof s?.name === "string" && typeof s?.command === "string") : [];
-  } catch { return []; }
-}
 
 function parseBundle(text: string): TeamBundle | null {
   try {
@@ -157,7 +150,6 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
             model: r.model,
             method: r.method,
             kind: r.kind,
-            fields: r.fields,
             values: r.values,
             context: {},
             max_records: r.max_records,
@@ -224,7 +216,7 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
           next.unshift({ id: `u-${Date.now()}-${snippetsAdded}`, name: s.name, command: s.command });
           snippetsAdded++;
         }
-        try { localStorage.setItem(SNIPPETS_KEY, JSON.stringify(next)); } catch { /* optional */ }
+        writeSnippets(next);
       }
       if (pickRules && preview.global_rules.length) {
         for (const r of preview.global_rules) {

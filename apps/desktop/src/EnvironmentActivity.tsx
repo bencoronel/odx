@@ -4,7 +4,8 @@ import { Icon } from "./Icon";
 import { ipc, type ActivityEvent, type Environment } from "./ipc";
 import { relativeTime } from "./time";
 import { formatDateTime } from "./i18n/format";
-import { Button, cx, envList, envListText, method, methodColumn, outcomes, panel, panelBody, PanelHeader, StatusDot } from "./ui";
+import { usePageVisible } from "./pageVisibility";
+import { Button, cx, envList, envListText, method, methodColumn, methodTone, outcomes, panel, panelBody, PanelHeader, StatusDot } from "./ui";
 
 /** The details' full width (ui.ts `detail`) and the narrowest the column stays readable at. */
 export const DETAIL_WIDTH = 760;
@@ -36,15 +37,17 @@ export default function EnvironmentActivity({ env, openActivity }: { env: Enviro
   const [events, setEvents] = useState<ActivityEvent[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const pageVisible = usePageVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     let active = true;
     const load = () => ipc.activity(null, { environment_id: env.id })
       .then((page) => { if (active) { setEvents(page.events.slice(0, SHOWN)); setFailed(false); setNow(Date.now()); } })
       .catch(() => { if (active) setFailed(true); });
     void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
     return () => { active = false; clearInterval(timer); };
-  }, [env.id]);
+  }, [env.id, pageVisible]);
   return <section className={panel} aria-label={t("environments.recentActivity")}>
     <PanelHeader><h3>{t("environments.recentActivity")}</h3>
       {openActivity && <Button size="sm" onClick={openActivity}><Icon name="activity" />{t("environments.allActivity")}</Button>}
@@ -56,7 +59,7 @@ export default function EnvironmentActivity({ env, openActivity }: { env: Enviro
         const outcome = outcomes[event.outcome] ?? { label: event.outcome, tone: "neutral" as const };
         const at = new Date(event.at);
         return <li key={event.request_id ?? `${event.at}-${i}`} onClick={openActivity}>
-          <code className={cx(method(event.write ? "warn" : "info"), methodColumn)} data-tip={name}><span>{name}</span></code>
+          <code className={cx(method(methodTone(name, event.write)), methodColumn)} data-tip={name}><span>{name}</span></code>
           <span className={envListText}>
             <strong className="mono">{model}</strong>
             <small>{event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</small>

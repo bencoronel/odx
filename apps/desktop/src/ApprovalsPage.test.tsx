@@ -9,7 +9,7 @@ Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: t
 const request = (id: string, method: string, args: unknown, kwargs: unknown = {}, expiresIn = 600_000): Pending => ({
   id, environment_id: "env-A", environment_name: "A", model: "res.partner", method,
   args, kwargs, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + expiresIn).toISOString(),
-});
+} as Pending);
 type Props = Parameters<typeof ApprovalsPage>[0];
 /** The app keeps the filter; this stands in for it. */
 function Harness(props: Omit<Props, "filter" | "setFilter" | "openEnvironment"> & { openEnvironment?: Props["openEnvironment"] }) {

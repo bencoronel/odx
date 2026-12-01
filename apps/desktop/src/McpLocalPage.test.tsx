@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import McpLocalPage from "./McpLocalPage";
-import { ipc, type Client, type ServiceStatus } from "./ipc";
+import { ipc, type Client, type ServiceStatus, type McpConnection } from "./ipc";
 import { envNamed } from "./test/fixtures";
 vi.mock("./ipc", () => ({ ipc: { agentSetup: vi.fn(), agentInstall: vi.fn(), mcpDisconnect: vi.fn(), mcpJson: vi.fn(async () => false), setMcpJson: vi.fn(async () => undefined), codeMode: vi.fn(), setCodeMode: vi.fn() } }));
 afterEach(cleanup);
@@ -12,14 +12,14 @@ beforeEach(() => {
   vi.mocked(ipc.mcpJson).mockReset().mockResolvedValue(false);
 });
 const services: ServiceStatus = {
-  api: { state: "listening" }, mcp: { state: "listening" },
+  api: { state: "listening", address: null, error: null }, mcp: { state: "listening", address: null, error: null },
   mcp_name: "odx", connector_command: "/tmp/fixture-Odx", connector_args: ["mcp-stdio"],
   api_url: "http://127.0.0.1:8770/api/v1", connections: [],
 };
 const profile: Client = {
   id: "local-mcp-stdio", local_stdio: true, label: "MCP local",
   environment_ids: [], all_environments: true, capabilities: ["odoo:read"], revoked: false,
-  created_at: "2026-10-16T00:00:00Z", token_issued_at: "2026-10-16T00:00:00Z",
+  created_at: "2026-10-16T00:00:00Z", token_issued_at: "2026-10-16T00:00:00Z", last_used_at: null,
 };
 const envs = ["A", "B"].map((name) => envNamed(name, { id: `env-${name}` }));
 function Page(props: Partial<Parameters<typeof McpLocalPage>[0]>) {
@@ -29,7 +29,7 @@ const snippet = () => document.querySelector("pre")!.textContent;
 
 it("summarises connected agents and last use without token actions", () => {
   render(<Page clients={[{ ...profile, last_used_at: new Date(Date.now() - 5 * 60_000).toISOString() }]} services={{ ...services, connections: [
-    { id: 1, client_id: profile.id, client_label: profile.label, since: "2026-10-17T10:00:00Z", calls: 0 },
+    { id: 1, client_id: profile.id, client_label: profile.label, since: "2026-10-17T10:00:00Z", calls: 0 } as McpConnection,
     { id: 2, client_id: profile.id, client_label: profile.label, since: "2026-10-17T10:01:00Z", calls: 3, pid: 4242, command: "claude --resume", cwd: "~/fixture/project" },
   ] }} />);
   expect(screen.getByRole("status", { name: "Local MCP status" }).textContent).toBe("2 agents connected · 5 minutes ago");
@@ -44,7 +44,7 @@ it("summarises connected agents and last use without token actions", () => {
 
 it("disconnects one connector and keeps its button busy until the list drops it", async () => {
   vi.mocked(ipc.mcpDisconnect).mockResolvedValue(true);
-  render(<Page clients={[profile]} services={{ ...services, connections: [{ id: 7, client_id: profile.id, since: "2026-10-17T10:00:00Z", calls: 0 }] }} />);
+  render(<Page clients={[profile]} services={{ ...services, connections: [{ id: 7, client_id: profile.id, since: "2026-10-17T10:00:00Z", calls: 0 } as McpConnection] }} />);
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   expect(ipc.mcpDisconnect).toHaveBeenCalledWith(7);
   expect((await screen.findByRole("button", { name: "Disconnecting…" }) as HTMLButtonElement).disabled).toBe(true);
@@ -109,7 +109,7 @@ it("locks the form while saving and keeps the draft after an error", async () =>
 });
 
 it("warns about missing environments and shows only connector errors", () => {
-  render(<Page clients={[profile]} envs={[]} services={{ ...services, mcp: { state: "error", error: "unknown" } }} />);
+  render(<Page clients={[profile]} envs={[]} services={{ ...services, mcp: { state: "error", address: null, error: "unknown" } }} />);
   expect(screen.getByText(/No environments yet/)).toBeTruthy();
   expect(screen.getByRole("alert")).toBeTruthy();
   cleanup();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { ipc, type AlertCondition, type Environment, type SavedView, type SavedViewDraft, type ViewRunResult } from "./ipc";
@@ -12,10 +12,12 @@ import { StageBadge, stageShortLabel } from "./StageBadge";
 import { useDismiss } from "./ContextMenu";
 import { MoreMenu } from "./Menu";
 import { FilterGroupEditor, applyPlaceholderToTree, createEmptyRoot, domainToTree, formatDomainReadable, treeToDomain, type FilterGroup } from "./ViewFilterBuilder";
-import { rowsTable, toCsv, toExcelCsv, toJson, exportName } from "./table";
+import { rowsTable, saveTable, type ExportFormat } from "./table";
 import { shellCommand } from "./shell/commands";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { relativeTime, useNow } from "./time";
+import { usePageVisible, useOnShow } from "./pageVisibility";
+import { useFillIn } from "./fillIn";
 import { modalOpen } from "./modal";
 import { Banner, Button, Chip, IconButton, PanelHeader, Props, Segment, Segmented, StatusDot, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, field, filterOption, filterOptions, listEmpty, listEmptyIcon, listPane, listToolbar, method, panel, panelBody, searchIcon, searchInput, split, tile, valuesTable, valuesTables } from "./ui";
 
@@ -82,6 +84,14 @@ function formatInterval(minutes: number, t: (k: string, o?: Record<string, unkno
   return t("views.intervals.days", { count: Math.round(minutes / 1440) });
 }
 
+/** The rows of a view's result, filled in a screenful at a time when there are many. */
+const ResultBody = memo(function ResultBody({ rows, columns }: { rows: Record<string, unknown>[]; columns: string[] }) {
+  const [drawn] = useFillIn(rows.length, 50, 50);
+  return <tbody>{rows.slice(0, drawn).map((row, idx) => <tr key={String(row.id ?? idx)}>
+    {columns.map((col) => <td key={col} className="mono text-xs">{formatCell(row[col])}</td>)}
+  </tr>)}</tbody>;
+});
+
 function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === false) return "—";
   if (value === true) return "✓";
@@ -101,7 +111,7 @@ function saveLastEnv(viewId: string, envId: string) {
 const modelCache = new Map<string, string[]>();
 const fieldCache = new Map<string, string[]>();
 
-export default function ViewsPage({ envs, openInShell, initialDraft, onDraftConsumed }: { envs: Environment[]; openInShell?: (env: string, command: string) => void; initialDraft?: SavedViewDraft | null; onDraftConsumed?: () => void }) {
+function ViewsPage({ envs, openInShell, initialDraft, onDraftConsumed }: { envs: Environment[]; openInShell?: (env: string, command: string) => void; initialDraft?: SavedViewDraft | null; onDraftConsumed?: () => void }) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.views.listWidth");
   const [views, setViews] = useState<SavedView[] | null>(null);
@@ -135,12 +145,15 @@ export default function ViewsPage({ envs, openInShell, initialDraft, onDraftCons
   }, (reason) => setError(normalizeAppError(reason)));
 
   useEffect(() => { void load(); }, []);
+  useOnShow(() => { void load(); });
+  const pageVisible = usePageVisible();
   useEffect(() => {
     const stop = listen("views-changed", () => { void load(); });
     return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
   }, []);
 
   useEffect(() => {
+    if (!pageVisible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || modalOpen()) return;
       const command = event.ctrlKey || event.metaKey;
@@ -156,7 +169,7 @@ export default function ViewsPage({ envs, openInShell, initialDraft, onDraftCons
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [pageVisible]);
 
   const visible = useMemo(() => {
     const list = views ?? [];
@@ -231,14 +244,11 @@ export default function ViewsPage({ envs, openInShell, initialDraft, onDraftCons
     }
   }
 
-  async function exportResult(format: "csv" | "csv-excel" | "json") {
+  async function exportResult(format: ExportFormat) {
     if (!result || !selected) return;
     const table = { ...rowsTable(result.rows), model: selected.model };
-    const ext = format === "json" ? "json" : "csv";
-    const content = format === "csv" ? toCsv(table) : format === "csv-excel" ? toExcelCsv(table) : toJson(table);
-    const name = exportName(table, ext);
     try {
-      const savedPath = await ipc.shellExport(name, content);
+      const savedPath = await saveTable(table, format);
       setExportNote(t("views.exported", { path: savedPath }));
     } catch (reason) {
       setRunError(normalizeAppError(reason));
@@ -284,7 +294,7 @@ export default function ViewsPage({ envs, openInShell, initialDraft, onDraftCons
           const sched = view.schedule;
           const active = !!sched?.enabled;
           const hasAlert = active && sched!.last_runs.some((r) => r.triggered || r.error);
-          return <li key={view.id} role="option" aria-selected={!editing && view.id === selected?.id} tabIndex={view.id === selected?.id ? 0 : -1} onClick={() => { setEditing(null); setSelectedId(view.id); }}>
+          return <li key={view.id} role="option" className="cv-row" aria-selected={!editing && view.id === selected?.id} tabIndex={view.id === selected?.id ? 0 : -1} onClick={() => { setEditing(null); setSelectedId(view.id); }}>
             <span className={envListText}>
               <span className="flex items-center gap-1.5 min-w-0">
                 <strong className="truncate">{view.name}</strong>
@@ -402,9 +412,7 @@ export default function ViewsPage({ envs, openInShell, initialDraft, onDraftCons
             : <div className={cx(valuesTables, "overflow-x-auto")}>
               <table className={valuesTable}>
                 <thead><tr>{resultColumns.map((col) => <th key={col} scope="col" className="mono">{col}</th>)}</tr></thead>
-                <tbody>{result.rows.map((row, idx) => <tr key={String(row.id ?? idx)}>
-                  {resultColumns.map((col) => <td key={col} className="mono text-xs">{formatCell(row[col])}</td>)}
-                </tr>)}</tbody>
+                <ResultBody key={result.at} rows={result.rows} columns={resultColumns} />
               </table>
             </div>}
         </section>}
@@ -712,3 +720,5 @@ function ViewForm({ initial, envs, envId, onCancel, onSaved }: {
     </footer>
   </form>;
 }
+
+export default memo(ViewsPage);

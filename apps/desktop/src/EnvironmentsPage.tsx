@@ -1,7 +1,7 @@
 import PanelTitle, { chevron, panelToggle, useCollapsed } from "./PanelTitle";
 import SettingsTable from "./SettingsTable";
 import RulesPanel from "./RulesPanel";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ipc, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type ProxiesView, type Stage, type WriteMode } from "./ipc";
 import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -14,8 +14,9 @@ import { ModeSelect, modeIcons, modeLabels, modeShortLabels, modeTone } from "./
 import { StageBadge, StagePicker, stageShortLabel, stageTone } from "./StageBadge";
 import Select from "./Select";
 import EnvironmentActivity, { ROOM_FOR_ACTIVITY, useWiderThan } from "./EnvironmentActivity";
-import { HealthChip, HealthDot, checkHealth, connectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
+import { HealthChip, HealthDot, checkHealth, hasConnectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
 import { formatRemaining, useNow } from "./time";
+import { usePageVisible } from "./pageVisibility";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { formatDateTime } from "./i18n/format";
@@ -43,7 +44,7 @@ function readPinned(): string[] {
   } catch { return []; }
 }
 
-export default function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -138,7 +139,7 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
       .filter((env) => !modeFilter.length || modeFilter.includes(env.write_mode))
       .filter((env) => !stageFilter.length || (!!env.stage && stageFilter.includes(env.stage)))
       .filter((env) => activeTags.every((tag) => env.tags.some((other) => sameTag(other, tag))))
-      .filter((env) => !problemFilter || connectionProblem(env))
+      .filter((env) => !problemFilter || hasConnectionProblem(env))
       .filter((env) => !q || [env.name, env.url, env.database, env.login, env.project ?? "", env.stage ?? "", ...env.tags].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => a.name.localeCompare(b.name));
     // healthVersion: results arriving re-filter the list.
@@ -200,7 +201,7 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
     };
     setCreating(true);
   }
-  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} aria-selected={!creating && env.id === selected?.id}
+  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} className="cv-row" aria-selected={!creating && env.id === selected?.id}
     // One tab stop; arrows move within the list.
     tabIndex={env.id === selected?.id || (env.id === shown[0]?.id && !shown.some((v) => v.id === selected?.id)) ? 0 : -1}
     onClick={() => select(env.id)}
@@ -226,7 +227,9 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
   </li>;
 
   // Ctrl+F or / focuses the search; Ctrl+N starts a new environment.
+  const pageVisible = usePageVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || modalOpen()) return;
       // Shift is allowed alone: "/" needs it on layouts such as Spanish (Shift+7).
@@ -246,7 +249,7 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, creating, setCreating]);
+  }, [pageVisible, busy, creating, setCreating]);
 
   if (envs.length === 0 && !creating) return <div className={empty}>
     <span className={emptyIcon()}><Icon name="server" /></span>
@@ -282,7 +285,7 @@ export default function EnvironmentsPage({ envs, pending = [], focusId, openWrit
               else if (e.key === "Backspace" && !filter && (modeFilter.length || stageFilter.length || activeTags.length)) { if (modeFilter.length) setModeFilter(modeFilter.slice(0, -1)); else if (stageFilter.length) setStageFilter(stageFilter.slice(0, -1)); else setTagFilter(activeTags.slice(0, -1)); }
             } }} />
           <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter}
-            problems={problemFilter} setProblems={setProblemFilter} problemCount={envs.filter(connectionProblem).length} />
+            problems={problemFilter} setProblems={setProblemFilter} problemCount={envs.filter(hasConnectionProblem).length} />
           {envs.length > 1 && <GroupByButton value={groupBy} onChange={changeGroupBy} />}
           {openWritesCount > 0 && <OpenWritesButton envs={openWriteEnvs} select={select} close={closeOpenWrites && !busy ? () => setConfirmCloseWrites(true) : undefined} />}
           <Button size="sm" iconOnly className="flex-none" disabled={rechecking} onClick={() => void recheckAll()} aria-label={t("environments.checkAll")} data-tip={t("environments.checkAll")}><Icon name="refresh" className={rechecking ? "animate-spin" : undefined} /></Button>
@@ -762,3 +765,5 @@ function ConnectionPanel({ env, busy, pendingCount, update }: { env: Environment
     </fieldset>}
   </form>;
 }
+
+export default memo(EnvironmentsPage);

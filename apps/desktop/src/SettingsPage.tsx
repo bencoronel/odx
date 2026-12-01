@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { memo, useEffect, useState, type ChangeEvent } from "react";
 import SettingsTable from "./SettingsTable";
 import ProxyPanel from "./ProxyPanel";
 import PasswordPage from "./PasswordPage";
@@ -16,6 +16,7 @@ import { formatNumber } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { usePreventUnload, type Theme } from "./windowState";
 import { loadEnvironmentDefaults, saveEnvironmentDefaults, type EnvironmentDefaults, type FormDraft } from "./EnvironmentForm";
+import { SHELL_FONT, clampShellFont, readShellFont, writeShellFont } from "./prefs";
 import { Banner, Button, PanelHeader, Props, Segment, Segmented, panel, panelBody, settingRow } from "./ui";
 
 
@@ -28,31 +29,27 @@ function ThemeSelector({ theme, change }: { theme: Theme; change: (theme: Theme)
   </Segmented>;
 }
 
-const SHELL_FONT_KEY = "odx.shell.fontSize";
-function readShellFont(): number {
-  try { const n = Number(localStorage.getItem(SHELL_FONT_KEY)); return n >= 10 && n <= 24 ? n : 12; } catch { return 12; }
-}
 function TerminalFontRow() {
   const { t } = useTranslation();
   const [size, setSize] = useState(readShellFont);
   const update = (next: number) => {
-    const clamped = Math.min(24, Math.max(10, next));
+    const clamped = clampShellFont(next);
     setSize(clamped);
-    try { localStorage.setItem(SHELL_FONT_KEY, String(clamped)); } catch { /* Optional preference. */ }
+    writeShellFont(clamped);
     window.dispatchEvent(new CustomEvent("odx:shell-font", { detail: clamped }));
   };
   return <div className={settingRow}>
     <strong>{t("settingsPage.terminalFontSize")}</strong>
     <span className="inline-flex items-center gap-1.5">
-      <Button size="sm" iconOnly disabled={size <= 10} aria-label={t("settingsPage.decreaseFontSize")} onClick={() => update(size - 1)}>−</Button>
+      <Button size="sm" iconOnly disabled={size <= SHELL_FONT.min} aria-label={t("settingsPage.decreaseFontSize")} onClick={() => update(size - 1)}>−</Button>
       <span className="min-w-[44px] text-center font-mono text-sm tabular-nums">{size} px</span>
-      <Button size="sm" iconOnly disabled={size >= 24} aria-label={t("settingsPage.increaseFontSize")} onClick={() => update(size + 1)}>+</Button>
-      {size !== 12 && <Button size="sm" variant="ghost" onClick={() => update(12)}>{t("settingsPage.resetFontSize")}</Button>}
+      <Button size="sm" iconOnly disabled={size >= SHELL_FONT.max} aria-label={t("settingsPage.increaseFontSize")} onClick={() => update(size + 1)}>+</Button>
+      {size !== SHELL_FONT.default && <Button size="sm" variant="ghost" onClick={() => update(SHELL_FONT.default)}>{t("settingsPage.resetFontSize")}</Button>}
     </span>
   </div>;
 }
 
-export default function SettingsPage({ theme, setTheme, busy, pendingCount, onContextSaved, onHeadersSaved, onConfigureEnvironment, lock, changePassword }: {
+function SettingsPage({ theme, setTheme, busy, pendingCount, onContextSaved, onHeadersSaved, onConfigureEnvironment, lock, changePassword }: {
   theme: Theme;
   setTheme: (theme: Theme) => void;
   busy: boolean;
@@ -273,3 +270,5 @@ function FixedLimits() {
     </div>}
   </section>;
 }
+
+export default memo(SettingsPage);

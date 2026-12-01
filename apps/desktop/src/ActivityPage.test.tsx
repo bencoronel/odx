@@ -11,7 +11,7 @@ beforeEach(() => { vi.spyOn(ipc, "activityDetail").mockResolvedValue(null); });
 const event = (request_id: string, write = false): ActivityEvent => ({
   request_id, at: "2026-10-16T10:00:00Z", environment_id: "env", environment_name: "A",
   operation: `${write ? "write" : "read"}:${request_id}`, outcome: "succeeded", write,
-});
+} as ActivityEvent);
 /** The core sends details only for the opened request; fixtures keep them on the event. */
 type Fixture = ActivityEvent & { details?: AuditDetails | null };
 const detailsOf = (...events: Fixture[]) =>
@@ -98,7 +98,7 @@ it("sends the trimmed search text and shows the matching rows, or an empty state
 });
 
 it("shows only the redacted request kept by the core and asks for nothing else", async () => {
-  const redacted = { ...event("res.partner", true), details: { request: { text: '{"values":{"password":"[redacted]"}}', truncated: true }, error: null, response: null, duration_ms: 3 }, outcome: "failed" };
+  const redacted = { ...event("res.partner", true), details: { request: { text: '{"values":{"password":"[redacted]"}}', truncated: true }, error: null, response: null, duration_ms: 3 }, outcome: "failed" as const };
   const calls = vi.spyOn(ipc, "activity").mockResolvedValue({ events: [redacted], next_cursor: null });
   detailsOf(redacted);
   render(<ActivityPage envs={[]} refreshKey={0} />);
@@ -188,14 +188,15 @@ it("keeps loaded pages when the app refreshes and stops offering more past the r
   const { rerender } = render(<ActivityPage envs={[]} refreshKey={1} />);
   await screen.findAllByText("m0");
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-  await screen.findByText("m999");
+  // Long lists fill in a screenful at a time.
+  await screen.findByText("m999", {}, { timeout: 10_000 });
   rerender(<ActivityPage envs={[]} refreshKey={2} />);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.getByText("m999")).toBeTruthy();
   expect(calls).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   expect(screen.getByText(/latest 1,?000 records/)).toBeTruthy();
-});
+}, 15_000);
 
 it("reloads the first page when the app refreshes and no extra page is shown", async () => {
   const calls = fakeCore(rows);

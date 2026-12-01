@@ -8,6 +8,7 @@ import { modeTone } from "./ModeSelect";
 import { StageBadge } from "./StageBadge";
 import { hostOf } from "./hosts";
 import { modalOpen } from "./modal";
+import { useFillIn } from "./fillIn";
 import { dialogContent, dialogOverlay } from "./ConfirmDialog";
 import { Button, cx, searchIcon, selectOption, tones } from "./ui";
 
@@ -15,6 +16,9 @@ type Group = "pages" | "environments" | "actions";
 /** `env` rows show the server and offer the Terminal as a second action (Ctrl+Enter). */
 type Action = { id: string; group: Group; label: string; icon: IconName; hint?: string; keywords?: string; env?: Environment; run: () => void; alt?: () => void };
 const groups: Group[] = ["pages", "environments", "actions"];
+/** Rows drawn at first and per step: with hundreds of environments the palette opens at once and fills in behind. */
+const FIRST_ROWS = 40;
+const ROWS_STEP = 100;
 
 /** Ctrl+K anywhere while unlocked; the Terminal binds no Ctrl+K, so it wins there too. Confirmation dialogs keep the keyboard. */
 export default function CommandPalette({ open, setOpen, envs, setPage, showEnvironment, openShell, lock, newEnvironment, toggleTheme, themeIsDark }: {
@@ -60,6 +64,10 @@ export default function CommandPalette({ open, setOpen, envs, setPage, showEnvir
   const order = words.length ? ["environments", "pages", "actions"] : groups;
   const shown = order.flatMap((group) => matching.filter((action) => action.group === group));
   const active = shown[Math.min(index, shown.length - 1)];
+  const [limit, setLimit] = useFillIn(open ? shown.length : 0, FIRST_ROWS, ROWS_STEP);
+  useEffect(() => setLimit(FIRST_ROWS), [open, query, setLimit]);
+  // The active row is always drawn, so keys reach the end of a list that is still filling in.
+  const drawn = shown.slice(0, Math.max(limit, Math.min(index, shown.length - 1) + 1));
   useEffect(() => { if (active) document.getElementById(`palette-${active.id}`)?.scrollIntoView?.({ block: "nearest" }); }, [active]);
 
   const choose = (action: Action, alt = false) => { setOpen(false); (alt && action.alt ? action.alt : action.run)(); };
@@ -83,7 +91,7 @@ export default function CommandPalette({ open, setOpen, envs, setPage, showEnvir
             placeholder={t("palette.placeholder")} value={query} onChange={(event) => { setQuery(event.target.value); setIndex(0); }} onKeyDown={onKeyDown} />
         </label>
         <ul id="palette-list" className="grid gap-px max-h-[min(360px,60dvh)] overflow-auto" role="listbox" aria-label={t("palette.results")}>
-          {shown.map((action, i) => <PaletteRow key={action.id} action={action} active={action === active}
+          {drawn.map((action, i) => <PaletteRow key={action.id} action={action} active={action === active}
             heading={shown[i - 1]?.group !== action.group ? t(`palette.groups.${action.group}`) : undefined}
             hover={() => setIndex(i)} choose={(alt) => choose(action, alt)} />)}
           {!shown.length && <li className="text-fg-3 text-sm px-2 py-1.5" role="presentation">{t("palette.empty")}</li>}
@@ -104,7 +112,7 @@ function PaletteRow({ action, active, heading, hover, choose }: { action: Action
   return <>
     {heading && <li className="px-2 pt-2 pb-[3px] first:pt-0.5 text-fg-3 text-2xs font-semibold tracking-[.06em] uppercase" role="presentation">{heading}</li>}
     <li id={`palette-${action.id}`} role="option" aria-selected={active} aria-label={action.label}
-      className={cx(selectOption(active), "group gap-2 min-h-8! pt-[5px] pb-[5px]")} onMouseMove={hover} onClick={() => choose(false)}>
+      className={cx(selectOption(active), "cv-row group gap-2 min-h-8! pt-[5px] pb-[5px]")} onMouseMove={hover} onClick={() => choose(false)}>
       {env
         ? <span className="relative inline-grid place-items-center flex-none"><Icon name="server" /><span className={cx("size-[7px] rounded-full bg-tone flex-none absolute -right-[3px] -bottom-[3px] shadow-[0_0_0_2px_var(--surface)]", tones[modeTone[env.write_mode]])} /></span>
         : <Icon name={action.icon} />}

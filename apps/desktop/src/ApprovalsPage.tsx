@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { Environment, Pending } from "./ipc";
 import { EnvIcon } from "./EnvIcon";
 import { StageBadge } from "./StageBadge";
@@ -8,14 +8,15 @@ import SearchField from "./SearchField";
 import { formatRemaining, relativeTime, useNow } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
-import { CallDetails, ValuesTable, methodTone, recordIds, writtenValues } from "./ApprovalDetails";
+import { CallDetails, ValuesTable, recordIds, writtenValues } from "./ApprovalDetails";
 import { shellCommand } from "./shell/commands";
 import CopyButton from "./CopyButton";
 import { RuleDialog, fromApproval } from "./RulesPanel";
 import { modalOpen } from "./modal";
-import { Banner, Button, Props, button, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, panel, searchIcon, searchInput, split, tones, valuesTable } from "./ui";
+import { usePageVisible } from "./pageVisibility";
+import { Banner, Button, Props, button, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodTone, panel, searchIcon, searchInput, split, tones, valuesTable } from "./ui";
 
-export default function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId }: {
+function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId }: {
   pending: Pending[];
   envs: Environment[];
   /** Ids whose decision is in flight; only those are locked. */
@@ -90,7 +91,9 @@ export default function ApprovalsPage({ pending, envs, deciding, decide, decideM
 
   // Ctrl+F or / filters; ↑/↓ or j/k selects (Shift extends), Space toggles, Ctrl+A selects all, Esc clears;
   // A approves, R rejects and Shift+R asks for a reason first. With several selected, A and R act on all of them.
+  const pageVisible = usePageVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || modalOpen()) return;
       const command = event.ctrlKey || event.metaKey;
@@ -136,7 +139,7 @@ export default function ApprovalsPage({ pending, envs, deciding, decide, decideM
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi]);
+  }, [pageVisible, visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi]);
   useEffect(() => {
     list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [selected?.id]);
@@ -179,7 +182,7 @@ export default function ApprovalsPage({ pending, envs, deciding, decide, decideM
           const tone = remaining <= 0 ? "danger" : remaining < 60_000 ? "warn" : methodTone(p.method);
           return <li key={p.id} role="option" aria-selected={marking ? picked.has(p.id) : p.id === item.id} tabIndex={p.id === item.id ? 0 : -1}
             aria-label={t("approvals.requestLabel", { method: p.method, model: p.model, environment: p.environment_name })}
-            className={`relative pl-3 before:absolute before:left-[3px] before:top-2 before:bottom-2 before:w-[3px] before:rounded-xs before:bg-tone before:content-[''] tone-${methodTone(p.method)}${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
+            className={`cv-row relative pl-3 before:absolute before:left-[3px] before:top-2 before:bottom-2 before:w-[3px] before:rounded-xs before:bg-tone before:content-[''] tone-${methodTone(p.method)}${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
             // WebKit also clicks a focused option on Space (detail 0); the key handler already marked it.
             onClick={(event) => { if (event.detail) choose(p.id, event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "single"); }}>
             <code className={method(methodTone(p.method))}>{p.method}</code>
@@ -314,3 +317,5 @@ function BatchDetail({ batch, deciding, now, decideMany, clear }: {
     </div>
   </div>;
 }
+
+export default memo(ApprovalsPage);

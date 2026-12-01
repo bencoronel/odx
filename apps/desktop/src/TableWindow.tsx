@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 import { CellActions, TableBlock } from "./TableBlock";
-import { cellText, exportName, rowsTable, toCsv, toExcelCsv, toJson, toMarkdown, toTsv, type Table } from "./table";
+import { cellText, exportFormats, rowsTable, saveTable, toJson, toMarkdown, toTsv, type ExportFormat, type Table } from "./table";
 import type { Field } from "./shell/complete";
 import { ipc } from "./ipc";
 import { TooltipLayer } from "./TooltipLayer";
@@ -21,11 +21,6 @@ type Payload = { table: Table; footer?: string; fields?: Field[]; title?: string
 // Taken once per window (the app hands each window its own table, once), outside React so StrictMode cannot ask twice.
 const taken = invoke<Payload | null>("table_window_take").catch(() => null);
 const copies = { TSV: toTsv, JSON: toJson, Markdown: toMarkdown };
-const saves = {
-  CSV: { ext: "csv", encode: toCsv },
-  "CSV (Excel ;)": { ext: "csv", encode: toExcelCsv },
-  JSON: { ext: "json", encode: toJson },
-} as const;
 /** Reads whose `fields` can grow by one column and run again as they were. */
 const FETCHABLE = ["search_read", "read"];
 
@@ -62,14 +57,19 @@ export default function TableWindow() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  if (payload === undefined) return null;
-  const q = query.trim().toLowerCase();
-  const shownColumns = data ? data.columns.flatMap((column, j) => hidden.includes(column) ? [] : [j]) : [];
-  const table = data && {
+  // Filtering is deferred: the box answers typing at once and the rows follow. Rows are projected once per column choice,
+  // so filtering reuses the same row arrays.
+  const q = useDeferredValue(query).trim().toLowerCase();
+  const projected = useMemo(() => {
+    if (!data) return null;
+    const shownColumns = data.columns.flatMap((column, j) => hidden.includes(column) ? [] : [j]);
+    return { columns: shownColumns.map((j) => data.columns[j]), rows: data.rows.map((row) => ({ row, shown: shownColumns.map((j) => row[j]) })) };
+  }, [data, hidden]);
+  const table = useMemo(() => data && projected && {
     ...data,
-    columns: shownColumns.map((j) => data.columns[j]),
-    rows: data.rows.filter((row) => !q || row.some((value) => cellText(value).toLowerCase().includes(q))).map((row) => shownColumns.map((j) => row[j])),
-  };
+    columns: projected.columns,
+    rows: projected.rows.filter(({ row }) => !q || row.some((value) => cellText(value).toLowerCase().includes(q))).map(({ shown }) => shown),
+  }, [data, projected, q]);
   const say = (text: string, error = false) => { setNote({ text, error }); setTimeout(() => setNote(null), 4000); };
   // A new column repeats the same read with that field added; the rows stay the ones shown.
   async function addColumn(name: string) {
@@ -83,6 +83,14 @@ export default function TableWindow() {
     } catch (reason) { say(formatAppError(normalizeAppError(reason) as ErrorState), true); }
   }
   const fetchable = !!data?.call && FETCHABLE.includes(data.call.method) && Array.isArray(data.call.kwargs.fields) && !!payload?.envId;
+  const cellActions = useMemo(() => ({ fields: () => payload?.fields }), [payload]);
+  // The table element is kept while only the filter box changes, so typing does not re-run the table's render.
+  const block = useMemo(() => table && data && payload ? <TableBlock table={table} expanded={expanded} onToggle={() => setExpanded(!expanded)} bare
+    headerEnd={<ColumnPicker columns={data.columns} hidden={hidden} fields={fetchable ? payload.fields ?? [] : []}
+      toggle={(name) => data.columns.includes(name) ? setHidden(hidden.includes(name) ? hidden.filter((c) => c !== name) : [...hidden, name]) : void addColumn(name)} />} /> : null,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [table, expanded, data, payload, hidden]);
+  if (payload === undefined) return null;
   return <div className={appWindow}>
     <TooltipLayer />
     <WindowTitleBar title={payload?.title} />
@@ -101,11 +109,9 @@ export default function TableWindow() {
         </span>
       </div>
       <div className="table-window relative flex flex-1 flex-col min-h-0 bg-surface-2 font-mono text-sm overflow-hidden cursor-text">
-        <CellActions.Provider value={{ fields: () => payload.fields }}>
+        <CellActions.Provider value={cellActions}>
           <div className="term-out relative flex flex-1 flex-col min-h-0 overflow-auto leading-[1.55] [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent]">
-            <TableBlock table={table} expanded={expanded} onToggle={() => setExpanded(!expanded)} bare
-              headerEnd={<ColumnPicker columns={data.columns} hidden={hidden} fields={fetchable ? payload.fields ?? [] : []}
-                toggle={(name) => data.columns.includes(name) ? setHidden(hidden.includes(name) ? hidden.filter((c) => c !== name) : [...hidden, name]) : void addColumn(name)} />} />
+            {block}
           </div>
         </CellActions.Provider>
       </div>
@@ -147,10 +153,10 @@ function Actions({ table, say }: { table: Table; say: (text: string, error?: boo
   const { t } = useTranslation();
   const copy = (format: keyof typeof copies) =>
     void navigator.clipboard.writeText(copies[format](table)).then(() => say(t("shell.copiedAs", { format })), () => undefined);
-  const save = (format: keyof typeof saves) => void ipc.shellExport(exportName(table, saves[format].ext), saves[format].encode(table))
+  const save = (format: ExportFormat) => void saveTable(table, format)
     .then((path) => say(t("shell.exported", { path })), (reason) => say(formatAppError(normalizeAppError(reason)), true));
   return <MoreMenu label={t("environments.moreActions")} items={[
     ...(Object.keys(copies) as (keyof typeof copies)[]).map((format) => ({ label: t("shell.copyAs", { format }), icon: "copy" as const, run: () => copy(format) })),
-    ...(Object.keys(saves) as (keyof typeof saves)[]).map((format) => ({ label: t("shell.saveAs", { format }), icon: "external" as const, run: () => save(format) })),
+    ...(Object.keys(exportFormats) as ExportFormat[]).map((format) => ({ label: t("shell.saveAs", { format: exportFormats[format].label }), icon: "external" as const, run: () => save(format) })),
   ]} />;
 }

@@ -300,3 +300,9 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 
 /* A user preference that overrides every animation and transition, utilities included. */
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* Off-screen list rows are neither laid out nor painted. The sizes are the row heights minus the 14px of vertical padding (the size is the content box), so the scrollbar stays put;
+   the focused row is exempt because paint containment would clip its focus ring. */
+.cv-row { content-visibility: auto; contain-intrinsic-size: 0 34.8px; contain-intrinsic-size: auto 0 auto 34.8px; }
+.activity-item { content-visibility: auto; contain-intrinsic-size: 0 20px; contain-intrinsic-size: auto 0 auto 20px; }
+:is(.cv-row, .activity-item):focus-visible { content-visibility: visible; }

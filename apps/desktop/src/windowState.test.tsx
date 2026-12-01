@@ -120,3 +120,22 @@ it("drops a restored snapshot if the vault locks before Shell mounts", async () 
   render(<Work />);
   expect((screen.getByLabelText("Draft") as HTMLInputElement).value).toBe("");
 });
+
+// Closing only hides the window; the backend asks for the snapshot after its hide delay (`desktop-suspend`).
+it("keeps the page alive until the backend asks to suspend, and snapshots then", async () => {
+  render(<Work />);
+  await waitFor(() => expect(events.has("desktop-suspend")).toBe(true));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(saves()).toHaveLength(0);
+  act(() => { events.get("desktop-suspend")!({ payload: 3 }); });
+  await waitFor(() => expect(saves()).toHaveLength(1));
+  expect(saves()[0][1]).toMatchObject({ ticket: 3 });
+});
+
+it("does not suspend when the window is shown again before the snapshot is sent", async () => {
+  render(<Work />);
+  await waitFor(() => expect(events.has("desktop-resume")).toBe(true));
+  act(() => { events.get("desktop-suspend")!({ payload: 4 }); events.get("desktop-resume")!({ payload: 0 }); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  expect(saves()).toHaveLength(0);
+});

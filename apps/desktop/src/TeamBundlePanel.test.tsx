@@ -22,7 +22,7 @@ beforeEach(() => {
     envFixture({ id: "e1", name: "Acme Pro", url: "https://erp.acme.es", database: "acme_prod", login: "secret-admin@acme.es", project: "Acme", stage: "pro", tags: ["erp"] }),
   ]);
   vi.mocked(ipc.views).mockResolvedValue([
-    { id: "v1", name: "Failed emails", description: "", model: "mail.mail", domain: [["state", "=", "exception"]], fields: ["id", "subject"], order: "date desc", limit: 50, schedule: null, created_at: "", updated_at: "" },
+    { id: "v1", name: "Failed emails", description: "", model: "mail.mail", domain: [["state", "=", "exception"]], fields: ["id", "subject"], order: "date desc", limit: 50, created_at: "", updated_at: "" },
   ]);
   vi.mocked(ipc.rules).mockResolvedValue([]);
   vi.mocked(ipc.tagColors).mockResolvedValue({ erp: "#14b8a6" });

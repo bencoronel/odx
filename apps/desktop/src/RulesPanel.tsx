@@ -38,7 +38,7 @@ export function fromRule(rule: Rule, environmentName: string): Initial {
   const regexFields = rule.field_selectors?.some((s) => s.kind === "regex") ?? false;
   return {
     target: { ...rule, environment_name: environmentName }, kind: rule.kind, id: rule.id,
-    fields: rule.field_selectors?.length ? rule.field_selectors.map((s) => s.kind === "regex" ? s.pattern : s.value).join(regexFields ? "\n" : ", ") : rule.fields?.join(", ") ?? "", values: JSON.stringify(rule.values ?? {}, null, 2),
+    fields: rule.field_selectors.map((s) => s.kind === "regex" ? s.pattern : s.value).join(regexFields ? "\n" : ", "), values: JSON.stringify(rule.values ?? {}, null, 2),
     selectors: rule.field_selectors?.length ? rule.field_selectors : undefined,
     maxRecords: rule.max_records, expiresAt: rule.expired ? null : rule.expires_at, expired: rule.expired,
     action: rule.action ?? "approve", scope: rule.scope?.kind ?? "environment", operations: rule.operations ?? ["write"], regexFields,
@@ -175,9 +175,7 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const [creating, setCreating] = useState(false);
   const newRule: Initial = { target: { environment_id: env?.id ?? "", environment_name: env?.name ?? "", model: "", method: "all", context: {} }, kind: "method", fields: "", values: "{}", maxRecords: 1, action: "block", scope: "global", operations: ["read"], regexFields: true, modelMode: "all", methodMode: "all", name: "" };
   const condition = (rule: Rule) => rule.kind === "fields"
-    ? (rule.field_selectors?.length
-      ? rule.field_selectors.map((s) => s.kind === "regex" ? `/${s.pattern}/` : s.value).join(", ")
-      : rule.fields?.join(", "))
+    ? rule.field_selectors.map((s) => s.kind === "regex" ? `/${s.pattern}/` : s.value).join(", ")
     : rule.kind === "values" ? <Json value={rule.values} /> : t("rules.kinds.method");
   const title = (rule: Rule) => {
     if (rule.name) return rule.name;

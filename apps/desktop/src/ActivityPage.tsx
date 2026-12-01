@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import CopyButton from "./CopyButton";
 import { jsonNodes, jsonTextNodes } from "./json";
-import { exportName, rowsTable, toCsv, toExcelCsv, toJson } from "./table";
+import { rowsTable, saveTable, type ExportFormat } from "./table";
 import { ipc, type AuditDetails, type AuditPayload, type ActivityCursor, type ActivityEvent, type ActivityFilter, type ActivityPage as Page, type Environment, type Client, type Stage } from "./ipc";
 import { Icon } from "./Icon";
 import SearchField from "./SearchField";
@@ -13,9 +13,11 @@ import { formatDateTime } from "./i18n/format";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { isRecord, shellCommand } from "./shell/commands";
 import { relativeTime, useNow } from "./time";
+import { usePageVisible, useOnShow } from "./pageVisibility";
+import { useFillIn } from "./fillIn";
 import { useDismiss } from "./ContextMenu";
 import { modalOpen } from "./modal";
-import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, envListText, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, outcomes, split } from "./ui";
+import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, envListText, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, outcomes, split } from "./ui";
 
 /** Ten core pages; past this, narrow the filters instead of growing an unvirtualized list. */
 const MAX_EVENTS = 1000;
@@ -89,7 +91,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
   return <section className={cx(detailClass, "max-w-[1040px]!")} aria-label={t("activity.detailsFor", { operation: event.operation })}>
     <header className={detailHeader}>
       <div className="min-w-0 flex-[1_1_220px]">
-        <h2 className="flex items-center gap-2 min-w-0"><code className={method(event.write ? "warn" : "info")}>{name}</code>{model && <span className="mono truncate">{model}</span>}</h2>
+        <h2 className="flex items-center gap-2 min-w-0"><code className={method(methodTone(name, event.write))}>{name}</code>{model && <span className="mono truncate">{model}</span>}</h2>
         <p className="mt-px mb-0.5 flex flex-wrap items-center gap-1.5 text-fg-3 text-sm">
           {event.environment_name
             ? <button type="button" className={cx(CELL_LINK, "inline-flex items-center gap-1.5")} data-tip={t("activity.filterBy", { name: event.environment_name })} onClick={() => filterBy({ environment_id: event.environment_id })}><StageBadge stage={stage} compact /><span>{event.environment_name}</span></button>
@@ -179,7 +181,34 @@ function Filters({ envs, clients, filter, change }: { envs: Environment[]; clien
   </div>;
 }
 
-export default function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
+/** One list row. Memoized: typing in the search box or moving the selection re-renders two rows, not thousands. */
+const ActivityRow = memo(function ActivityRow({ event, index, day, selected, stage, now, select }: {
+  event: ActivityEvent; index: number; day: boolean; selected: boolean; stage: Stage | null | undefined; now: number; select: (key: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { method: name, model } = parts(event.operation);
+  const outcome = outcomes[event.outcome] ?? { label: event.outcome, tone: "neutral" };
+  const at = new Date(event.at);
+  const today = sameDay(at, new Date(now));
+  const yesterday = sameDay(at, new Date(now - 86_400_000));
+  return <>
+    {day && <li role="presentation" className="sticky -top-1 z-1 block px-2 pt-2 pb-1 rounded-none bg-bg text-fg-3 text-xs font-semibold cursor-default">{today ? t("activity.today") : yesterday ? t("activity.yesterday") : formatDateTime(at, { day: "numeric", month: "short", year: at.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" })}</li>}
+    <li role="option" data-index={index} aria-selected={selected} tabIndex={selected ? 0 : -1} className="activity-item" onClick={() => select(keyOf(event, index))}>
+      <code className={cx(method(methodTone(name, event.write)), methodColumn)} data-tip={name}><span>{name}</span></code>
+      <span className={envListText}>
+        <strong className="mono">{model}</strong>
+        <small className="flex items-center gap-1"><StageBadge stage={stage} compact /><span className="truncate">{event.environment_name ?? t("activity.deleted")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>
+      </span>
+      <span className="inline-flex flex-none items-center gap-1.5 ml-auto text-fg-3 text-xs tabular-nums">
+        <StatusDot tone={outcome.tone} data-tip={outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label} />
+        {/* Today reads best as elapsed time; older days already have their header. */}
+        <time dateTime={event.at} data-tip={formatDateTime(at, { dateStyle: "medium", timeStyle: "medium" })}>{today ? relativeTime(event.at, now) : formatDateTime(at, { hour: "2-digit", minute: "2-digit" })}</time>
+      </span>
+    </li>
+  </>;
+});
+
+function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   envs: Environment[];
   refreshKey: number;
   /** Start filtered to this environment, e.g. from its recent activity. */
@@ -207,7 +236,9 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
   const search = useRef<HTMLInputElement>(null);
   const extra = useRef(false); // Disable automatic refresh after loading more pages.
   // Ctrl+F or / focuses the search box, matching Environments and Approvals.
+  const pageVisible = usePageVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || modalOpen()) return;
       const command = event.ctrlKey || event.metaKey;
@@ -223,7 +254,7 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [pageVisible]);
   // Discard responses requested with an earlier filter.
   const generation = useRef(0);
   const now = useNow(events.length > 0, 30_000);
@@ -235,14 +266,17 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
 
   useEffect(() => { ipc.clients().then((all) => setClients(all.filter((client) => !client.revoked)), () => undefined); }, []);
 
-  const show = (page: Page) => { setEvents(page.events); setNext(page.next_cursor ?? null); setIncoming(null); setLoaded(true); };
+  // A refresh that brings the same events keeps the objects already shown, so their rows do not re-render.
+  const show = (page: Page) => { setEvents((shown) => page.events.map((event, i) => shown[i] && JSON.stringify(shown[i]) === JSON.stringify(event) ? shown[i] : event)); setNext(page.next_cursor ?? null); setIncoming(null); setLoaded(true); };
 
   // Refresh the first page silently every 5 s.
   const [tick, setTick] = useState(0);
   useEffect(() => {
+    if (!pageVisible) return;
     const timer = window.setInterval(() => { if (!extra.current && document.visibilityState === "visible") setTick((n) => n + 1); }, 5000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [pageVisible]);
+  useOnShow(() => { if (!extra.current) setTick((n) => n + 1); });
   useEffect(() => {
     if (!tick) return;
     const current = generation.current;
@@ -285,7 +319,12 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
   const keys = events.map(keyOf);
   const envStage = useMemo(() => new Map(envs.map((env) => [env.id, env.stage ?? null])), [envs]);
   const visibleEvents = useMemo(() => filter.stage ? events.filter((event) => envStage.get(event.environment_id) === filter.stage) : events, [events, filter.stage, envStage]);
-  const visibleKeys = visibleEvents.map(keyOf);
+  // Long lists are drawn a screenful at a time and fill in behind; a new filter starts from the top again.
+  const [drawn, setDrawn] = useFillIn(visibleEvents.length, 100, 200);
+  useEffect(() => setDrawn(100), [filter, reload, setDrawn]);
+  const visibleKeys = useMemo(() => visibleEvents.map(keyOf), [visibleEvents]);
+  // Where a new day starts: a header row.
+  const days = useMemo(() => visibleEvents.map((event, i) => i === 0 || !sameDay(new Date(event.at), new Date(visibleEvents[i - 1].at))), [visibleEvents]);
   const shownKeys = new Set(keys);
   const fresh = incoming ? incoming.events.filter((event, i) => !shownKeys.has(keyOf(event, i))).length : 0;
   const selectedIndex = Math.max(0, visibleKeys.indexOf(selectedKey ?? ""));
@@ -306,7 +345,7 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
   ].filter(Boolean);
   const select = (index: number) => { const key = visibleKeys[index]; if (key) setSelectedKey(key); };
 
-  async function exportActivity(format: "csv" | "csv-excel" | "json") {
+  async function exportActivity(format: ExportFormat) {
     if (!visibleEvents.length) return;
     const rows = visibleEvents.map((ev) => ({
       at: ev.at,
@@ -318,10 +357,8 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
       outcome: ev.outcome,
     }));
     const table = { ...rowsTable(rows), model: "activity" };
-    const ext = format === "json" ? "json" : "csv";
-    const content = format === "csv" ? toCsv(table) : format === "csv-excel" ? toExcelCsv(table) : toJson(table);
     try {
-      const path = await ipc.shellExport(exportName(table, ext), content);
+      const path = await saveTable(table, format);
       setExportNote(t("shell.exported", { path }));
       setTimeout(() => setExportNote(""), 5000);
     } catch (reason) {
@@ -363,30 +400,7 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
           select(to);
           e.currentTarget.querySelector<HTMLElement>(`[data-index="${to}"]`)?.focus();
         }}>
-        {visibleEvents.map((event, index) => {
-          const { method: name, model } = parts(event.operation);
-          const outcome = outcomes[event.outcome] ?? { label: event.outcome, tone: "neutral" };
-          const at = new Date(event.at);
-          const day = index === 0 || !sameDay(at, new Date(visibleEvents[index - 1].at));
-          const today = sameDay(at, new Date(now));
-          const yesterday = sameDay(at, new Date(now - 86_400_000));
-          const st = envStage.get(event.environment_id);
-          return <Fragment key={visibleKeys[index]}>
-            {day && <li role="presentation" className="sticky -top-1 z-1 block px-2 pt-2 pb-1 rounded-none bg-bg text-fg-3 text-xs font-semibold cursor-default">{today ? t("activity.today") : yesterday ? t("activity.yesterday") : formatDateTime(at, { day: "numeric", month: "short", year: at.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" })}</li>}
-            <li role="option" data-index={index} aria-selected={index === selectedIndex} tabIndex={index === selectedIndex ? 0 : -1} className="activity-item" onClick={() => select(index)}>
-              <code className={cx(method(event.write ? "warn" : "info"), methodColumn)} data-tip={name}><span>{name}</span></code>
-              <span className={envListText}>
-                <strong className="mono">{model}</strong>
-                <small className="flex items-center gap-1"><StageBadge stage={st} compact /><span className="truncate">{event.environment_name ?? t("activity.deleted")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>
-              </span>
-              <span className="inline-flex flex-none items-center gap-1.5 ml-auto text-fg-3 text-xs tabular-nums">
-                <StatusDot tone={outcome.tone} data-tip={outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label} />
-                {/* Today reads best as elapsed time; older days already have their header. */}
-                <time dateTime={event.at} data-tip={formatDateTime(at, { dateStyle: "medium", timeStyle: "medium" })}>{today ? relativeTime(event.at, now) : formatDateTime(at, { hour: "2-digit", minute: "2-digit" })}</time>
-              </span>
-            </li>
-          </Fragment>;
-        })}
+        {visibleEvents.slice(0, Math.max(drawn, selectedIndex + 2)).map((event, index) => <ActivityRow key={visibleKeys[index]} event={event} index={index} day={days[index]} selected={index === selectedIndex} stage={envStage.get(event.environment_id)} now={now} select={setSelectedKey} />)}
         {visibleEvents.length === 0 && <li className={listEmpty}>
           <span className={listEmptyIcon}><Icon name="search" /></span>
           <strong>{t("activity.noMatches")}</strong>
@@ -401,3 +415,5 @@ export default function ActivityPage({ envs, refreshKey, openInShell, initialEnv
     </section>
   </div>;
 }
+
+export default memo(ActivityPage);

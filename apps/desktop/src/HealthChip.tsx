@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ipc, type Environment, type Health } from "./ipc";
 import { Icon } from "./Icon";
 import { useTranslation } from "react-i18next";
@@ -21,20 +21,20 @@ const keyOf = (env: Environment) => `${env.id}|${env.url}|${env.database}|${env.
 const notify = () => listeners.forEach((l) => l());
 
 /** The last check failed: Odoo unreachable, credential rejected or the check itself errored. Unchecked is not a problem. */
-export function connectionProblem(env: Environment): boolean {
+export function hasConnectionProblem(env: Environment): boolean {
   const entry = cache.get(keyOf(env));
   return !!entry && !entry.checking && (entry.report ? entry.report.status !== "ok" : !!entry.error);
 }
 
-/** Re-render when any health result changes, for lists filtered by connection state. */
+/** Re-render when the number of connection problems changes (lists filtered by connection state), not on every result:
+ * hundreds of environments report one by one and each would re-filter the whole list. */
 export function useHealthChanges(): number {
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    const update = () => setVersion((n) => n + 1);
-    listeners.add(update);
-    return () => { listeners.delete(update); };
-  }, []);
-  return version;
+  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, problemCount);
+}
+function problemCount(): number {
+  let count = 0;
+  for (const entry of cache.values()) if (!entry.checking && (entry.report ? entry.report.status !== "ok" : !!entry.error)) count++;
+  return count;
 }
 
 /** Invalidate health results after connection changes. */
