@@ -5,7 +5,7 @@ use tauri::State;
 use zeroize::Zeroizing;
 
 pub use crate::error::AppError;
-use crate::files::{MAX_EXPORT, RecordRef, downloads_dir, export_name, write_new, xdg_open};
+use crate::files::{MAX_EXPORT, RecordRef, downloads_dir, export_name_with, write_new, xdg_open};
 
 type Services<'a> = State<'a, Arc<crate::services::Services>>;
 
@@ -134,6 +134,27 @@ pub async fn environment_open_url(
     let record = record.as_ref().map(|r| (r.model.as_str(), r.id));
     xdg_open(&core.web_url(&id, record).await?)
 }
+/// Open a web link from dashboard content in the system browser; only plain http(s) URLs pass.
+#[tauri::command]
+pub fn open_external(url: String) -> Result<(), AppError> {
+    let lower = url.to_ascii_lowercase();
+    let web = lower.starts_with("https://") || lower.starts_with("http://");
+    if !web || url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(AppError::new("app.invalid_input"));
+    }
+    xdg_open(&url)
+}
+/// Keeps an artifact document for its frame; the frame loads it from the `odx-artifact:` scheme.
+#[tauri::command]
+pub fn artifact_document(
+    html: String,
+    docs: State<'_, crate::artifact_docs::ArtifactDocs>,
+) -> Result<String, AppError> {
+    if html.len() > crate::artifact_docs::MAX_DOC_BYTES {
+        return Err(AppError::new("app.invalid_input"));
+    }
+    Ok(docs.put(html))
+}
 /// Release page for installs the updater cannot replace (.deb, .rpm, development builds).
 #[tauri::command]
 pub fn updates_open_releases() -> Result<(), AppError> {
@@ -142,7 +163,9 @@ pub fn updates_open_releases() -> Result<(), AppError> {
 /// Save shell output to the downloads folder without overwriting; returns the path.
 #[tauri::command]
 pub async fn shell_export(name: String, content: String) -> Result<String, AppError> {
-    let (stem, ext) = export_name(&name).ok_or_else(|| AppError::new("app.invalid_input"))?;
+    // The desktop also saves artifact snapshots as HTML.
+    let (stem, ext) = export_name_with(&name, &["csv", "json", "html"])
+        .ok_or_else(|| AppError::new("app.invalid_input"))?;
     if content.len() > MAX_EXPORT {
         return Err(AppError::new("app.invalid_input"));
     }
@@ -351,6 +374,87 @@ pub async fn view_run(
     core: State<'_, Arc<Core>>,
 ) -> Result<odx_core::ViewRunResult, AppError> {
     core.run_view(&id, &environment_id)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn dashboards_list(
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::Dashboard>, AppError> {
+    core.dashboards().await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn dashboard_save(
+    draft: odx_core::DashboardDraft,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Dashboard, AppError> {
+    core.save_dashboard(draft).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn dashboard_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
+    core.delete_dashboard(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn dashboard_run(
+    id: String,
+    params: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::DashboardRunResult, AppError> {
+    core.run_dashboard(&id, &params.unwrap_or_default())
+        .await
+        .map_err(AppError::from)
+}
+/// Versions of a dashboard an agent replaced, newest first.
+#[tauri::command]
+pub async fn dashboard_revisions(
+    id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::DashboardRevision>, AppError> {
+    core.dashboard_revisions(&id).await.map_err(AppError::from)
+}
+/// Puts a kept version back; the current one is kept in its place.
+#[tauri::command]
+pub async fn dashboard_restore_revision(
+    id: String,
+    replaced_at: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Dashboard, AppError> {
+    core.restore_dashboard_revision(&id, &replaced_at)
+        .await
+        .map_err(AppError::from)
+}
+/// Records a dashboard's record parameter can take, searched by name (read-only).
+#[tauri::command]
+pub async fn dashboard_param_options(
+    id: String,
+    param_id: String,
+    query: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::ParamOption>, AppError> {
+    core.param_options(&id, &param_id, &query)
+        .await
+        .map_err(AppError::from)
+}
+/// A read-only query an Artifact widget makes while it runs; the core checks the widget's models.
+#[tauri::command]
+pub async fn dashboard_artifact_query(
+    id: String,
+    widget_id: String,
+    query: odx_core::ArtifactQuery,
+    core: State<'_, Arc<Core>>,
+) -> Result<serde_json::Value, AppError> {
+    core.artifact_query(&id, &widget_id, query)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn dashboard_run_widget(
+    id: String,
+    widget_id: String,
+    params: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::WidgetRunResult, AppError> {
+    core.run_dashboard_widget(&id, &widget_id, &params.unwrap_or_default())
         .await
         .map_err(AppError::from)
 }

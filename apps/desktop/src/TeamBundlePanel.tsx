@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ipc, type RuleDraft, type SavedViewDraft, type Stage } from "./ipc";
+import { ipc, type Dashboard, type DashboardDraft, type DashboardWidget, type RuleDraft, type SavedViewDraft, type Stage } from "./ipc";
 import { Icon } from "./Icon";
 import { StageBadge } from "./StageBadge";
 import { isHexColor, setTagColor, TAG_COLORS, type TagColor } from "./tagColors";
@@ -30,6 +30,15 @@ export type BundleView = {
   limit: number;
 };
 
+export type BundleDashboard = {
+  name: string;
+  description: string;
+  tags: string[];
+  widgets: DashboardWidget[];
+  pages?: Dashboard["pages"];
+  params?: Dashboard["params"];
+};
+
 export type BundleRule = Omit<RuleDraft, "id" | "environment_id" | "expires_at">;
 export type BundleSnippet = { name: string; command: string };
 
@@ -39,6 +48,7 @@ export type TeamBundle = {
   /** Strictly no users (`login`), no API keys (`secret`), and no proxy credentials. */
   environments: BundleEnvironment[];
   views: BundleView[];
+  dashboards?: BundleDashboard[];
   global_rules: BundleRule[];
   snippets: BundleSnippet[];
   tag_colors: Record<string, string>;
@@ -76,6 +86,19 @@ function parseBundle(text: string): TeamBundle | null {
           }))
           .filter((v: BundleView) => v.name && v.model)
       : [];
+    const dashboards: BundleDashboard[] = Array.isArray(raw.dashboards)
+      ? raw.dashboards
+          .filter((d: unknown): d is Record<string, unknown> => !!d && typeof d === "object")
+          .map((d: Record<string, unknown>) => ({
+            name: typeof d.name === "string" ? d.name.trim() : "",
+            description: typeof d.description === "string" ? d.description.trim() : "",
+            tags: Array.isArray(d.tags) ? d.tags.filter((t): t is string => typeof t === "string" && !!t.trim()) : [],
+            widgets: Array.isArray(d.widgets) ? (d.widgets as DashboardWidget[]) : [],
+            pages: Array.isArray(d.pages) ? (d.pages as Dashboard["pages"]) : [],
+            params: Array.isArray(d.params) ? (d.params as Dashboard["params"]) : [],
+          }))
+          .filter((d: BundleDashboard) => d.name)
+      : [];
     const global_rules: BundleRule[] = Array.isArray(raw.global_rules)
       ? raw.global_rules.filter((r: unknown): r is BundleRule => !!r && typeof r === "object" && typeof (r as Record<string, unknown>).method === "string")
       : [];
@@ -88,7 +111,7 @@ function parseBundle(text: string): TeamBundle | null {
     const tag_colors: Record<string, string> = raw.tag_colors && typeof raw.tag_colors === "object"
       ? Object.fromEntries(Object.entries(raw.tag_colors as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][])
       : {};
-    return { version: 1, exported_at: typeof raw.exported_at === "string" ? raw.exported_at : "", environments, views, global_rules, snippets, tag_colors };
+    return { version: 1, exported_at: typeof raw.exported_at === "string" ? raw.exported_at : "", environments, views, dashboards, global_rules, snippets, tag_colors };
   } catch { return null; }
 }
 
@@ -110,9 +133,10 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
     setError("");
     setNote("");
     try {
-      const [envs, views, rules, tagColors] = await Promise.all([
+      const [envs, views, dashboards, rules, tagColors] = await Promise.all([
         ipc.environments(),
         ipc.views().catch(() => []),
+        ipc.dashboards().catch(() => []),
         ipc.rules().catch(() => []),
         ipc.tagColors().catch(() => ({})),
       ]);
@@ -137,6 +161,14 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
           fields: v.fields,
           order: v.order ?? null,
           limit: v.limit,
+        })),
+        dashboards: dashboards.map((d) => ({
+          name: d.name,
+          description: d.description,
+          tags: d.tags,
+          widgets: d.widgets.map((w) => ({ ...w, environment_id: undefined })),
+          pages: d.pages,
+          params: d.params,
         })),
         global_rules: rules
           .filter((r) => r.scope?.kind === "global")
@@ -197,14 +229,35 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
       let viewsAdded = 0;
       let snippetsAdded = 0;
       let rulesAdded = 0;
-      if (pickViews && preview.views.length) {
-        const existing = await ipc.views().catch(() => []);
-        const existingNames = new Set(existing.map((v) => v.name.toLowerCase()));
-        for (const v of preview.views) {
-          if (existingNames.has(v.name.toLowerCase())) continue;
-          const draft: SavedViewDraft = { ...v, schedule: null };
-          await ipc.saveView(draft);
-          viewsAdded++;
+      if (pickViews && ((preview.dashboards && preview.dashboards.length) || preview.views.length)) {
+        if (preview.dashboards && preview.dashboards.length) {
+          const existing = await ipc.dashboards().catch(() => []);
+          const existingNames = new Set(existing.map((d) => d.name.toLowerCase()));
+          for (const d of preview.dashboards) {
+            if (existingNames.has(d.name.toLowerCase())) continue;
+            const draft: DashboardDraft = {
+              id: null,
+              name: d.name,
+              description: d.description,
+              tags: d.tags,
+              widgets: d.widgets,
+              pages: d.pages ?? [],
+              params: d.params ?? [],
+              schedule: null,
+              monitor_widget_id: null,
+            };
+            await ipc.saveDashboard(draft);
+            viewsAdded++;
+          }
+        } else {
+          const existing = await ipc.views().catch(() => []);
+          const existingNames = new Set(existing.map((v) => v.name.toLowerCase()));
+          for (const v of preview.views) {
+            if (existingNames.has(v.name.toLowerCase())) continue;
+            const draft: SavedViewDraft = { ...v, schedule: null };
+            await ipc.saveView(draft);
+            viewsAdded++;
+          }
         }
       }
       if (pickSnippets && preview.snippets.length) {

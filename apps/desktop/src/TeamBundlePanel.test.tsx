@@ -8,6 +8,7 @@ vi.mock("./ipc", () => ({
   ipc: {
     environments: vi.fn(),
     views: vi.fn(),
+    dashboards: vi.fn(),
     rules: vi.fn(),
     tagColors: vi.fn(),
     setTagColor: vi.fn().mockResolvedValue(undefined),
@@ -24,6 +25,7 @@ beforeEach(() => {
   vi.mocked(ipc.views).mockResolvedValue([
     { id: "v1", name: "Failed emails", description: "", model: "mail.mail", domain: [["state", "=", "exception"]], fields: ["id", "subject"], order: "date desc", limit: 50, created_at: "", updated_at: "" },
   ]);
+  vi.mocked(ipc.dashboards).mockResolvedValue([]);
   vi.mocked(ipc.rules).mockResolvedValue([]);
   vi.mocked(ipc.tagColors).mockResolvedValue({ erp: "#14b8a6" });
   vi.mocked(ipc.shellExport).mockClear();

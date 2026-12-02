@@ -172,7 +172,7 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests);
     }
 
-    fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
+    pub(crate) fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
         self.desktop
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -637,7 +637,11 @@ impl Core {
         })
     }
 
-    pub(crate) async fn tool_view_save(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
+    pub(crate) async fn tool_view_save(
+        &self,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("view_save", arguments)?;
         let id = args.str_opt("id")?;
         let name = args.str("name")?;
@@ -659,6 +663,17 @@ impl Core {
         };
         let order = args.text("order")?.filter(|s| !s.trim().is_empty());
         let limit = args.int("limit", 50, 1, 500)? as u32;
+        // A view is a dashboard's table: updating one changes an existing dashboard.
+        let exists = match id.as_deref() {
+            Some(view_id) => self
+                .dashboards()
+                .await
+                .map_err(ToolError::from)?
+                .iter()
+                .any(|d| d.id == view_id),
+            None => false,
+        };
+        crate::tools::dashboards::require_overwrite_grant(client, exists)?;
         // Preserve any existing schedule when updating an existing view by id.
         let existing_schedule = if let Some(ref view_id) = id {
             self.views()

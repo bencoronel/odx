@@ -8,6 +8,7 @@ pub mod audit;
 pub(crate) mod clients;
 pub(crate) mod config;
 pub mod context;
+pub(crate) mod dashboards;
 pub(crate) mod environments;
 pub mod error;
 pub(crate) mod execution;
@@ -34,6 +35,12 @@ pub use clients::{
     IssuedToken, McpConnectionInfo,
 };
 pub use config::{Environment, EnvironmentDraft, Protocol, Settings, Stage, WriteMode};
+pub use dashboards::{
+    ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
+    ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardRevision,
+    DashboardRunResult, DashboardWidget, KpiAggregate, KpiFormat, KpiValue, ParamKind, ParamOption,
+    PivotRow, WidgetAction, WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
+};
 pub use environments::{EnvironmentView, HealthReport};
 pub use execution::{Core, SettingsView};
 pub use limits::Limits;

@@ -140,7 +140,7 @@ it("moves between sections with Ctrl+1…6 keeping the service status", async ()
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByText(/MCP active/);
   const before = bar().textContent;
-  for (const [key, name] of [["4", "Views"], ["5", "MCP"], ["2", "Approvals"], ["7", "Settings"], ["6", "Activity"], ["1", "Environments"]]) {
+  for (const [key, name] of [["4", "Dashboards"], ["5", "MCP"], ["2", "Approvals"], ["7", "Settings"], ["6", "Activity"], ["1", "Environments"]]) {
     fireEvent.keyDown(window, { key, ctrlKey: true });
     await waitFor(() => expect(screen.getByRole("button", { name }).getAttribute("aria-current")).toBe("page"));
     expect(bar().textContent).toBe(before);

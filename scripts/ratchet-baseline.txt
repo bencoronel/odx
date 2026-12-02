@@ -15,7 +15,6 @@ ts-as-never	apps/desktop/src/appError.ts	1
 ts-as-never	apps/desktop/src/SettingsPage.tsx	1
 ts-as-never	apps/desktop/src/SettingsTable.tsx	1
 ts-as-never	apps/desktop/src/shell/panels.tsx	1
-ts-as-never	apps/desktop/src/ViewsPage.tsx	7
 ts-local-storage	apps/desktop/src/App.tsx	3
 ts-local-storage	apps/desktop/src/EnvironmentForm.tsx	2
 ts-local-storage	apps/desktop/src/EnvironmentsPage.tsx	4
@@ -23,6 +22,5 @@ ts-local-storage	apps/desktop/src/i18n/index.ts	2
 ts-local-storage	apps/desktop/src/ListResizer.tsx	2
 ts-local-storage	apps/desktop/src/PanelTitle.tsx	2
 ts-local-storage	apps/desktop/src/tagColors.ts	2
-ts-local-storage	apps/desktop/src/ViewsPage.tsx	2
 ts-local-storage	apps/desktop/src/windowState.ts	1
 ts-local-storage	apps/desktop/src/WindowTitleBar.tsx	4

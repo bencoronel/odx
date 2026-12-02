@@ -990,7 +990,14 @@ async fn every_published_tool_is_routed_and_enforces_its_access() {
     // A grant needs at least one capability, so each single-capability client stands for "lacks the other".
     let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
-    let write_only = ["approval_status", "create", "unlink", "write"];
+    let write_only = [
+        "approval_status",
+        "create",
+        "dashboard_delete",
+        "dashboard_patch_widget",
+        "unlink",
+        "write",
+    ];
     let forbidden = |r: &Result<odx_core::ToolOutput, odx_core::ToolError>| matches!(r, Err(e) if e.code == "forbidden");
     for def in odx_core::tool_definitions() {
         let routed = tokio::time::timeout(
@@ -1718,4 +1725,381 @@ async fn onchange_runs_as_a_read_with_the_signature_of_the_odoo_version() {
         .await
         .unwrap_err();
     assert_eq!(error.code.as_str(), "invalid_arguments");
+}
+
+#[tokio::test]
+async fn dashboard_tools_hide_and_refuse_ungranted_environments() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let pinned = json!({"id": "t", "title": "Orders", "environment_id": f._b,
+                        "spec": {"kind": "table", "model": "nest.order"}});
+    let saved = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Ops".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![serde_json::from_value(pinned.clone()).unwrap()],
+            schedule: Some(odx_core::ViewScheduleDraft {
+                enabled: true,
+                environment_ids: vec![f.a.clone(), f._b.clone()],
+                interval_minutes: 60,
+                alert_on: odx_core::AlertCondition::AnyRows,
+            }),
+            monitor_widget_id: None,
+        })
+        .await
+        .unwrap();
+
+    let got = f
+        .core
+        .run_tool(
+            &reader,
+            "dashboard_get",
+            json!({"dashboard": "Ops", "format": "json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.data["schedule"]["environment_ids"], json!([f.a]));
+
+    let pin_b = json!({"id": "x", "title": "X", "environment_id": f._b,
+                       "spec": {"kind": "markdown", "content": "hi"}});
+    assert!(
+        f.core
+            .run_tool(
+                &reader,
+                "dashboard_save",
+                json!({"name": "Mine", "widgets": [pin_b]})
+            )
+            .await
+            .is_err(),
+        "a client cannot pin a widget to an ungranted environment"
+    );
+    let update = json!({"id": saved.id, "name": "Ops", "widgets": [pinned]});
+    let err = f
+        .core
+        .run_tool(&reader, "dashboard_save", update.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.code.as_str(),
+        "forbidden",
+        "a reader cannot overwrite a dashboard"
+    );
+    let err = f
+        .core
+        .run_tool(
+            &reader,
+            "view_save",
+            json!({"id": saved.id, "name": "Ops", "model": "nest.order"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.code.as_str(),
+        "forbidden",
+        "nor through the legacy view tool"
+    );
+    // Sending back a pin the desktop set is not a new grant.
+    let (editor, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    f.core
+        .run_tool(&editor, "dashboard_save", update)
+        .await
+        .unwrap();
+    let after = f.core.dashboards().await.unwrap().remove(0);
+    assert_eq!(after.widgets[0].environment_ids, vec![f._b.clone()]);
+    assert!(
+        after.schedule.is_some(),
+        "the desktop schedule survives an MCP save"
+    );
+    // The agent's save kept the version it replaced; restoring it brings that version back.
+    let revisions = f.core.dashboard_revisions(&saved.id).await.unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert_eq!(revisions[0].replaced_by, "agent");
+    let at = revisions[0].replaced_at.to_rfc3339();
+    let restored = f
+        .core
+        .restore_dashboard_revision(&saved.id, &at)
+        .await
+        .unwrap();
+    assert_eq!(restored.widgets, revisions[0].dashboard.widgets);
+    let revisions = f.core.dashboard_revisions(&saved.id).await.unwrap();
+    assert_eq!(
+        (revisions.len(), revisions[0].replaced_by.as_str()),
+        (1, "restore"),
+        "a restore can be undone too"
+    );
+    assert!(
+        f.core
+            .restore_dashboard_revision(&saved.id, &at)
+            .await
+            .is_err()
+    );
+
+    assert!(
+        f.core
+            .run_tool(&reader, "dashboard_delete", json!({"dashboard": "Ops"}))
+            .await
+            .is_err(),
+        "deleting needs odoo:write-request"
+    );
+}
+
+#[tokio::test]
+async fn artifact_queries_page_and_stay_within_declared_models() {
+    let f = fixture().await;
+    let widget = json!({"id": "art", "title": "Live", "environment_ids": [f.a], "spec": {
+        "kind": "artifact", "html": "<div></div>", "datasets": [],
+        "allowed_models": ["pages.many"]}});
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Live".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![serde_json::from_value(widget).unwrap()],
+            schedule: None,
+            monitor_widget_id: None,
+        })
+        .await
+        .unwrap();
+    let query = |q: Value| serde_json::from_value::<odx_core::ArtifactQuery>(q).unwrap();
+    let first = f
+        .core
+        .artifact_query(
+            &dash.id,
+            "art",
+            query(json!({"model": "pages.many", "fields": ["display_name"], "limit": 2})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first["rows"].as_array().unwrap().len(), 2, "{first}");
+    assert_eq!(
+        first["total_count"], 2500,
+        "a full page asks for the real count"
+    );
+    let second = f
+        .core
+        .artifact_query(
+            &dash.id,
+            "art",
+            query(
+                json!({"model": "pages.many", "fields": ["display_name"], "limit": 2, "offset": 2}),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second["rows"][0]["id"], 3, "offset pages: {second}");
+    assert_eq!(second["total_count"], 2500);
+    let err = f
+        .core
+        .artifact_query(&dash.id, "art", query(json!({"model": "res.partner"})))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not allowed"), "{err}");
+}
+
+#[tokio::test]
+async fn widgets_compare_their_own_environments() {
+    let f = fixture().await;
+    let both = json!([f.a, f._b]);
+    let widgets = json!([
+        {"id": "kpi", "title": "Pages", "environment_ids": both,
+         "spec": {"kind": "kpi", "model": "pages.many"}},
+        {"id": "bars", "title": "Per environment", "environment_ids": both,
+         "spec": {"kind": "chart", "model": "pages.many", "groupby": ""}},
+        {"id": "rows", "title": "Rows", "environment_ids": both,
+         "spec": {"kind": "table", "model": "pages.many", "fields": ["display_name"], "limit": 2}},
+        {"id": "art", "title": "Live", "environment_ids": both, "spec": {
+            "kind": "artifact", "html": "<div></div>", "allowed_models": ["pages.many"],
+            "datasets": [{"name": "b_count", "kind": "search_count", "model": "pages.many", "environment_id": f._b}]}},
+        {"id": "none", "title": "Unset", "spec": {"kind": "kpi", "model": "pages.many"}}
+    ]);
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Compare".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: serde_json::from_value(widgets).unwrap(),
+            schedule: None,
+            monitor_widget_id: None,
+        })
+        .await
+        .unwrap();
+    let run = serde_json::to_value(
+        f.core
+            .run_dashboard(&dash.id, &Default::default())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let w = |id: &str| {
+        run["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["widget_id"] == id)
+            .unwrap()
+            .clone()
+    };
+
+    let kpi = w("kpi");
+    assert_eq!(
+        kpi["data"]["values"],
+        json!([
+            {"environment": "A", "value": 2500.0, "count": 2500},
+            {"environment": "B", "value": 2500.0, "count": 2500}
+        ]),
+        "{kpi}"
+    );
+    let bars = w("bars");
+    let labels: Vec<&str> = bars["data"]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        ["A", "B"],
+        "no groupby: one bar per environment: {bars}"
+    );
+    let rows = w("rows");
+    let envs: Vec<&str> = rows["data"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["_environment"].as_str().unwrap())
+        .collect();
+    assert_eq!(envs, ["A", "A", "B", "B"], "{rows}");
+    assert_eq!(rows["data"]["total_count"], 5000);
+    assert_eq!(w("art")["data"]["datasets"]["b_count"], 2500);
+    assert!(
+        w("none")["error"]
+            .as_str()
+            .unwrap()
+            .contains("no environment")
+    );
+
+    let query = |q: Value| serde_json::from_value::<odx_core::ArtifactQuery>(q).unwrap();
+    let on_b = f
+        .core
+        .artifact_query(
+            &dash.id,
+            "art",
+            query(json!({"model": "pages.many", "kind": "search_count", "environment": "b"})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(on_b, 2500, "an environment by name, case-insensitive");
+    let other = f
+        .core
+        .artifact_query(
+            &dash.id,
+            "art",
+            query(json!({"model": "pages.many", "environment": "elsewhere"})),
+        )
+        .await
+        .unwrap_err();
+    assert!(other.to_string().contains("environment_ids"), "{other}");
+}
+
+#[tokio::test]
+async fn native_widgets_bind_params_and_compute() {
+    let f = fixture().await;
+    let widgets = json!([
+        {"id": "kpi", "title": "Pages", "environment_ids": [f.a], "page": "summary",
+         "spec": {"kind": "kpi", "model": "pages.many", "compare_param": "month",
+                  "domain": [["create_date", ">=", "{{param:month.start}}"], ["user_id", "=", "{{param:who}}"]]}},
+        {"id": "rows", "title": "Rows", "environment_ids": [f.a], "page": "detail",
+         "action": {"kind": "set_param", "param": "who", "field": "id", "page": "summary"},
+         "spec": {"kind": "table", "model": "pages.many", "fields": ["display_name"], "limit": 2,
+                  "columns": [{"name": "double", "expr": "id * 2", "format": "number",
+                               "tone": "if(double > 2, 'warn', 'ok')"}]}},
+        {"id": "msg", "title": "Summary", "environment_ids": [f.a], "spec": {
+            "kind": "text",
+            "template": "{{param:month}}: {{late}} late\n{{#each late}}- {{display_name}}\n{{/each}}",
+            "datasets": [{"name": "late", "kind": "search_read", "model": "pages.many",
+                          "fields": ["display_name"], "limit": 2}]}}
+    ]);
+    let params = json!([
+        {"id": "month", "label": "Month", "kind": "month"},
+        {"id": "who", "label": "Person", "kind": "record", "model": "res.users", "environment_id": f.a}
+    ]);
+    let draft = |widgets: Value| odx_core::DashboardDraft {
+        id: None,
+        name: "Native".into(),
+        description: String::new(),
+        tags: vec![],
+        pages: serde_json::from_value(
+            json!([{"id": "summary", "title": "Summary"}, {"id": "detail", "title": "Detail"}]),
+        )
+        .unwrap(),
+        params: serde_json::from_value(params.clone()).unwrap(),
+        widgets: serde_json::from_value(widgets).unwrap(),
+        schedule: None,
+        monitor_widget_id: None,
+    };
+    let dash = f.core.save_dashboard(draft(widgets.clone())).await.unwrap();
+    let given = std::collections::BTreeMap::from([("month".to_owned(), json!("2026-11"))]);
+    let run = serde_json::to_value(f.core.run_dashboard(&dash.id, &given).await.unwrap()).unwrap();
+    let w = |id: &str| {
+        run["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["widget_id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let kpi = w("kpi");
+    assert_eq!(kpi["data"]["values"][0]["previous"], 2500.0, "{kpi}");
+    let rows = w("rows");
+    assert_eq!(rows["data"]["rows"][1]["double"], 4.0, "{rows}");
+    assert_eq!(rows["data"]["rows"][1]["_tone:double"], "warn", "{rows}");
+    assert_eq!(rows["data"]["rows"][0]["_tone:double"], "ok", "{rows}");
+    let msg = w("msg");
+    assert_eq!(
+        msg["data"]["content"], "2026-11: 2500 late\n- row-1\n- row-2\n",
+        "{msg}"
+    );
+
+    let options = f.core.param_options(&dash.id, "who", "al").await.unwrap();
+    assert_eq!(options.len(), 3);
+    assert_eq!(
+        (options[0].value.as_str(), options[0].label.as_str()),
+        ("1", "Alpha")
+    );
+    assert!(
+        f.core.param_options(&dash.id, "month", "").await.is_err(),
+        "only record params search"
+    );
+
+    let mut broken = widgets;
+    broken[0]["page"] = json!("missing");
+    let err = f
+        .core
+        .save_dashboard(draft(broken.clone()))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("page"), "{err}");
+    broken[0]["page"] = json!("summary");
+    broken[1]["spec"]["columns"][0]["expr"] = json!("id *");
+    let err = f.core.save_dashboard(draft(broken)).await.unwrap_err();
+    assert!(err.to_string().contains("double"), "{err}");
 }

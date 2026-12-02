@@ -1,5 +1,5 @@
 // Generated types: `cargo test -p odx-core` (and `-p odx-desktop`) regenerate src/bindings; CI fails when they drift.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ActivityCursor } from "./bindings/ActivityCursor";
 import type { AuditOutcome } from "./bindings/AuditOutcome";
 import type { ActivityEvent as ActivityEventBinding } from "./bindings/ActivityEvent";
@@ -46,8 +46,30 @@ import type { ViewRunResult } from "./bindings/ViewRunResult";
 import type { ViewScheduleDraft } from "./bindings/ViewScheduleDraft";
 import type { WriteMode } from "./bindings/WriteMode";
 import type { Bound } from "./bindings/Bound";
+import type { ArtifactDataset } from "./bindings/ArtifactDataset";
+import type { ArtifactDatasetKind } from "./bindings/ArtifactDatasetKind";
+import type { ChartPoint } from "./bindings/ChartPoint";
+import type { ChartType } from "./bindings/ChartType";
+import type { Dashboard } from "./bindings/Dashboard";
+import type { DashboardDraft } from "./bindings/DashboardDraft";
+import type { DashboardRunResult } from "./bindings/DashboardRunResult";
+import type { DashboardWidget } from "./bindings/DashboardWidget";
+import type { KpiAggregate } from "./bindings/KpiAggregate";
+import type { KpiFormat } from "./bindings/KpiFormat";
+import type { WidgetRunData } from "./bindings/WidgetRunData";
+import type { WidgetEnvironment } from "./bindings/WidgetEnvironment";
+import type { KpiValue } from "./bindings/KpiValue";
+import type { WidgetRunResult } from "./bindings/WidgetRunResult";
+import type { WidgetSpec } from "./bindings/WidgetSpec";
+import type { ComputedColumn } from "./bindings/ComputedColumn";
+import type { DashboardPage } from "./bindings/DashboardPage";
+import type { DashboardParam } from "./bindings/DashboardParam";
+import type { ParamOption } from "./bindings/ParamOption";
+import type { DashboardRevision } from "./bindings/DashboardRevision";
+import type { PivotRow } from "./bindings/PivotRow";
+import type { WidgetAction } from "./bindings/WidgetAction";
 
-export type { ActivityCursor, Agent, AgentRequest, AgentSetup, AuditDetails, Capability, CodeMode, ContextEntry, ContextSettings, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WriteMode };
+export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -104,5 +126,6 @@ export const ipc = {
  serviceStatus:()=>invoke<ServiceStatus>("service_status"), mcpDisconnect:(id:number)=>invoke<boolean>("mcp_disconnect",{id}), activity:(cursor:ActivityCursor|null,filter:ActivityFilter)=>invoke<ActivityPage>("activity_list",{cursor,filter}), activityDetail:(requestId:string)=>invoke<AuditDetails|null>("activity_detail",{requestId}), shell:(call:ShellCall)=>invoke<ShellResult>("shell_call",{call}), shellHistory:()=>invoke<HistoryEntry[]>("shell_history_list"), shellHistoryAdd:(command:string,environment?:string)=>invoke<void>("shell_history_add",{command,environment}), shellHistoryClear:()=>invoke<void>("shell_history_clear"), shellExport:(name:string,content:string)=>invoke<string>("shell_export",{name,content}), shellSessions:()=>invoke<string|null>("shell_sessions_load"), saveShellSessions:(data:string)=>invoke<void>("shell_sessions_save",{data}), clients:()=>invoke<Client[]>("clients_list"), updateClient:(id:string,label:string,environmentIds:string[]|null,capabilities:Capability[])=>invoke<Client>("client_update",{id,label,environmentIds,capabilities}),
  approvals:()=>invoke<Pending[]>("approvals_list"), decide:(id:string,approve:boolean,reason?:string)=>invoke<unknown>("approval_decide",{id,approve,reason:reason || null}),
  rules:(environmentId?:string)=>invoke<Rule[]>("rules_list",{environmentId:environmentId ?? null}), saveRule:(draft:RuleDraft)=>invoke<Rule>("rule_save",{draft}), deleteRule:(id:string)=>invoke<void>("rule_delete",{id}),
- views:()=>invoke<SavedView[]>("views_list"), saveView:(draft:SavedViewDraft)=>invoke<SavedView>("view_save",{draft}), deleteView:(id:string)=>invoke<void>("view_delete",{id}), runView:(id:string,environmentId:string)=>invoke<ViewRunResult>("view_run",{id,environmentId})
+ views:()=>invoke<SavedView[]>("views_list"), saveView:(draft:SavedViewDraft)=>invoke<SavedView>("view_save",{draft}), deleteView:(id:string)=>invoke<void>("view_delete",{id}), runView:(id:string,environmentId:string)=>invoke<ViewRunResult>("view_run",{id,environmentId}),
+ dashboards:()=>invoke<Dashboard[]>("dashboards_list"), saveDashboard:(draft:DashboardDraft)=>invoke<Dashboard>("dashboard_save",{draft}), deleteDashboard:(id:string)=>invoke<void>("dashboard_delete",{id}), runDashboard:(id:string,params?:Record<string,unknown>)=>invoke<DashboardRunResult>("dashboard_run",{id,params}), runDashboardWidget:(id:string,widgetId:string,params?:Record<string,unknown>)=>invoke<WidgetRunResult>("dashboard_run_widget",{id,widgetId,params}), dashboardParamOptions:(id:string,paramId:string,query:string)=>invoke<ParamOption[]>("dashboard_param_options",{id,paramId,query}), dashboardRevisions:(id:string)=>invoke<DashboardRevision[]>("dashboard_revisions",{id}), restoreDashboardRevision:(id:string,replacedAt:string)=>invoke<Dashboard>("dashboard_restore_revision",{id,replacedAt}), openExternal:(url:string)=>invoke<void>("open_external",{url}), artifactDocumentUrl:(html:string)=>invoke<string>("artifact_document",{html}).then((id)=>convertFileSrc(id,"odx-artifact")), artifactQuery:(id:string,widgetId:string,query:unknown)=>invoke<unknown>("dashboard_artifact_query",{id,widgetId,query})
 };

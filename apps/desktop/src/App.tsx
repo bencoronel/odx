@@ -174,7 +174,7 @@ export default function App() {
     take();
     const stopPage = listen<string>("desktop-open-page", (event) => apply(event.payload));
     const stopEnvs = listen("environments-changed", () => void refresh());
-    const loadViewAlerts = () => void Promise.resolve().then(() => ipc.views?.()).then((list) => {
+    const loadViewAlerts = () => void Promise.resolve().then(() => ipc.dashboards()).then((list) => {
       if (!Array.isArray(list)) return;
       setViewAlerts(list.filter((v) => v.schedule?.enabled && v.schedule.last_runs.some((r) => r.triggered || r.error)).length);
     }).catch(() => undefined);

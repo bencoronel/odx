@@ -2,15 +2,13 @@
 use crate::{
     error::{OdxError, Result},
     execution::Core,
-    shell::ShellCall,
-    tools::args::{expand_domain_placeholders, valid_field_path, valid_model, validate_domain},
+    tools::args::{valid_field_path, valid_model, validate_domain},
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
-pub const MAX_VIEWS: usize = 200;
 pub const MAX_VIEW_NAME: usize = 120;
 pub const MAX_VIEW_DESCRIPTION: usize = 300;
 pub const MAX_VIEW_LIMIT: u32 = 500;
@@ -258,7 +256,12 @@ pub fn should_alert(condition: &AlertCondition, count: u64, previous_count: Opti
 impl Core {
     pub async fn views(&self) -> Result<Vec<SavedView>> {
         let s = self.inner.lock().await;
-        Ok(s.vault()?.data().views.clone())
+        Ok(s.vault()?
+            .data()
+            .dashboards
+            .iter()
+            .filter_map(crate::dashboards::Dashboard::as_saved_view)
+            .collect())
     }
 
     pub async fn save_view(&self, draft: SavedViewDraft) -> Result<SavedView> {
@@ -283,14 +286,14 @@ impl Core {
             let existing = draft
                 .id
                 .as_deref()
-                .and_then(|id| data.views.iter().position(|item| item.id == id));
-            if existing.is_none() && data.views.len() >= MAX_VIEWS {
+                .and_then(|id| data.dashboards.iter().position(|item| item.id == id));
+            if existing.is_none() && data.dashboards.len() >= crate::dashboards::MAX_DASHBOARDS {
                 return Err(OdxError::validation(
                     "validation.view.limit_reached",
                     "maximum number of saved views reached",
                 ));
             }
-            let prev_schedule = existing.and_then(|i| data.views[i].schedule.clone());
+            let prev_schedule = existing.and_then(|i| data.dashboards[i].schedule.clone());
             let schedule = draft.schedule.as_ref().map(|s| ViewSchedule {
                 enabled: s.enabled,
                 environment_ids: s.environment_ids.clone(),
@@ -312,13 +315,21 @@ impl Core {
                 order: order.clone(),
                 limit: draft.limit,
                 schedule,
-                created_at: existing.map(|i| data.views[i].created_at).unwrap_or(now),
+                created_at: existing
+                    .map(|i| data.dashboards[i].created_at)
+                    .unwrap_or(now),
                 updated_at: now,
             };
-            if let Some(i) = existing {
-                data.views[i] = view.clone();
-            } else {
-                data.views.push(view.clone());
+            match existing {
+                // Only the table the view exposes changes; the dashboard's other widgets stay.
+                Some(i) => {
+                    if !data.dashboards[i].apply_saved_view(view.clone()) {
+                        return Err(OdxError::Invalid("saved view not found".into()));
+                    }
+                }
+                None => data
+                    .dashboards
+                    .push(crate::dashboards::Dashboard::from_saved_view(view.clone())),
             }
             saved = Some(view);
             Ok(())
@@ -327,12 +338,7 @@ impl Core {
     }
 
     pub async fn delete_view(&self, id: &str) -> Result<()> {
-        let mut s = self.inner.lock().await;
-        let v = s.vault_mut()?;
-        v.update(|data| {
-            data.views.retain(|item| item.id != id);
-            Ok(())
-        })
+        self.delete_dashboard(id).await
     }
 
     /// Execute a saved view in read-only mode against one environment.
@@ -341,80 +347,31 @@ impl Core {
             let s = self.inner.lock().await;
             let data = s.vault()?.data();
             let view = data
-                .views
+                .dashboards
                 .iter()
                 .find(|v| v.id == view_id)
-                .cloned()
+                .and_then(crate::dashboards::Dashboard::as_saved_view)
                 .ok_or_else(|| OdxError::Invalid("saved view not found".into()))?;
             let env = data.environment(environment_id)?;
             (view, env.name.clone())
         };
         let now = Utc::now();
-        let domain = expand_domain_placeholders(&view.domain, now);
-        let mut kwargs = Map::new();
-        let selection = crate::tools::nested::select(view.fields.clone());
-        if !view.fields.is_empty() {
-            kwargs.insert("fields".into(), serde_json::json!(selection.upstream));
-        }
-        kwargs.insert("limit".into(), Value::from(view.limit));
-        if let Some(order) = &view.order {
-            kwargs.insert("order".into(), Value::String(order.clone()));
-        }
-        let read = self
-            .shell_call(ShellCall {
-                environment_id: environment_id.to_owned(),
-                model: view.model.clone(),
-                method: "search_read".into(),
-                args: vec![domain.clone()],
-                kwargs,
-                context: Map::new(),
-                confirmed: false,
-                client_id: None,
-                client_revision: None,
-            })
+        let table = self
+            .run_table(
+                environment_id,
+                &crate::dashboards::TableQuery {
+                    model: &view.model,
+                    domain: &view.domain,
+                    fields: &view.fields,
+                    order: view.order.as_deref(),
+                    limit: view.limit,
+                    offset: 0,
+                },
+                now,
+            )
             .await
-            .map_err(|e| OdxError::Invalid(e.message))?;
-        let mut rows = read.data.as_array().cloned().unwrap_or_default();
-        let mut reader = crate::tools::nested::ShellReader {
-            core: self,
-            environment_id,
-            upstream_ms: read.upstream_ms,
-        };
-        // Unreadable related records stay null; a run has no warnings to report them in.
-        crate::tools::nested::apply(
-            &mut reader,
-            &view.model,
-            &mut rows,
-            &selection,
-            &mut Map::new(),
-        )
-        .await
-        .map_err(|e| OdxError::Invalid(e.message))?;
-        let mut duration_ms = reader.upstream_ms;
-        let total_count = if rows.len() as u32 >= view.limit {
-            match self
-                .shell_call(ShellCall {
-                    environment_id: environment_id.to_owned(),
-                    model: view.model.clone(),
-                    method: "search_count".into(),
-                    args: vec![domain],
-                    kwargs: Map::new(),
-                    context: Map::new(),
-                    confirmed: false,
-                    client_id: None,
-                    client_revision: None,
-                })
-                .await
-            {
-                Ok(counted) => {
-                    duration_ms = duration_ms.saturating_add(counted.upstream_ms);
-                    counted.data.as_u64().unwrap_or(rows.len() as u64)
-                }
-                Err(_) => rows.len() as u64,
-            }
-        } else {
-            rows.len() as u64
-        };
+            .map_err(OdxError::Invalid)?;
+        let (rows, total_count, duration_ms) = (table.rows, table.total_count, table.duration_ms);
         Ok(ViewRunResult {
             view_id: view.id,
             environment_id: environment_id.to_owned(),
@@ -426,19 +383,19 @@ impl Core {
         })
     }
 
-    /// Run all enabled scheduled views that are due, persist summaries, and return triggered alerts.
+    /// Run all enabled scheduled dashboards/views that are due, persist summaries, and return triggered alerts.
     pub async fn run_due_views(&self) -> Result<Vec<ViewAlert>> {
         let now = Utc::now();
-        let due: Vec<(SavedView, Vec<(String, String)>)> = {
+        let due: Vec<(crate::dashboards::Dashboard, Vec<(String, String)>)> = {
             let s = self.inner.lock().await;
             let Ok(v) = s.vault() else {
                 return Ok(Vec::new());
             };
             let data = v.data();
-            data.views
+            data.dashboards
                 .iter()
-                .filter_map(|view| {
-                    let sched = view.schedule.as_ref()?;
+                .filter_map(|dash| {
+                    let sched = dash.schedule.as_ref()?;
                     if !sched.enabled || sched.environment_ids.is_empty() {
                         return None;
                     }
@@ -461,15 +418,18 @@ impl Core {
                     if targets.is_empty() {
                         None
                     } else {
-                        Some((view.clone(), targets))
+                        Some((dash.clone(), targets))
                     }
                 })
                 .collect()
         };
 
         let mut alerts = Vec::new();
-        for (view, targets) in due {
-            let Some(sched) = &view.schedule else {
+        for (dash, targets) in due {
+            let Some(sched) = &dash.schedule else {
+                continue;
+            };
+            let Some(widget) = dash.monitor_widget().cloned() else {
                 continue;
             };
             let mut summaries = Vec::with_capacity(targets.len());
@@ -479,55 +439,73 @@ impl Core {
                     .iter()
                     .find(|r| r.environment_id == env_id && r.error.is_none())
                     .map(|r| r.count);
-                match self.run_view(&view.id, &env_id).await {
-                    Ok(res) => {
-                        let triggered = should_alert(&sched.alert_on, res.total_count, prev);
-                        if triggered {
-                            alerts.push(ViewAlert {
-                                view_id: view.id.clone(),
-                                view_name: view.name.clone(),
-                                environment_id: env_id.clone(),
-                                environment_name: env_name.clone(),
-                                count: res.total_count,
-                                error: None,
-                            });
+                let env = crate::dashboards::WidgetEnvironment {
+                    id: env_id.clone(),
+                    name: env_name.clone(),
+                };
+                let ctx = crate::dashboards::ParamContext::new(
+                    &dash.params,
+                    &std::collections::BTreeMap::new(),
+                    chrono::Local::now().date_naive(),
+                );
+                let run = self.execute_bound(&widget, &[env], &ctx).await;
+                if let Some(msg) = run.error {
+                    alerts.push(ViewAlert {
+                        view_id: dash.id.clone(),
+                        view_name: dash.name.clone(),
+                        environment_id: env_id.clone(),
+                        environment_name: env_name.clone(),
+                        count: 0,
+                        error: Some(msg.clone()),
+                    });
+                    summaries.push(ViewRunSummary {
+                        environment_id: env_id,
+                        environment_name: env_name,
+                        at: run.at,
+                        count: 0,
+                        triggered: true,
+                        error: Some(msg),
+                        duration_ms: run.duration_ms,
+                    });
+                } else {
+                    let count = match run.data {
+                        Some(crate::dashboards::WidgetRunData::Table { total_count, .. }) => {
+                            total_count
                         }
-                        summaries.push(ViewRunSummary {
-                            environment_id: env_id,
-                            environment_name: env_name,
-                            at: res.at,
-                            count: res.total_count,
-                            triggered,
-                            error: None,
-                            duration_ms: res.duration_ms,
-                        });
-                    }
-                    Err(err) => {
-                        let msg = err.to_string();
+                        Some(crate::dashboards::WidgetRunData::Kpi { values }) => {
+                            values.first().map_or(0, |v| v.count)
+                        }
+                        Some(crate::dashboards::WidgetRunData::Chart { total_count, .. }) => {
+                            total_count
+                        }
+                        _ => 0,
+                    };
+                    let triggered = should_alert(&sched.alert_on, count, prev);
+                    if triggered {
                         alerts.push(ViewAlert {
-                            view_id: view.id.clone(),
-                            view_name: view.name.clone(),
+                            view_id: dash.id.clone(),
+                            view_name: dash.name.clone(),
                             environment_id: env_id.clone(),
                             environment_name: env_name.clone(),
-                            count: 0,
-                            error: Some(msg.clone()),
-                        });
-                        summaries.push(ViewRunSummary {
-                            environment_id: env_id,
-                            environment_name: env_name,
-                            at: Utc::now(),
-                            count: 0,
-                            triggered: true,
-                            error: Some(msg),
-                            duration_ms: 0,
+                            count,
+                            error: None,
                         });
                     }
+                    summaries.push(ViewRunSummary {
+                        environment_id: env_id,
+                        environment_name: env_name,
+                        at: run.at,
+                        count,
+                        triggered,
+                        error: None,
+                        duration_ms: run.duration_ms,
+                    });
                 }
             }
             let mut s = self.inner.lock().await;
             if let Ok(v) = s.vault_mut() {
                 let _ = v.update(|data| {
-                    if let Some(target) = data.views.iter_mut().find(|v| v.id == view.id)
+                    if let Some(target) = data.dashboards.iter_mut().find(|v| v.id == dash.id)
                         && let Some(target_sched) = target.schedule.as_mut()
                     {
                         target_sched.last_run_at = Some(now);

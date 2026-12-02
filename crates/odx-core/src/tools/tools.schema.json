@@ -1880,6 +1880,213 @@
       ],
       "additionalProperties": false
     },
+    "dashboard_delete": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dashboard id or exact name from dashboards."
+        }
+      },
+      "required": [
+        "dashboard"
+      ],
+      "additionalProperties": false
+    },
+    "dashboard_get": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dashboard id or exact name from dashboards."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "Output format."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it."
+        }
+      },
+      "required": [
+        "dashboard"
+      ],
+      "additionalProperties": false
+    },
+    "dashboard_patch_widget": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dashboard id or exact name from dashboards."
+        },
+        "action": {
+          "enum": [
+            "upsert",
+            "remove",
+            "move"
+          ],
+          "description": "upsert: add or replace widget by widget.id; remove: delete widget_id; move: reorder widget_id to index."
+        },
+        "widget_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Target widget id for remove or move."
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optional 0-based position for upsert or required position for move."
+        },
+        "widget": {
+          "type": "object",
+          "description": "Full DashboardWidget object ({id, title, description?, col_span?, environment_ids, spec}) for action=upsert; same shape and artifact contract as dashboard_save widgets."
+        }
+      },
+      "required": [
+        "dashboard",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "dashboard_run": {
+      "type": "object",
+      "properties": {
+        "dashboard": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dashboard id or exact name from dashboards."
+        },
+        "widget_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional single widget id to run instead of the whole dashboard."
+        },
+        "params": {
+          "type": "object",
+          "description": "Optional parameter values by param id (month 'YYYY-MM', select value or list, record id or list, text); omitted params take their default."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "Output format."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it."
+        }
+      },
+      "required": [
+        "dashboard"
+      ],
+      "additionalProperties": false
+    },
+    "dashboard_save": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional existing dashboard id to update; omit to create a new dashboard."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Human-readable dashboard name."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional short description of the dashboard."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Optional tags (e.g. client name or area) for grouping and filtering."
+        },
+        "default_env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional environment name or id from envs given to every non-markdown widget that names none."
+        },
+        "monitor_widget_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional widget id used when a scheduled monitor counts alerts."
+        },
+        "widgets": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Ordered list of DashboardWidget objects: {id, title, description?, col_span (1..12), environment_ids: [environment names or ids from envs], page? (a pages id), action?, spec}. action is what clicking a row, bar or pivot row does: {kind:'set_param', param, field? (table row field; a many2one gives its id), page?} | {kind:'open_page', page} | {kind:'open_record'}. A dashboard has no environment of its own: each widget reads the environments it lists, and with several it compares them (kpi shows one value per environment, table rows carry _environment, chart draws one series per environment, or one bar per environment when groupby is empty). spec.kind: kpi {model, domain, aggregate: {kind:'count'}|{kind:'sum'|'avg', field}, format: number|currency|percent, suffix?, warn_above?, err_above?, compare_param? (a month param: also shows the change against the month before)}; table {model, domain, fields, order?, limit<=500, columns?: [{name, label?, expr, format?: text|number|percent|currency|progress, tone? (expression giving 'ok'|'warn'|'danger')}] computed per row with a safe expression language: fields by name (field.id for a many2one id), + - * / % == != < <= > >= && || !, if(c,a,b), round(x,n?), pct(a,b), min, max, abs, coalesce, concat, days_since(date), days_until(date), today(), len}; chart {chart_type: bar|horizontal_bar|stacked_bar|line|donut, series_groupby? (second groupby: one series per value, stacked with stacked_bar), model, domain, groupby ('field', 'date_field:month', or '' for one bar per environment), measure (as aggregate), limit<=100, order?}; markdown {content}; pivot {model, domain, rows (groupby), columns? (groupby; with several environments and no columns, the environments are the columns), measure (as aggregate), limit<=100 rows}; text {template, datasets (as artifact datasets)}: rendered text with a copy button, e.g. a status update; template syntax {{dataset}} (a count), {{#each dataset}}{{name}} {{user_id}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expression}}; artifact {html, height (120..1200, initial; the frame then fits its content), datasets: [{name, kind: search_read|read_group|search_count, model, domain, fields, groupby, order?, limit<=500, environment? (one of the widget's environment_ids; the first by default)}], allowed_models?: [model names odx.query may read besides the datasets' models]}. Domains accept date placeholders such as {{today}} and {{days_ago:N}}. Artifact contract: html is body markup with inline <style>/<script> (max 512 KB) run in a sandboxed iframe whose CSP is default-src 'none': no network, no external scripts, fonts or CDNs, images only as data: URIs; draw charts with inline SVG or canvas. Bridge: window.odx.onData(cb) calls cb({datasets, environments}) now and on every refresh (environments: [{id, name}] of the widget, also in window.odx.environments), where datasets[name] is {rows, total_count} for search_read, the group rows for read_group and a number for search_count; window.odx.query({kind, model, domain, fields?, groupby?, order?, limit<=500, offset?, environment? (name or id of one of the widget's environments; the first by default)}) returns a Promise of the same shape, read-only, for chained or paged reads (allowed models only, at most 8 at once); window.odx.copy(text) copies to the clipboard; window.odx.openUrl(url) and plain <a href='https://...'> links open the system browser; window.odx.openRecord(model, id) opens a record in Odoo; window.odx.onTheme(cb) gets {theme: 'light'|'dark'}; window.odx.resize(px) fixes the height and stops auto-fit. Do not use localStorage or embed data snapshots: read live with datasets or odx.query. Style only with the host CSS variables so both themes work: --bg --surface --surface-2 --border --border-strong --text --text-2 --text-3 --accent --accent-fg --accent-soft --ok --warn --danger --info and --chart-1..--chart-8. Avoid 100vh or height:100%, which defeat auto-fit; the user can open the artifact full screen."
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Optional screens of the dashboard: [{id, title}] (ids simple, at most 20). Widgets with page: '<id>' show on that tab; widgets without page sit on the first. Omit to keep the saved pages."
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Optional global filters shown in a filter bar: [{id, label, kind: month | date (a day, YYYY-MM-DD, no filter until picked) | select {options: [{value, label}], multiple?} | record {model, environment_id (name or id from envs), domain?, multiple?} | text}] (at most 15). Domains, dataset domains and text templates use {{param:id}}; month params also expose {{param:id.start}}, .end, .next, .prev, .year, .month and .mm (YYYY-MM-DD dates; a month defaults to the current one). A condition whose param has no value is dropped (it becomes [\"id\", \"!=\", false]). Omit to keep the saved params."
+        }
+      },
+      "required": [
+        "name",
+        "widgets"
+      ],
+      "additionalProperties": false
+    },
+    "dashboards": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional tag filter (case-insensitive)."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "Output format."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "view_run": {
       "type": "object",
       "properties": {

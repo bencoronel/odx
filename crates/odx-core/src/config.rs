@@ -288,7 +288,9 @@ pub(crate) struct VaultData {
     pub global_context: Value,
     pub clients: Vec<crate::clients::ClientGrant>,
     pub rules: Vec<crate::policy::Rule>,
-    pub views: Vec<crate::views::SavedView>,
+    pub dashboards: Vec<crate::dashboards::Dashboard>,
+    /// Versions of dashboards an agent replaced, to restore.
+    pub dashboard_revisions: Vec<crate::dashboards::DashboardRevision>,
     pub settings: Settings,
     /// Named outbound proxies.
     pub proxies: Vec<crate::proxy::ProxyProfile>,
@@ -455,6 +457,11 @@ struct StoredVaultData {
     #[serde(default)]
     rules: Vec<crate::policy::Rule>,
     #[serde(default)]
+    dashboards: Vec<crate::dashboards::Dashboard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dashboard_revisions: Vec<crate::dashboards::DashboardRevision>,
+    /// Legacy single-query saved views, migrated into `dashboards` on load.
+    #[serde(default, skip_serializing)]
     views: Vec<crate::views::SavedView>,
     #[serde(default, deserialize_with = "stored_settings")]
     settings: Settings,
@@ -485,7 +492,9 @@ impl Serialize for VaultData {
             global_context: self.global_context.clone(),
             clients: self.clients.clone(),
             rules: self.rules.clone(),
-            views: self.views.clone(),
+            dashboards: self.dashboards.clone(),
+            dashboard_revisions: self.dashboard_revisions.clone(),
+            views: Vec::new(),
             settings: self.settings,
             mcp_json: self.mcp_json,
             proxies: self.proxies.clone(),
@@ -503,6 +512,15 @@ impl<'de> Deserialize<'de> for VaultData {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         let stored = StoredVaultData::deserialize(deserializer)?;
+        let mut dashboards = stored.dashboards;
+        for d in &mut dashboards {
+            d.move_default_environment_into_widgets();
+        }
+        for legacy in stored.views {
+            if !dashboards.iter().any(|d| d.id == legacy.id) {
+                dashboards.push(crate::dashboards::Dashboard::from_saved_view(legacy));
+            }
+        }
         let mut data = Self {
             global_disabled_context: stored.global_disabled_context,
             global_headers: stored.global_headers,
@@ -510,7 +528,8 @@ impl<'de> Deserialize<'de> for VaultData {
             global_context: stored.global_context,
             clients: stored.clients,
             rules: stored.rules,
-            views: stored.views,
+            dashboards,
+            dashboard_revisions: stored.dashboard_revisions,
             settings: stored.settings,
             mcp_json: stored.mcp_json,
             proxies: stored.proxies,

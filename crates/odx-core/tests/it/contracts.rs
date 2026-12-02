@@ -359,7 +359,7 @@ fn comparable(tool: &str, out: &ToolOutput) -> Value {
 #[tokio::test]
 async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
     // onchange depends on the Odoo version rather than the protocol; tools.rs covers it.
-    // Desktop/local tools (terminals, views, table windows, CSV export, browser open, approval status) do not speak
+    // Desktop/local tools (terminals, views, dashboards, table windows, CSV export, browser open, approval status) do not speak
     // Odoo wire protocols directly; see the terminal and views unit tests.
     let names: Vec<&str> = tool_definitions()
         .iter()
@@ -367,6 +367,12 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
         .filter(|name| {
             ![
                 "approval_status",
+                "dashboard_delete",
+                "dashboard_get",
+                "dashboard_patch_widget",
+                "dashboard_run",
+                "dashboard_save",
+                "dashboards",
                 "onchange",
                 "export_csv",
                 "open_record",

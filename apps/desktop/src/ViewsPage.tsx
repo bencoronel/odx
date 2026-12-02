@@ -1,724 +1,887 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useTranslation } from "react-i18next";
-import { ipc, type AlertCondition, type Environment, type SavedView, type SavedViewDraft, type ViewRunResult } from "./ipc";
+import {
+  ipc,
+  type Dashboard,
+  type DashboardDraft,
+  type DashboardWidget,
+  type Environment,
+  type SavedViewDraft,
+  type WidgetAction,
+  type WidgetRunResult,
+} from "./ipc";
 import { Icon } from "./Icon";
-import Select from "./Select";
 import SearchField from "./SearchField";
-import HeaderInput from "./HeaderInput";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { StageBadge, stageShortLabel } from "./StageBadge";
-import { useDismiss } from "./ContextMenu";
-import { MoreMenu } from "./Menu";
-import { FilterGroupEditor, applyPlaceholderToTree, createEmptyRoot, domainToTree, formatDomainReadable, treeToDomain, type FilterGroup } from "./ViewFilterBuilder";
-import { rowsTable, saveTable, type ExportFormat } from "./table";
-import { shellCommand } from "./shell/commands";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
-import { relativeTime, useNow } from "./time";
-import { usePageVisible, useOnShow } from "./pageVisibility";
-import { useFillIn } from "./fillIn";
-import { modalOpen } from "./modal";
-import { Banner, Button, Chip, IconButton, PanelHeader, Props, Segment, Segmented, StatusDot, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, field, filterOption, filterOptions, listEmpty, listEmptyIcon, listPane, listToolbar, method, panel, panelBody, searchIcon, searchInput, split, tile, valuesTable, valuesTables } from "./ui";
+import { useOnShow } from "./pageVisibility";
+import { WidgetCard, type WidgetLayout } from "./dashboards/WidgetCard";
+import { WidgetEditorDialog } from "./dashboards/WidgetEditorDialog";
+import { DashboardSettingsDialog } from "./dashboards/DashboardSettingsDialog";
+import { HistoryDialog } from "./dashboards/HistoryDialog";
+import { FilterBar, type ParamValues } from "./dashboards/FilterBar";
+import {
+  Banner,
+  Button,
+  Chip,
+  IconButton,
+  StatusDot,
+  cx,
+  detail,
+  detailHeader,
+  detailPane,
+  empty,
+  emptyIcon,
+  envList,
+  envListText,
+  listEmpty,
+  listEmptyIcon,
+  listPane,
+  listToolbar,
+  split,
+} from "./ui";
 
-type Template = {
+type DashboardTemplate = {
   id: string;
-  nameKey: string;
-  descKey: string;
-  model: string;
-  domain: unknown[];
-  fields: string[];
-  order: string;
-  limit: number;
+  nameKey: "dashboards.templates.health" | "dashboards.templates.invoicing";
+  descKey: "dashboards.templates.healthDesc" | "dashboards.templates.invoicingDesc";
+  tags: string[];
+  widgets: DashboardWidget[];
 };
 
-const TEMPLATES: Template[] = [
+const DASHBOARD_TEMPLATES: DashboardTemplate[] = [
   {
-    id: "failed-emails",
-    nameKey: "views.templates.failedEmails",
-    descKey: "views.templates.failedEmailsDesc",
-    model: "mail.mail",
-    domain: [["state", "=", "exception"], ["date", ">=", "{{days_ago:7}}"]],
-    fields: ["id", "subject", "email_to", "state", "date"],
-    order: "date desc",
-    limit: 50,
+    id: "instance-health",
+    nameKey: "dashboards.templates.health",
+    descKey: "dashboards.templates.healthDesc",
+    tags: ["ops"],
+    widgets: [
+      {
+        id: "kpi-failed-mail",
+        title: "Failed emails (7d)",
+        description: "mail.mail in exception",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "mail.mail",
+          domain: [["state", "=", "exception"], ["date", ">=", "{{days_ago:7}}"]],
+          aggregate: { kind: "count" },
+          format: "number",
+          suffix: "",
+          warn_above: 0,
+          err_above: 10,
+        },
+      },
+      {
+        id: "kpi-overdue-crons",
+        title: "Overdue crons",
+        description: "Active crons behind schedule",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "ir.cron",
+          domain: [["active", "=", true], ["nextcall", "<", "{{hours_ago:1}}"]],
+          aggregate: { kind: "count" },
+          format: "number",
+          suffix: "",
+          warn_above: 0,
+          err_above: 3,
+        },
+      },
+      {
+        id: "kpi-pending-modules",
+        title: "Pending modules",
+        description: "Modules waiting upgrade/install",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "ir.module.module",
+          domain: [["state", "in", ["to upgrade", "to install", "to remove"]]],
+          aggregate: { kind: "count" },
+          format: "number",
+          suffix: "",
+          warn_above: 0,
+        },
+      },
+      {
+        id: "tbl-failed-mail",
+        title: "Recent failed emails",
+        description: "Last 50 outgoing emails with errors",
+        col_span: 12,
+        environment_ids: [],
+        spec: {
+          kind: "table",
+          model: "mail.mail",
+          domain: [["state", "=", "exception"], ["date", ">=", "{{days_ago:7}}"]],
+          fields: ["id", "subject", "email_to", "state", "date"],
+          order: "date desc",
+          limit: 50,
+        },
+      },
+    ],
   },
   {
-    id: "overdue-crons",
-    nameKey: "views.templates.overdueCrons",
-    descKey: "views.templates.overdueCronsDesc",
-    model: "ir.cron",
-    domain: [["active", "=", true], ["nextcall", "<", "{{hours_ago:1}}"]],
-    fields: ["id", "name", "nextcall", "interval_number", "interval_type"],
-    order: "nextcall asc",
-    limit: 50,
-  },
-  {
-    id: "old-draft-invoices",
-    nameKey: "views.templates.draftInvoices",
-    descKey: "views.templates.draftInvoicesDesc",
-    model: "account.move",
-    domain: [["state", "=", "draft"], ["move_type", "in", ["out_invoice", "out_refund"]], ["create_date", "<=", "{{days_ago:7}}"]],
-    fields: ["id", "name", "partner_id", "amount_total", "create_date"],
-    order: "create_date asc",
-    limit: 50,
-  },
-  {
-    id: "pending-modules",
-    nameKey: "views.templates.pendingModules",
-    descKey: "views.templates.pendingModulesDesc",
-    model: "ir.module.module",
-    domain: [["state", "in", ["to upgrade", "to install", "to remove"]]],
-    fields: ["id", "name", "shortdesc", "state", "installed_version"],
-    order: "name asc",
-    limit: 100,
+    id: "invoicing-overview",
+    nameKey: "dashboards.templates.invoicing",
+    descKey: "dashboards.templates.invoicingDesc",
+    tags: ["finance"],
+    widgets: [
+      {
+        id: "kpi-draft-inv",
+        title: "Draft invoices",
+        description: "Customer invoices in draft",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "account.move",
+          domain: [["state", "=", "draft"], ["move_type", "in", ["out_invoice", "out_refund"]]],
+          aggregate: { kind: "count" },
+          format: "number",
+          suffix: "",
+        },
+      },
+      {
+        id: "kpi-posted-30d",
+        title: "Invoiced (30d)",
+        description: "Posted customer invoices",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "account.move",
+          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:30}}"]],
+          aggregate: { kind: "sum", field: "amount_total" },
+          format: "currency",
+          suffix: "",
+        },
+      },
+      {
+        id: "kpi-unpaid",
+        title: "Unpaid invoices",
+        description: "Posted invoices not paid",
+        col_span: 4,
+        environment_ids: [],
+        spec: {
+          kind: "kpi",
+          model: "account.move",
+          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["payment_state", "in", ["not_paid", "partial"]]],
+          aggregate: { kind: "count" },
+          format: "number",
+          suffix: "",
+        },
+      },
+      {
+        id: "chart-monthly",
+        title: "Invoicing by month",
+        description: "Sum of amount_total grouped by invoice_date:month",
+        col_span: 6,
+        environment_ids: [],
+        spec: {
+          kind: "chart",
+          chart_type: "bar",
+          model: "account.move",
+          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:365}}"]],
+          groupby: "invoice_date:month",
+          measure: { kind: "sum", field: "amount_total" },
+          limit: 12,
+        },
+      },
+      {
+        id: "chart-payment-state",
+        title: "Invoices by payment state",
+        description: "Distribution of posted customer invoices",
+        col_span: 6,
+        environment_ids: [],
+        spec: {
+          kind: "chart",
+          chart_type: "donut",
+          model: "account.move",
+          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:90}}"]],
+          groupby: "payment_state",
+          measure: { kind: "count" },
+          limit: 12,
+        },
+      },
+      {
+        id: "tbl-draft-old",
+        title: "Old draft invoices (>7d)",
+        description: "Draft invoices created more than 7 days ago",
+        col_span: 12,
+        environment_ids: [],
+        spec: {
+          kind: "table",
+          model: "account.move",
+          domain: [["state", "=", "draft"], ["move_type", "in", ["out_invoice", "out_refund"]], ["create_date", "<=", "{{days_ago:7}}"]],
+          fields: ["id", "name", "partner_id", "amount_total", "create_date"],
+          order: "create_date asc",
+          limit: 50,
+        },
+      },
+    ],
   },
 ];
 
-const INTERVALS = [5, 15, 30, 60, 360, 1440] as const;
-const PLACEHOLDERS = ["{{today}}", "{{now}}", "{{days_ago:7}}", "{{hours_ago:24}}"] as const;
+// Dashboards use the whole width; other detail panes keep their reading width.
+const dashboardDetail = detail.replace("max-w-[760px]", "max-w-none");
 
-function formatInterval(minutes: number, t: (k: string, o?: Record<string, unknown>) => string) {
-  if (minutes < 60) return t("views.intervals.minutes", { count: minutes });
-  if (minutes < 1440) return t("views.intervals.hours", { count: Math.round(minutes / 60) });
-  return t("views.intervals.days", { count: Math.round(minutes / 1440) });
+function dashboardToDraft(d: Dashboard, widgets = d.widgets): DashboardDraft {
+  return {
+    id: d.id,
+    name: d.name,
+    description: d.description,
+    tags: d.tags,
+    widgets,
+    pages: d.pages,
+    params: d.params,
+    schedule: d.schedule
+      ? {
+          enabled: d.schedule.enabled,
+          environment_ids: d.schedule.environment_ids,
+          interval_minutes: d.schedule.interval_minutes,
+          alert_on: d.schedule.alert_on,
+        }
+      : null,
+    monitor_widget_id: d.monitor_widget_id ?? null,
+  };
 }
 
-/** The rows of a view's result, filled in a screenful at a time when there are many. */
-const ResultBody = memo(function ResultBody({ rows, columns }: { rows: Record<string, unknown>[]; columns: string[] }) {
-  const [drawn] = useFillIn(rows.length, 50, 50);
-  return <tbody>{rows.slice(0, drawn).map((row, idx) => <tr key={String(row.id ?? idx)}>
-    {columns.map((col) => <td key={col} className="mono text-xs">{formatCell(row[col])}</td>)}
-  </tr>)}</tbody>;
-});
-
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined || value === false) return "—";
-  if (value === true) return "✓";
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === "number" && typeof value[1] === "string") return value[1];
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
-
-const LAST_ENV_KEY = "odx.views.lastEnv";
-function readLastEnvs(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(LAST_ENV_KEY) ?? "{}") as Record<string, string>; } catch { return {}; }
-}
-function saveLastEnv(viewId: string, envId: string) {
-  try { localStorage.setItem(LAST_ENV_KEY, JSON.stringify({ ...readLastEnvs(), [viewId]: envId })); } catch { /* optional */ }
-}
-
-const modelCache = new Map<string, string[]>();
-const fieldCache = new Map<string, string[]>();
-
-function ViewsPage({ envs, openInShell, initialDraft, onDraftConsumed }: { envs: Environment[]; openInShell?: (env: string, command: string) => void; initialDraft?: SavedViewDraft | null; onDraftConsumed?: () => void }) {
+function ViewsPage({
+  envs,
+  openInShell,
+  initialDraft,
+  onDraftConsumed,
+}: {
+  envs: Environment[];
+  openInShell?: (env: string, command: string) => void;
+  initialDraft?: SavedViewDraft | null;
+  onDraftConsumed?: () => void;
+}) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.views.listWidth");
-  const [views, setViews] = useState<SavedView[] | null>(null);
+  const [dashboards, setDashboards] = useState<Dashboard[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [error, setError] = useState<ErrorState>("");
-  const [editing, setEditing] = useState<SavedViewDraft | null>(null);
-  const [deleting, setDeleting] = useState<SavedView | null>(null);
+
+  const [widgetResults, setWidgetResults] = useState<Record<string, WidgetRunResult>>({});
+  const [runningWidgets, setRunningWidgets] = useState<Record<string, boolean>>({});
+
+  const [editingDashboard, setEditingDashboard] = useState<Dashboard | null | "new">(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [editingWidget, setEditingWidget] = useState<DashboardWidget | null | "new">(null);
+  const [deletingDashboard, setDeletingDashboard] = useState<Dashboard | null>(null);
+  const [deletingWidget, setDeletingWidget] = useState<DashboardWidget | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
 
-  useEffect(() => {
-    if (!initialDraft) return;
-    setEditing(initialDraft);
-    onDraftConsumed?.();
-  }, [initialDraft, onDraftConsumed]);
-  const [runEnvId, setRunEnvId] = useState<string>(() => envs[0]?.id ?? "");
-  const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<ViewRunResult | null>(null);
-  const [runError, setRunError] = useState<ErrorState>("");
-  const [exportNote, setExportNote] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  const now = useNow(true, 30_000);
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Widget ids repeat across dashboards (migrated views all use "main"): drop results of a dashboard no longer shown.
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  // Filter values and the open page of the dashboard on screen.
+  const [paramValues, setParamValues] = useState<ParamValues>({});
+  const paramValuesRef = useRef(paramValues);
+  paramValuesRef.current = paramValues;
+  const [activePage, setActivePage] = useState<string | null>(null);
+  // Dashboards open to read; Edit shows the controls that change them.
+  const [editMode, setEditMode] = useState(false);
+  // The filter values each widget last ran with, so a page shows fresh data without rerunning the rest.
+  const ranWith = useRef<Record<string, string>>({});
+  // An opened dashboard takes the whole width; the list comes back with "Back".
+  const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    if (!runEnvId && envs[0]) setRunEnvId(envs[0].id);
-    else if (runEnvId && !envs.some((e) => e.id === runEnvId)) setRunEnvId(envs[0]?.id ?? "");
-  }, [envs, runEnvId]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
-  const load = () => ipc.views().then((all) => {
-    setViews([...all].sort((a, b) => a.name.localeCompare(b.name)));
-  }, (reason) => setError(normalizeAppError(reason)));
-
-  useEffect(() => { void load(); }, []);
-  useOnShow(() => { void load(); });
-  const pageVisible = usePageVisible();
-  useEffect(() => {
-    const stop = listen("views-changed", () => { void load(); });
-    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
+  const load = useCallback(() => {
+    return ipc.dashboards().then(
+      (all) => {
+        const sorted = [...all].sort((a, b) => a.name.localeCompare(b.name));
+        setDashboards(sorted);
+        setSelectedId((prev) => (prev && sorted.some((d) => d.id === prev) ? prev : (sorted[0]?.id ?? null)));
+      },
+      (reason) => setError(normalizeAppError(reason)),
+    );
   }, []);
 
   useEffect(() => {
-    if (!pageVisible) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || modalOpen()) return;
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]");
-      if ((command && key === "f") || (!command && key === "/" && !typing)) {
-        if (!search.current) return;
-        event.preventDefault();
-        search.current.focus();
-        search.current.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pageVisible]);
+    void load();
+  }, [load]);
 
-  const visible = useMemo(() => {
-    const list = views ?? [];
-    const q = filter.trim().toLowerCase();
-    return q ? list.filter((v) => [v.name, v.model, v.description].some((s) => s.toLowerCase().includes(q))) : list;
-  }, [views, filter]);
+  useOnShow(() => {
+    void load();
+  });
 
-  const selected = views?.find((v) => v.id === selectedId) ?? visible[0];
-  useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId]);
   useEffect(() => {
-    setResult(null);
-    setRunError("");
-    setExportNote("");
-    if (selected) {
-      const remembered = readLastEnvs()[selected.id];
-      const preferred = (remembered && envs.some((e) => e.id === remembered) ? remembered : null)
-        ?? selected.schedule?.environment_ids.find((id) => envs.some((e) => e.id === id))
-        ?? envs[0]?.id ?? "";
-      if (preferred) setRunEnvId(preferred);
+    const unlisten = listen("views-changed", () => void load());
+    return () => {
+      void unlisten.then((fn) => fn(), () => undefined);
+    };
+  }, [load]);
+
+  // Convert legacy SavedViewDraft from Terminal ("Save as view") into a 1-widget Table dashboard.
+  useEffect(() => {
+    if (!initialDraft) return;
+    const draft: DashboardDraft = {
+      id: initialDraft.id ?? null,
+      name: initialDraft.name || initialDraft.model,
+      description: initialDraft.description,
+      tags: [],
+      pages: [],
+      params: [],
+      widgets: [
+        {
+          id: "main",
+          title: initialDraft.name || initialDraft.model,
+          description: initialDraft.description,
+          col_span: 12,
+          environment_ids: [],
+          spec: {
+            kind: "table",
+            model: initialDraft.model,
+            domain: initialDraft.domain ?? [],
+            fields: initialDraft.fields,
+            order: initialDraft.order ?? undefined,
+            limit: initialDraft.limit,
+          },
+        },
+      ],
+      schedule: initialDraft.schedule ?? null,
+      monitor_widget_id: "main",
+    };
+    onDraftConsumed?.();
+    void ipc.saveDashboard(draft).then(
+      (saved) => {
+        setSelectedId(saved.id);
+        setOpen(true);
+        void load();
+      },
+      (reason) => setError(normalizeAppError(reason)),
+    );
+  }, [initialDraft, onDraftConsumed, load]);
+
+  const selected = useMemo(
+    () => (dashboards ?? []).find((d) => d.id === selectedId) ?? null,
+    [dashboards, selectedId],
+  );
+
+  useEffect(() => {
+    setWidgetResults({});
+    setRunningWidgets({});
+    setParamValues({});
+    setActivePage(null);
+    setEditMode(false);
+    ranWith.current = {};
+  }, [selected?.id]);
+
+  const pages = selected?.pages ?? [];
+  const page = pages.find((p) => p.id === activePage)?.id ?? pages[0]?.id ?? null;
+  // A widget without a page sits on the first one.
+  const visibleWidgets = useMemo(
+    () => (selected?.widgets ?? []).filter((w) => !page || (w.page ?? pages[0]?.id) === page),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, page],
+  );
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of dashboards ?? []) {
+      for (const tag of d.tags) set.add(tag);
     }
-  }, [selected?.id, envs]);
-  const chooseRunEnv = (envId: string) => {
-    setRunEnvId(envId);
-    if (selected) saveLastEnv(selected.id, envId);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [dashboards]);
+
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return (dashboards ?? []).filter((d) => {
+      if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
+      if (!q) return true;
+      return (
+        d.name.toLowerCase().includes(q) ||
+        d.description.toLowerCase().includes(q) ||
+        d.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [dashboards, filter, activeTag]);
+
+  // Each widget reads its own environments; the dashboard has none.
+  const runWidget = useCallback(async (dash: Dashboard, widget: DashboardWidget) => {
+    if (widget.spec.kind === "markdown") return;
+    const params = paramValuesRef.current;
+    ranWith.current[widget.id] = JSON.stringify(params);
+    setRunningWidgets((prev) => ({ ...prev, [widget.id]: true }));
+    try {
+      const res = await ipc.runDashboardWidget(dash.id, widget.id, params);
+      if (selectedIdRef.current !== dash.id) return;
+      setWidgetResults((prev) => ({ ...prev, [widget.id]: res }));
+    } catch (reason) {
+      if (selectedIdRef.current !== dash.id) return;
+      setWidgetResults((prev) => ({
+        ...prev,
+        [widget.id]: {
+          widget_id: widget.id,
+          environments: [],
+          error: formatAppError(normalizeAppError(reason)),
+          duration_ms: 0,
+          at: new Date().toISOString(),
+        },
+      }));
+    } finally {
+      setRunningWidgets((prev) => ({ ...prev, [widget.id]: false }));
+    }
+  }, []);
+
+  const runAllWidgets = useCallback(
+    async (dash: Dashboard, widgets = dash.widgets) => {
+      const runnable = widgets.filter((w) => w.spec.kind !== "markdown");
+      await Promise.all(runnable.map((w) => runWidget(dash, w)));
+    },
+    [runWidget],
+  );
+
+  // Opening a dashboard, a page or new filter values loads the widgets on screen that have not run with them.
+  const paramsKey = JSON.stringify(paramValues);
+  useEffect(() => {
+    if (!open || !selected) return;
+    const stale = visibleWidgets.filter((w) => ranWith.current[w.id] !== paramsKey);
+    if (stale.length > 0) void runAllWidgets(selected, stale);
+    // A restore clears ranWith, so updated_at then reruns the widgets on screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, selected?.id, selected?.updated_at, page, paramsKey]);
+
+  const applyAction = useCallback((action: WidgetAction, value: unknown) => {
+    if (action.kind === "set_param") {
+      setParamValues((prev) => ({ ...prev, [action.param]: value }));
+      if (action.page) setActivePage(action.page);
+    } else if (action.kind === "open_page") {
+      setActivePage(action.page);
+    }
+  }, []);
+
+  const persistDashboard = async (draft: DashboardDraft) => {
+    try {
+      const saved = await ipc.saveDashboard(draft);
+      setSelectedId(saved.id);
+        setOpen(true);
+      await load();
+    } catch (reason) {
+      setError(normalizeAppError(reason));
+      throw reason;
+    }
   };
 
-  const openBlank = () => setEditing({
-    name: "", description: "", model: "", domain: [], fields: ["id", "display_name"], order: "", limit: 50,
-    schedule: null,
-  });
+  const handleSaveWidget = async (widget: DashboardWidget) => {
+    if (!selected) return;
+    const exists = selected.widgets.some((w) => w.id === widget.id);
+    const nextWidgets = exists
+      ? selected.widgets.map((w) => (w.id === widget.id ? widget : w))
+      : [...selected.widgets, widget];
+    await persistDashboard(dashboardToDraft(selected, nextWidgets));
+    setEditingWidget(null);
+    if (widget.spec.kind !== "markdown") {
+      const updated: Dashboard = { ...selected, widgets: nextWidgets };
+      void runWidget(updated, widget);
+    }
+  };
 
-  const openTemplate = (tpl: Template) => setEditing({
-    name: t(tpl.nameKey as never),
-    description: t(tpl.descKey as never),
-    model: tpl.model,
-    domain: tpl.domain,
-    fields: tpl.fields,
-    order: tpl.order,
-    limit: tpl.limit,
-    schedule: null,
-  });
+  const handleLayoutWidget = async (widgetId: string, layout: WidgetLayout) => {
+    if (!selected) return;
+    const nextWidgets = selected.widgets.map((w) => (w.id === widgetId ? { ...w, ...layout } : w));
+    await persistDashboard(dashboardToDraft(selected, nextWidgets));
+  };
 
-  const openEdit = (view: SavedView) => setEditing({
-    id: view.id,
-    name: view.name,
-    description: view.description,
-    model: view.model,
-    domain: view.domain,
-    fields: view.fields,
-    order: view.order ?? "",
-    limit: view.limit,
-    schedule: view.schedule ? {
-      enabled: view.schedule.enabled,
-      environment_ids: view.schedule.environment_ids,
-      interval_minutes: view.schedule.interval_minutes,
-      alert_on: view.schedule.alert_on,
-    } : null,
-  });
+  const handleDragEnd = async (event: DragEndEvent) => {
+    if (!selected || !event.over || event.active.id === event.over.id) return;
+    const oldIdx = selected.widgets.findIndex((w) => w.id === event.active.id);
+    const newIdx = selected.widgets.findIndex((w) => w.id === event.over?.id);
+    if (oldIdx === -1 || newIdx === -1) return;
+    const reordered = arrayMove(selected.widgets, oldIdx, newIdx);
+    setDashboards((prev) =>
+      prev ? prev.map((d) => (d.id === selected.id ? { ...d, widgets: reordered } : d)) : prev,
+    );
+    await persistDashboard(dashboardToDraft(selected, reordered));
+  };
 
-  async function runSelected() {
-    if (!selected || !runEnvId || running) return;
-    setRunning(true);
-    setRunError("");
-    setExportNote("");
+  const handleDeleteDashboard = async () => {
+    if (!deletingDashboard) return;
+    setBusyDelete(true);
     try {
-      const res = await ipc.runView(selected.id, runEnvId);
-      setResult(res);
+      await ipc.deleteDashboard(deletingDashboard.id);
+      setDeletingDashboard(null);
+      setOpen(false);
+      await load();
     } catch (reason) {
-      setRunError(normalizeAppError(reason));
+      setError(normalizeAppError(reason));
     } finally {
-      setRunning(false);
+      setBusyDelete(false);
     }
-  }
+  };
 
-  async function exportResult(format: ExportFormat) {
-    if (!result || !selected) return;
-    const table = { ...rowsTable(result.rows), model: selected.model };
+  const handleDeleteWidget = async () => {
+    if (!selected || !deletingWidget) return;
+    setBusyDelete(true);
     try {
-      const savedPath = await saveTable(table, format);
-      setExportNote(t("views.exported", { path: savedPath }));
-    } catch (reason) {
-      setRunError(normalizeAppError(reason));
+      const nextWidgets = selected.widgets.filter((w) => w.id !== deletingWidget.id);
+      await persistDashboard(dashboardToDraft(selected, nextWidgets));
+      setDeletingWidget(null);
+    } finally {
+      setBusyDelete(false);
     }
-  }
+  };
 
-  if (views && views.length === 0 && !editing) {
-    return <div className={empty}>
-      <span className={emptyIcon()}><Icon name="table" /></span>
-      <h2>{t("views.emptyTitle")}</h2>
-      <div className="flex items-center gap-2 mt-2">
-        <Button variant="primary" onClick={openBlank}><Icon name="plus" />{t("views.create")}</Button>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-1.5 mt-4 max-w-[520px]">
-        {TEMPLATES.map((tpl) => <Button key={tpl.id} size="sm" variant="ghost" onClick={() => openTemplate(tpl)}>
-          {t(tpl.nameKey as never)}
-        </Button>)}
-      </div>
-    </div>;
-  }
+  const createFromTemplate = async (tpl: DashboardTemplate) => {
+    await persistDashboard({
+      id: null,
+      name: t(tpl.nameKey),
+      description: t(tpl.descKey),
+      tags: tpl.tags,
+      // Templates read the first environment; their widgets can be edited to read more.
+      widgets: tpl.widgets.map((w) => ({ ...w, environment_ids: envs[0] ? [envs[0].id] : [] })),
+      pages: [],
+      params: [],
+      schedule: null,
+      monitor_widget_id: tpl.widgets[0]?.id ?? null,
+    });
+  };
 
-  const runEnvOptions = envs.map((e) => ({
-    value: e.id,
-    label: e.stage ? `[${stageShortLabel[e.stage]}] ${e.name}` : e.name,
-  }));
-  const resultColumns = result ? (selected?.fields.length ? selected.fields : Object.keys(result.rows[0] ?? {})) : [];
+  const anyRunning = Object.values(runningWidgets).some(Boolean);
+  const focused = open && selected !== null;
 
-  return <div className={split} style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
-    <aside className={listPane} aria-label={t("views.listLabel")}>
-      <ListResizer width={listWidth} setWidth={setListWidth} label={t("views.resizeList")} />
-      <div className={listToolbar}>
-        <div className="flex items-center gap-2">
-          <SearchField className="grow min-w-0" inputRef={search} value={filter} onChange={setFilter} label={t("views.filterLabel")} placeholder={t("views.filterPlaceholder")} shortcut
-            filtered={!!filter.trim()} onClear={() => setFilter("")} clearLabel={t("environments.clearFilters")}
-            inputProps={{ "aria-keyshortcuts": "Control+F /" }} />
-          <MoreMenu label={t("views.templatesTitle")} items={TEMPLATES.map((tpl) => ({ label: t(tpl.nameKey as never), icon: "table", run: () => openTemplate(tpl) }))} />
-          <Button variant="primary" size="sm" iconOnly className="flex-none" onClick={openBlank} aria-label={t("views.create")} data-tip={t("views.create")}><Icon name="plus" /></Button>
+  return (
+    <div className={focused ? "flex-1 min-h-0 grid grid-cols-1" : split} style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
+      {!focused && (<>
+      <section className={listPane}>
+        <div className={listToolbar}>
+          <SearchField
+            inputRef={searchRef}
+            label={t("dashboards.searchPlaceholder")}
+            value={filter}
+            onChange={setFilter}
+            placeholder={t("dashboards.searchPlaceholder")}
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            iconOnly
+            aria-label={t("dashboards.newDashboard")}
+            onClick={() => setEditingDashboard("new")}
+          >
+            <Icon name="plus" />
+          </Button>
         </div>
-        {error && <Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
-      </div>
-      <ul className={envList} role="listbox" aria-label={t("views.listLabel")}>
-        {visible.map((view) => {
-          const sched = view.schedule;
-          const active = !!sched?.enabled;
-          const hasAlert = active && sched!.last_runs.some((r) => r.triggered || r.error);
-          return <li key={view.id} role="option" className="cv-row" aria-selected={!editing && view.id === selected?.id} tabIndex={view.id === selected?.id ? 0 : -1} onClick={() => { setEditing(null); setSelectedId(view.id); }}>
-            <span className={envListText}>
-              <span className="flex items-center gap-1.5 min-w-0">
-                <strong className="truncate">{view.name}</strong>
-                {active && <Chip tone={hasAlert ? "warn" : "info"} className="h-4! text-3xs! px-1!"><Icon name="clock" className="size-2.5!" />{formatInterval(sched!.interval_minutes, t as never)}</Chip>}
-              </span>
-              <small>{view.model}</small>
-            </span>
-            {active && <StatusDot className="ml-auto" kind="small" tone={hasAlert ? "warn" : "ok"} />}
-          </li>;
-        })}
-        {views && visible.length === 0 && <li className={listEmpty}>
-          <span className={listEmptyIcon}><Icon name="search" /></span>
-          <strong>{t("views.noMatches")}</strong>
-          <Button size="sm" className="mt-2" onClick={() => setFilter("")}><Icon name="x" />{t("environments.clearFilters")}</Button>
-        </li>}
-      </ul>
-    </aside>
 
-    <section className={detailPane}>
-      {editing ? <ViewForm key={editing.id ?? `new-${editing.model}-${editing.name}`} initial={editing} envs={envs} envId={runEnvId || envs[0]?.id}
-        onCancel={() => setEditing(null)}
-        onSaved={(saved) => { setEditing(null); setSelectedId(saved.id); void load(); }} />
-      : selected && <div className={cx(detail, "max-w-[1040px]!")}>
-        <header className={detailHeader}>
-          <div className="min-w-0 flex-[1_1_220px]">
-            <h2 className="flex items-center gap-2 min-w-0">
-              <span className="truncate">{selected.name}</span>
-              <code className={method("info")}>{selected.model}</code>
-            </h2>
-            {selected.description && <p className="text-fg-3 text-sm mt-0.5">{selected.description}</p>}
+        {allTags.length > 0 && (
+          <div className="flex flex-wrap gap-1 px-2.5 pb-2 border-b border-line">
+            <button
+              type="button"
+              className={cx(
+                "text-2xs px-2 py-0.5 rounded-full border cursor-pointer",
+                activeTag === null
+                  ? "bg-accent-soft border-accent/40 text-accent font-medium"
+                  : "bg-surface border-line text-fg-3 hover:text-fg",
+              )}
+              onClick={() => setActiveTag(null)}
+            >
+              {t("dashboards.all")}
+            </button>
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className={cx(
+                  "text-2xs px-2 py-0.5 rounded-full border cursor-pointer",
+                  activeTag === tag
+                    ? "bg-accent-soft border-accent/40 text-accent font-medium"
+                    : "bg-surface border-line text-fg-3 hover:text-fg",
+                )}
+                onClick={() => setActiveTag((prev) => (prev === tag ? null : tag))}
+              >
+                {tag}
+              </button>
+            ))}
           </div>
-          <span className="flex items-center gap-2 flex-wrap">
-            {envs.length > 0 && <Select className="w-[210px]!" label={t("common.environment")} value={runEnvId} options={runEnvOptions} onChange={chooseRunEnv} />}
-            <Button variant="primary" size="sm" disabled={!runEnvId || running} onClick={() => void runSelected()}>
-              <Icon name={running ? "refresh" : "arrow"} className={running ? "animate-spin" : undefined} />
-              {running ? t("views.running") : t("views.run")}
-            </Button>
-            {openInShell && runEnvId && <IconButton size="sm" aria-label={t("environments.openShell")} data-tip={t("environments.openShell")} onClick={() => {
-              const env = envs.find((e) => e.id === runEnvId);
-              if (!env) return;
-              const cmd = shellCommand({
-                model: selected.model,
-                method: "search_read",
-                args: [selected.domain],
-                kwargs: {
-                  ...(selected.fields.length ? { fields: selected.fields } : {}),
-                  ...(selected.order ? { order: selected.order } : {}),
-                  limit: selected.limit,
-                },
-              });
-              openInShell(env.name, cmd);
-            }}><Icon name="terminal" /></IconButton>}
-            <IconButton size="sm" aria-label={t("common.edit")} data-tip={t("common.edit")} onClick={() => openEdit(selected)}><Icon name="pencil" /></IconButton>
-            <IconButton size="sm" aria-label={t("common.delete")} data-tip={t("common.delete")} onClick={() => setDeleting(selected)}><Icon name="trash" /></IconButton>
-          </span>
-        </header>
+        )}
 
-        <section className={panel}>
-          <PanelHeader>
-            <h3>{t("views.queryTitle")}</h3>
-            <span className="text-xs text-fg-3 mono">{selected.order ? `${selected.order} · ` : ""}{t("views.limit")}: {selected.limit}</span>
-          </PanelHeader>
-          <Props compact>
-            <div><dt>{t("views.fields")}</dt><dd className="mono">{selected.fields.length ? selected.fields.join(", ") : t("views.allDefaultFields")}</dd></div>
-            <div><dt>{t("views.filters")}</dt><dd className="mono">{formatDomainReadable(selected.domain) || t("views.noFilters")}</dd></div>
-          </Props>
-        </section>
-
-        <section className={panel}>
-          <PanelHeader>
-            <h3>{t("views.scheduleTitle")}</h3>
-            <span className="flex items-center gap-2">
-              <Chip tone={selected.schedule?.enabled ? "ok" : undefined}>{t(selected.schedule?.enabled ? "views.scheduleActive" : "views.scheduleOff")}</Chip>
-              <Button size="sm" onClick={() => openEdit(selected)}><Icon name="clock" />{t("views.configureSchedule")}</Button>
-            </span>
-          </PanelHeader>
-          {selected.schedule?.enabled && <div className={cx(panelBody, "grid gap-2.5")}>
-            <div className="flex flex-wrap items-center gap-2 text-sm text-fg-2">
-              <Chip tone="info"><Icon name="clock" />{formatInterval(selected.schedule.interval_minutes, t as never)}</Chip>
-              <Chip>{selected.schedule.alert_on.kind === "any_rows" ? t("views.alerts.anyRows")
-                : selected.schedule.alert_on.kind === "changed" ? t("views.alerts.changed")
-                : t("views.alerts.countAbove", { threshold: selected.schedule.alert_on.threshold })}</Chip>
-              {selected.schedule.last_run_at && <span className="text-fg-3 text-xs ml-auto">{t("views.lastRun", { time: relativeTime(selected.schedule.last_run_at, now) })}</span>}
+        <div className={envList}>
+          {dashboards === null ? (
+            <div className={listEmpty}>
+              <Icon name="spinner" className="animate-spin" />
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {selected.schedule.environment_ids.map((id) => {
-                const env = envs.find((e) => e.id === id);
-                const run = selected.schedule!.last_runs.find((r) => r.environment_id === id);
-                return <Chip key={id} tone={run?.error ? "danger" : run?.triggered ? "warn" : run ? "ok" : undefined}>
-                  <StageBadge stage={env?.stage} compact />
-                  <span>{env?.name ?? run?.environment_name ?? id}</span>
-                  {run && <span className="mono text-2xs opacity-85">· {run.error ? t("service.error") : `${run.count}`}</span>}
-                </Chip>;
-              })}
-            </div>
-          </div>}
-        </section>
-
-        {runError && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(runError)}</Banner>}
-        {exportNote && <Banner tone="ok" compact role="status"><Icon name="check" />{exportNote}</Banner>}
-
-        {result && <section className={panel}>
-          <PanelHeader>
-            <h3>{t("views.resultsTitle", { shown: result.rows.length, total: result.total_count })} <span className="font-normal text-fg-3">· {result.environment_name} · {result.duration_ms} ms</span></h3>
-            <span className="flex items-center gap-1.5">
-              {result.rows.length > 0 && <>
-                <Button size="sm" onClick={() => void ipc.openTableWindow({ table: { ...rowsTable(result.rows), model: selected.model }, title: `${selected.name} · ${result.environment_name}` }, `${selected.name} · ${result.environment_name}`).catch(() => undefined)}><Icon name="table" />{t("activity.openTable")}</Button>
-                <Button size="sm" variant="ghost" onClick={() => void exportResult("csv")}>CSV</Button>
-                <Button size="sm" variant="ghost" onClick={() => void exportResult("csv-excel")}>CSV (;)</Button>
-                <Button size="sm" variant="ghost" onClick={() => void exportResult("json")}>JSON</Button>
-              </>}
-            </span>
-          </PanelHeader>
-          {result.rows.length === 0 ? <p className={cx(panelBody, "text-fg-3 text-sm")}>{t("views.noRows")}</p>
-            : <div className={cx(valuesTables, "overflow-x-auto")}>
-              <table className={valuesTable}>
-                <thead><tr>{resultColumns.map((col) => <th key={col} scope="col" className="mono">{col}</th>)}</tr></thead>
-                <ResultBody key={result.at} rows={result.rows} columns={resultColumns} />
-              </table>
-            </div>}
-        </section>}
-      </div>}
-    </section>
-
-    <ConfirmDialog
-      open={deleting !== null}
-      busy={busyDelete}
-      destructive
-      title={t("views.deleteTitle")}
-      description={deleting ? t("views.deleteDescription", { name: deleting.name }) : ""}
-      confirmLabel={t("common.delete")}
-      onOpenChange={(open) => { if (!open && !busyDelete) setDeleting(null); }}
-      onConfirm={async () => {
-        if (!deleting) return;
-        setBusyDelete(true);
-        try { await ipc.deleteView(deleting.id); setDeleting(null); await load(); }
-        finally { setBusyDelete(false); }
-      }}
-    />
-  </div>;
-}
-
-function TargetEnvsSelect({ envs, selectedIds, onChange }: {
-  envs: Environment[];
-  selectedIds: string[];
-  onChange: (ids: string[]) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const root = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => root.current, () => setOpen(false));
-
-  const selected = envs.filter((env) => selectedIds.includes(env.id));
-  const q = query.trim().toLowerCase();
-  const visible = envs.filter((env) => !q || env.name.toLowerCase().includes(q) || (env.project ?? "").toLowerCase().includes(q));
-  const toggle = (id: string) => onChange(selectedIds.includes(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]);
-
-  return <div className="relative" ref={root} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>
-    <button
-      type="button"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      aria-label={t("views.targetEnvironments")}
-      className="w-full h-8 px-2.5 rounded-md border border-line bg-surface-2 text-sm text-fg flex items-center justify-between gap-2 cursor-pointer hover:border-line-2 transition-colors"
-      onClick={() => setOpen((o) => !o)}
-    >
-      <span className="flex items-center gap-1.5 min-w-0 truncate">
-        {selected.length === 0 ? <span className="text-fg-3">{t("views.selectEnvironments")}</span>
-          : selected.length === 1 ? <><StageBadge stage={selected[0].stage} compact /><span className="truncate">{selected[0].name}</span></>
-            : <><span>{t("views.environmentsSelected", { count: selected.length })}</span><span className="text-fg-3 truncate">· {selected.map((e) => e.name).join(", ")}</span></>}
-      </span>
-      <Icon name="caretDown" className={cx("size-3.5 text-fg-3 shrink-0 transition-transform", open && "rotate-180")} />
-    </button>
-    {open && <div role="dialog" aria-label={t("views.targetEnvironments")}
-      className="absolute left-0 right-0 bottom-full mb-1 z-30 rounded-lg border border-line bg-surface shadow-lg overflow-hidden">
-      {envs.length > 6 && <div className="p-2 border-b border-line">
-        <label className="relative block">
-          <Icon name="search" className={searchIcon} />
-          <input className={searchInput} autoFocus type="search" value={query} placeholder={t("environments.filterPlaceholder")} aria-label={t("environments.filterLabel")} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-      </div>}
-      {envs.length > 1 && <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-line bg-surface-2/60 text-xs">
-        <span className="text-fg-3">{t("views.environmentsSelected", { count: selected.length })}</span>
-        <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" onClick={() => onChange(envs.map((e) => e.id))}>{t("views.selectAll")}</Button>
-          <Button size="sm" variant="ghost" onClick={() => onChange([])}>{t("views.selectNone")}</Button>
-        </div>
-      </div>}
-      <ul className={cx(filterOptions, "max-h-56 overflow-y-auto p-1.5")} aria-label={t("views.targetEnvironments")}>
-        {visible.map((env) => {
-          const checked = selectedIds.includes(env.id);
-          return <li key={env.id}>
-            <label className={filterOption}>
-              <input type="checkbox" checked={checked} onChange={() => toggle(env.id)} />
-              <StageBadge stage={env.stage} compact />
-              <span className="truncate">{env.name}</span>
-              {env.project && <span className="ml-auto text-fg-3 text-2xs truncate max-w-[120px]">{env.project}</span>}
-            </label>
-          </li>;
-        })}
-        {visible.length === 0 && <li className="px-2 py-1.5 text-fg-3 text-xs">{t("environments.noMatches")}</li>}
-      </ul>
-    </div>}
-  </div>;
-}
-
-function ViewForm({ initial, envs, envId, onCancel, onSaved }: {
-  initial: SavedViewDraft;
-  envs: Environment[];
-  envId?: string;
-  onCancel: () => void;
-  onSaved: (view: SavedView) => void;
-}) {
-  const { t } = useTranslation();
-  const [name, setName] = useState(initial.name);
-  const [description, setDescription] = useState(initial.description);
-  const [model, setModel] = useState(initial.model);
-  const [fieldsText, setFieldsText] = useState(initial.fields.join(", "));
-  const [order, setOrder] = useState(initial.order ?? "");
-  const [limit, setLimit] = useState(String(initial.limit || 50));
-  const nextNodeId = useRef(1);
-  const allocId = () => nextNodeId.current++;
-  const [initialTree] = useState<FilterGroup | null>(() => domainToTree(initial.domain ?? [], () => nextNodeId.current++));
-  const [filterMode, setFilterMode] = useState<"visual" | "json">(initialTree ? "visual" : "json");
-  const [filterTree, setFilterTree] = useState<FilterGroup>(() => initialTree ?? createEmptyRoot(() => nextNodeId.current++));
-  const [domainText, setDomainText] = useState(() => JSON.stringify(initial.domain ?? [], null, 2));
-  const [scheduleEnabled, setScheduleEnabled] = useState(initial.schedule?.enabled ?? false);
-  const [intervalMinutes, setIntervalMinutes] = useState(String(initial.schedule?.interval_minutes ?? 60));
-  const [alertKind, setAlertKind] = useState<AlertCondition["kind"]>(initial.schedule?.alert_on.kind ?? "any_rows");
-  const [threshold, setThreshold] = useState(String(initial.schedule?.alert_on.kind === "count_above" ? initial.schedule.alert_on.threshold : 0));
-  const [targetEnvs, setTargetEnvs] = useState<string[]>(initial.schedule?.environment_ids ?? (envs[0] ? [envs[0].id] : []));
-  const [busy, setBusy] = useState(false);
-  const [modelSuggestions, setModelSuggestions] = useState<string[]>(() => (envId && modelCache.get(envId)) || []);
-  const [fieldSuggestions, setFieldSuggestions] = useState<string[]>(() => (envId && model.trim() && fieldCache.get(`${envId}:${model.trim()}`)) || []);
-
-  // Load Odoo model names once per environment for live autocomplete.
-  useEffect(() => {
-    if (!envId || typeof ipc.shell !== "function") return;
-    const cached = modelCache.get(envId);
-    if (cached) { setModelSuggestions(cached); return; }
-    let live = true;
-    ipc.shell({ environment_id: envId, model: "ir.model", method: "search_read", args: [[]], kwargs: { fields: ["model"], limit: 1500 }, context: {}, confirmed: false })
-      .then((res) => {
-        if (!live || !Array.isArray(res.data)) return;
-        const names = (res.data as { model?: string }[]).map((r) => r.model).filter((m): m is string => typeof m === "string").sort();
-        modelCache.set(envId, names);
-        setModelSuggestions(names);
-      }, () => undefined);
-    return () => { live = false; };
-  }, [envId]);
-
-  // Load field names for the typed Odoo model.
-  useEffect(() => {
-    const target = model.trim();
-    if (!envId || !target || !target.includes(".") || typeof ipc.shell !== "function") { setFieldSuggestions([]); return; }
-    const key = `${envId}:${target}`;
-    const cached = fieldCache.get(key);
-    if (cached) { setFieldSuggestions(cached); return; }
-    let live = true;
-    const timer = setTimeout(() => {
-      ipc.shell({ environment_id: envId, model: target, method: "fields_get", args: [], kwargs: { attributes: ["string"] }, context: {}, confirmed: false })
-        .then((res) => {
-          if (!live || !res.data || typeof res.data !== "object") return;
-          const names = Object.keys(res.data as Record<string, unknown>).sort();
-          fieldCache.set(key, names);
-          setFieldSuggestions(names);
-        }, () => { if (live) setFieldSuggestions([]); });
-    }, 300);
-    return () => { live = false; clearTimeout(timer); };
-  }, [envId, model]);
-
-  let parsedJsonDomain: unknown = null;
-  try { parsedJsonDomain = JSON.parse(domainText); } catch { /* shown below */ }
-  const jsonValid = Array.isArray(parsedJsonDomain);
-  const activeDomain = filterMode === "visual" ? treeToDomain(filterTree) : (jsonValid ? (parsedJsonDomain as unknown[]) : null);
-  const domainValid = activeDomain !== null;
-  const limitNum = Number(limit);
-  const limitValid = Number.isInteger(limitNum) && limitNum >= 1 && limitNum <= 500;
-  const canSave = !!name.trim() && !!model.trim() && domainValid && limitValid && (!scheduleEnabled || targetEnvs.length > 0);
-  const row2 = "grid grid-cols-2 gap-3 max-sm:grid-cols-1";
-
-  const alertOn: AlertCondition = alertKind === "count_above"
-    ? { kind: "count_above", threshold: Math.max(0, Math.floor(Number(threshold) || 0)) }
-    : { kind: alertKind };
-
-  function switchMode(next: "visual" | "json") {
-    if (next === filterMode) return;
-    if (next === "json") {
-      setDomainText(JSON.stringify(treeToDomain(filterTree), null, 2));
-      setFilterMode("json");
-    } else if (jsonValid) {
-      const converted = domainToTree(parsedJsonDomain as unknown[], allocId);
-      if (converted) {
-        setFilterTree(converted);
-        setFilterMode("visual");
-      }
-    }
-  }
-
-  function insertPlaceholder(ph: string) {
-    if (filterMode === "json") {
-      setDomainText((cur) => cur.trim() === "[]" ? `[["create_date", ">=", "${ph}"]]` : cur);
-      return;
-    }
-    setFilterTree((tree) => applyPlaceholderToTree(tree, ph, allocId));
-  }
-
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (!canSave || busy || !activeDomain) return;
-    setBusy(true);
-    try {
-      const saved = await ipc.saveView({
-        id: initial.id,
-        name: name.trim(),
-        description: description.trim(),
-        model: model.trim(),
-        domain: activeDomain,
-        fields: fieldsText.split(/[\s,]+/).filter(Boolean),
-        order: order.trim() || null,
-        limit: limitNum,
-        schedule: scheduleEnabled || initial.schedule ? {
-          enabled: scheduleEnabled,
-          environment_ids: targetEnvs,
-          interval_minutes: Number(intervalMinutes),
-          alert_on: alertOn,
-        } : null,
-      });
-      onSaved(saved);
-    } finally { setBusy(false); }
-  }
-
-  const canSwitchToVisual = jsonValid && domainToTree(parsedJsonDomain as unknown[], () => 0) !== null;
-
-  return <form className={detail} aria-labelledby="view-form-title" onSubmit={(e) => void save(e)}>
-    <header className={detailHeader}>
-      <span className={tile()}><Icon name="table" /></span>
-      <h2 id="view-form-title" className="grow">{t(initial.id ? "views.editTitle" : "views.createTitle")}</h2>
-    </header>
-    <fieldset disabled={busy} className="grid gap-3 min-w-0 m-0 p-0 border-0">
-      <section className={panel}>
-        <PanelHeader><h3>{t("views.generalTitle")}</h3></PanelHeader>
-        <div className={cx(panelBody, "grid grid-cols-2 gap-x-3.5 gap-y-3 max-sm:grid-cols-1 pt-3.5 pb-3.5")}>
-          <label className={field}><span>{t("views.name")}</span><input autoFocus required maxLength={120} value={name} placeholder={t("views.namePlaceholder")} onChange={(e) => setName(e.target.value)} /></label>
-          <div className={field}><span id="view-model-label">{t("views.model")}</span><HeaderInput aria-labelledby="view-model-label" required className="mono" value={model} placeholder="res.partner" suggestions={modelSuggestions} onChange={setModel} onBlur={() => undefined} /></div>
-          <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("views.description")}</span><input maxLength={300} value={description} placeholder={t("views.descriptionPlaceholder")} onChange={(e) => setDescription(e.target.value)} /></label>
-        </div>
-      </section>
-
-      <section className={panel}>
-        <PanelHeader>
-          <h3>{t("views.queryTitle")}</h3>
-          <Segmented role="radiogroup" aria-label={t("views.filters")}>
-            <Segment role="radio" aria-checked={filterMode === "visual"} aria-pressed={filterMode === "visual"} disabled={filterMode === "json" && !canSwitchToVisual} onClick={() => switchMode("visual")}>{t("views.filtersVisual")}</Segment>
-            <Segment role="radio" aria-checked={filterMode === "json"} aria-pressed={filterMode === "json"} onClick={() => switchMode("json")}>JSON</Segment>
-          </Segmented>
-        </PanelHeader>
-        <div className={cx(panelBody, "grid gap-3 pt-3.5 pb-3.5")}>
-          {filterMode === "visual" ? (
-            <FilterGroupEditor
-              group={filterTree}
-              fieldSuggestions={fieldSuggestions}
-              placeholders={PLACEHOLDERS}
-              nextId={allocId}
-              onChange={setFilterTree}
-              onInsertPlaceholder={insertPlaceholder}
-            />
-          ) : (
-            <div className="grid gap-2">
-              <span className="text-xs font-medium text-fg-2">{t("views.filters")}</span>
-              <textarea rows={3} className="mono" aria-label={t("views.domain")} value={domainText} onChange={(e) => setDomainText(e.target.value)} />
-              {!jsonValid && <small className="text-danger text-xs">{t("views.domainInvalid")}</small>}
-              <div className="flex flex-wrap items-center gap-1">
-                <small className="text-fg-3 text-xs mr-1">{t("views.placeholders")}:</small>
-                {PLACEHOLDERS.map((ph) => <button key={ph} type="button" className="px-1.5 py-0.5 rounded-sm border border-line bg-surface-2 font-mono text-2xs text-fg-2 cursor-pointer hover:border-accent hover:text-fg"
-                  onClick={() => insertPlaceholder(ph)}>{ph}</button>)}
+          ) : filtered.length === 0 ? (
+            <div className={listEmpty}>
+              <div className={listEmptyIcon}><Icon name="table" /></div>
+              <p className="m-0 text-sm font-medium text-fg-2">{t("dashboards.emptyTitle")}</p>
+              <p className="m-0 text-xs text-fg-3">{t("dashboards.emptyHint")}</p>
+              <div className="flex flex-col gap-1.5 mt-3 w-full">
+                {DASHBOARD_TEMPLATES.map((tpl) => (
+                  <Button key={tpl.id} size="sm" onClick={() => void createFromTemplate(tpl)}>
+                    <Icon name="plus" /> {t(tpl.nameKey)}
+                  </Button>
+                ))}
               </div>
             </div>
+          ) : (
+            filtered.map((dash) => {
+              const hasAlert = Boolean(dash.schedule?.enabled && dash.schedule.last_runs.some((r) => r.triggered || r.error));
+              const active = dash.id === selectedId;
+              return (
+                <button
+                  key={dash.id}
+                  type="button"
+                  aria-current={active ? "true" : undefined}
+                  className={cx(
+                    "w-full text-left px-2.5 py-2 rounded-md border flex flex-col gap-1 cursor-pointer transition-colors",
+                    active
+                      ? "bg-accent-soft/70 border-accent/40 text-fg"
+                      : "bg-transparent border-transparent hover:bg-surface-2 text-fg",
+                  )}
+                  onClick={() => {
+                    setSelectedId(dash.id);
+                    setOpen(true);
+                  }}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {hasAlert && <StatusDot tone="warn" />}
+                    <span className={cx(envListText, "font-medium truncate flex-1")}>{dash.name}</span>
+                    <span className="text-2xs mono text-fg-3 shrink-0">{dash.widgets.length}</span>
+                  </div>
+                  {(dash.tags.length > 0 || dash.description) && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {dash.tags.slice(0, 3).map((tag) => (
+                        <Chip key={tag}>{tag}</Chip>
+                      ))}
+                      {dash.tags.length === 0 && dash.description && (
+                        <span className="text-2xs text-fg-3 truncate">{dash.description}</span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })
           )}
-          <label className={field}><span>{t("views.fields")}</span><input className="mono" value={fieldsText} placeholder="id, name, state, create_date" onChange={(e) => setFieldsText(e.target.value)} /></label>
-          <div className={row2}>
-            <label className={field}><span>{t("views.order")}</span><input className="mono" value={order} placeholder="create_date desc" onChange={(e) => setOrder(e.target.value)} /></label>
-            <label className={field}><span>{t("views.limit")}</span><input type="number" min={1} max={500} value={limit} onChange={(e) => setLimit(e.target.value)} /></label>
-          </div>
         </div>
       </section>
 
-      <section className={panel}>
-        <PanelHeader>
-          <label className="inline-flex items-center gap-2 text-sm font-medium text-fg cursor-pointer">
-            <input type="checkbox" checked={scheduleEnabled} onChange={(e) => setScheduleEnabled(e.target.checked)} />
-            <span>{t("views.enableSchedule")}</span>
-          </label>
-        </PanelHeader>
-        {scheduleEnabled && <div className={cx(panelBody, "grid gap-3 pt-3.5 pb-3.5")}>
-          <div className={row2}>
-            <label className={field}><span>{t("views.interval")}</span>
-              <Select label={t("views.interval")} value={intervalMinutes} onChange={setIntervalMinutes}
-                options={INTERVALS.map((m) => ({ value: String(m), label: formatInterval(m, t as never) }))} />
-            </label>
-            <label className={field}><span>{t("views.alertCondition")}</span>
-              <Select label={t("views.alertCondition")} value={alertKind} onChange={(v) => setAlertKind(v as AlertCondition["kind"])} options={[
-                { value: "any_rows", label: t("views.alerts.anyRows") },
-                { value: "count_above", label: t("views.alerts.countAboveOption") },
-                { value: "changed", label: t("views.alerts.changed") },
-              ]} />
-            </label>
+      <ListResizer width={listWidth} setWidth={setListWidth} label={t("navigation.views.title")} />
+      </>)}
+
+      <section className={detailPane}>
+        {error && (
+          <Banner tone="danger">
+            <Icon name="alert" />
+            <span className="grow">{formatAppError(error)}</span>
+            <IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton>
+          </Banner>
+        )}
+
+        {!focused || !selected ? (
+          <div className={empty}>
+            <div className={emptyIcon()}><Icon name="table" /></div>
+            <h2 className="m-0 text-base font-semibold text-fg">{t("dashboards.selectOrCreate")}</h2>
+            <p className="m-0 text-sm text-fg-3 max-w-md text-center">{t("dashboards.selectHint")}</p>
+            <div className="flex flex-wrap gap-2 justify-center mt-2">
+              <Button variant="primary" onClick={() => setEditingDashboard("new")}>
+                <Icon name="plus" /> {t("dashboards.newDashboard")}
+              </Button>
+              {DASHBOARD_TEMPLATES.map((tpl) => (
+                <Button key={tpl.id} onClick={() => void createFromTemplate(tpl)}>
+                  {t(tpl.nameKey)}
+                </Button>
+              ))}
+            </div>
           </div>
-          {alertKind === "count_above" && <label className={field}><span>{t("views.threshold")}</span>
-            <input type="number" min={0} value={threshold} onChange={(e) => setThreshold(e.target.value)} /></label>}
-          <div className={field}>
-            <span>{t("views.targetEnvironments")}</span>
-            {envs.length === 0 ? <small className="text-fg-3 text-xs">{t("clients.noEnvironmentsYet")}</small>
-              : <TargetEnvsSelect envs={envs} selectedIds={targetEnvs} onChange={setTargetEnvs} />}
+        ) : (
+          <div className={dashboardDetail}>
+            <div className={detailHeader}>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <IconButton size="sm" aria-label={t("common.back")} onClick={() => setOpen(false)}>
+                    <Icon name="arrow" className="rotate-180" />
+                  </IconButton>
+                  <h2 className="m-0 text-lg font-semibold text-fg truncate">{selected.name}</h2>
+                  {selected.tags.map((tag) => <Chip key={tag}>{tag}</Chip>)}
+                  {selected.schedule?.enabled && (
+                    <Chip tone={selected.schedule.last_runs.some((r) => r.triggered || r.error) ? "warn" : "ok"}>
+                      <Icon name="clock" /> {t("views.scheduleActive")}
+                    </Chip>
+                  )}
+                </div>
+                {selected.description && (
+                  <p className="m-0 mt-0.5 text-xs text-fg-3">{selected.description}</p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <Button
+                  variant="primary"
+                  disabled={anyRunning || selected.widgets.length === 0}
+                  onClick={() => void runAllWidgets(selected, visibleWidgets)}
+                >
+                  <Icon name={anyRunning ? "spinner" : "refresh"} className={anyRunning ? "animate-spin" : undefined} />
+                  {t("dashboards.refreshAll")}
+                </Button>
+                {editMode && (
+                  <>
+                    <Button onClick={() => setEditingWidget("new")}>
+                      <Icon name="plus" /> {t("dashboards.addWidget")}
+                    </Button>
+                    <IconButton aria-label={t("dashboards.history")} onClick={() => setHistoryOpen(true)}>
+                      <Icon name="clock" />
+                    </IconButton>
+                    <IconButton
+                      aria-label={t("dashboards.editDashboard")}
+                      onClick={() => setEditingDashboard(selected)}
+                    >
+                      <Icon name="settings" />
+                    </IconButton>
+                    <IconButton
+                      aria-label={t("common.delete")}
+                      onClick={() => setDeletingDashboard(selected)}
+                    >
+                      <Icon name="trash" />
+                    </IconButton>
+                  </>
+                )}
+                <Button variant={editMode ? "primary" : undefined} aria-pressed={editMode} onClick={() => setEditMode((on) => !on)}>
+                  <Icon name={editMode ? "check" : "pencil"} /> {editMode ? t("dashboards.doneEditing") : t("dashboards.edit")}
+                </Button>
+              </div>
+            </div>
+
+            {(selected.params.length > 0 || pages.length > 1) && (
+              <div className="flex flex-col gap-2 mb-3">
+                {pages.length > 1 && (
+                  <div className="flex items-center gap-1 flex-wrap border-b border-line" role="tablist" aria-label={t("dashboards.pages")}>
+                    {pages.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={p.id === page}
+                        className={cx(
+                          "px-3 py-1.5 text-xs border-0 border-b-2 -mb-px bg-transparent cursor-pointer",
+                          p.id === page ? "border-accent text-fg font-semibold" : "border-transparent text-fg-3 hover:text-fg",
+                        )}
+                        onClick={() => setActivePage(p.id)}
+                      >
+                        {p.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {selected.params.length > 0 && (
+                  <FilterBar dashboardId={selected.id} params={selected.params} values={paramValues} onChange={setParamValues} />
+                )}
+              </div>
+            )}
+
+            {selected.widgets.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-16 border border-dashed border-line rounded-md bg-surface-2/30">
+                <p className="m-0 text-sm font-medium text-fg-2">{t("dashboards.noWidgets")}</p>
+                <p className="m-0 text-xs text-fg-3 text-center max-w-md">{t("dashboards.noWidgetsHint")}</p>
+                <Button variant="primary" className="mt-2" onClick={() => { setEditMode(true); setEditingWidget("new"); }}>
+                  <Icon name="plus" /> {t("dashboards.addWidget")}
+                </Button>
+              </div>
+            ) : (
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => void handleDragEnd(e)}>
+                <SortableContext items={visibleWidgets.map((w) => w.id)} strategy={rectSortingStrategy}>
+                  <div className="grid grid-cols-12 gap-3 pb-6">
+                    {visibleWidgets.map((widget) => (
+                      <WidgetCard
+                        key={widget.id}
+                        dashboardId={selected.id}
+                        widget={widget}
+                        result={widgetResults[widget.id]}
+                        running={Boolean(runningWidgets[widget.id])}
+                        envs={envs}
+                        onRefresh={() => void runWidget(selected, widget)}
+                        onEdit={() => setEditingWidget(widget)}
+                        onDelete={() => setDeletingWidget(widget)}
+                        onLayout={(layout) => void handleLayoutWidget(widget.id, layout)}
+                        openInShell={openInShell}
+                        onAction={applyAction}
+                        editable={editMode}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
+              </DndContext>
+            )}
           </div>
-        </div>}
+        )}
       </section>
-    </fieldset>
-    <footer className="flex items-center gap-2 justify-end">
-      <Button disabled={busy} onClick={onCancel}>{t("common.cancel")}</Button>
-      <Button type="submit" variant="primary" disabled={busy || !canSave}>{busy ? t("common.saving") : t(initial.id ? "common.save" : "views.create")}</Button>
-    </footer>
-  </form>;
+
+      {historyOpen && selected && (
+        <HistoryDialog
+          dashboard={selected}
+          onRestored={() => {
+            ranWith.current = {};
+            setHistoryOpen(false);
+            void load();
+          }}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+
+      {editingDashboard !== null && (
+        <DashboardSettingsDialog
+          initial={editingDashboard === "new" ? null : editingDashboard}
+          envs={envs}
+          onSave={persistDashboard}
+          onClose={() => setEditingDashboard(null)}
+        />
+      )}
+
+      {editingWidget !== null && selected && (
+        <WidgetEditorDialog
+          initial={editingWidget === "new" ? null : editingWidget}
+          envs={envs}
+          pages={selected.pages}
+          params={selected.params}
+          defaultPage={page ?? undefined}
+          onSave={(w) => void handleSaveWidget(w)}
+          onClose={() => setEditingWidget(null)}
+        />
+      )}
+
+      {deletingDashboard && (
+        <ConfirmDialog
+          open
+          title={t("dashboards.deleteTitle")}
+          description={t("dashboards.deleteBody", { name: deletingDashboard.name })}
+          confirmLabel={t("common.delete")}
+          destructive
+          busy={busyDelete}
+          onConfirm={handleDeleteDashboard}
+          onOpenChange={(open) => { if (!open) setDeletingDashboard(null); }}
+        />
+      )}
+
+      {deletingWidget && (
+        <ConfirmDialog
+          open
+          title={t("dashboards.deleteWidgetTitle")}
+          description={t("dashboards.deleteWidgetBody", { name: deletingWidget.title })}
+          confirmLabel={t("common.delete")}
+          destructive
+          busy={busyDelete}
+          onConfirm={handleDeleteWidget}
+          onOpenChange={(open) => { if (!open) setDeletingWidget(null); }}
+        />
+      )}
+    </div>
+  );
 }
 
-export default memo(ViewsPage);
+export default ViewsPage;

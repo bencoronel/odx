@@ -1,3 +1,4 @@
+mod artifact_docs;
 mod code_mode;
 #[macro_use]
 mod command_list;
@@ -89,6 +90,12 @@ fn main() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(desktop.clone())
+        .manage(artifact_docs::ArtifactDocs::default())
+        .register_uri_scheme_protocol(artifact_docs::SCHEME, |ctx, request| {
+            ctx.app_handle()
+                .state::<artifact_docs::ArtifactDocs>()
+                .respond(request.uri().path())
+        })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 desktop::on_close_requested(window, api)
