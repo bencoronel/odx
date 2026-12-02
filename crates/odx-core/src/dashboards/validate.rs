@@ -29,22 +29,20 @@ fn valid_simple_field(raw: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// A read_group groupby (`field` or `field:granularity`), as the read_group tool accepts it.
 fn valid_groupby_expr(raw: &str) -> bool {
-    let s = raw.trim();
-    let mut parts = s.split(':');
-    let Some(field) = parts.next() else {
-        return false;
-    };
-    if !valid_simple_field(field) {
-        return false;
+    crate::tools::composite::valid_groupby(raw.trim())
+}
+
+/// The model and domain every Odoo-reading widget has.
+fn validate_source(model: &str, domain: &Value) -> Result<()> {
+    if !valid_model(model.trim()) {
+        return Err(OdxError::validation(
+            "validation.dashboard.model_invalid",
+            "invalid Odoo model name",
+        ));
     }
-    match parts.next() {
-        None => true,
-        Some(gran) => {
-            parts.next().is_none()
-                && matches!(gran, "day" | "week" | "month" | "quarter" | "year" | "hour")
-        }
-    }
+    validate_domain_value(domain)
 }
 
 fn valid_dataset_name(raw: &str) -> bool {
@@ -92,13 +90,7 @@ pub(crate) fn validate_dataset(ds: &ArtifactDataset) -> Result<()> {
             "invalid artifact dataset name",
         ));
     }
-    if !valid_model(ds.model.trim()) {
-        return Err(OdxError::validation(
-            "validation.dashboard.model_invalid",
-            "invalid Odoo model name",
-        ));
-    }
-    validate_domain_value(&ds.domain)?;
+    validate_source(&ds.model, &ds.domain)?;
     if ds.limit < 1 || ds.limit > MAX_VIEW_LIMIT {
         return Err(OdxError::validation(
             "validation.dashboard.limit_invalid",
@@ -121,23 +113,11 @@ pub(crate) fn validate_dataset(ds: &ArtifactDataset) -> Result<()> {
                     "invalid groupby expression",
                 ));
             }
-            if ds.fields.iter().any(|f| {
-                let s = f.trim();
-                let mut parts = s.split(':');
-                let Some(name) = parts.next() else {
-                    return true;
-                };
-                if !valid_simple_field(name) {
-                    return true;
-                }
-                match parts.next() {
-                    None => false,
-                    Some(op) => {
-                        parts.next().is_some()
-                            || !matches!(op, "sum" | "avg" | "min" | "max" | "count")
-                    }
-                }
-            }) {
+            if ds
+                .fields
+                .iter()
+                .any(|f| !crate::tools::composite::valid_aggregate(f.trim()))
+            {
                 return Err(OdxError::validation(
                     "validation.dashboard.fields_invalid",
                     "invalid aggregate field name",
@@ -196,16 +176,33 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
             model,
             domain,
             aggregate,
+            target,
+            sparkline,
             ..
         } => {
-            if !valid_model(model.trim()) {
-                return Err(OdxError::validation(
-                    "validation.dashboard.model_invalid",
-                    "invalid Odoo model name",
+            validate_source(model, domain)?;
+            validate_aggregate(aggregate)?;
+            match target {
+                None | Some(Value::Number(_)) => {}
+                Some(Value::String(src)) => {
+                    Expr::parse(src).map_err(|e| {
+                        OdxError::validation(
+                            "validation.dashboard.widget_invalid",
+                            format!("target: {e}"),
+                        )
+                    })?;
+                }
+                Some(_) => return Err(invalid_widget("target must be a number or an expression")),
+            }
+            if let Some(line) = sparkline
+                && (!valid_simple_field(&line.field)
+                    || !["day", "week", "month", "quarter", "year"]
+                        .contains(&line.granularity.as_str()))
+            {
+                return Err(invalid_widget(
+                    "sparkline needs a date field and a granularity of day, week, month, quarter or year",
                 ));
             }
-            validate_domain_value(domain)?;
-            validate_aggregate(aggregate)?;
         }
         WidgetSpec::Table {
             model,
@@ -214,13 +211,7 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
             limit,
             ..
         } => {
-            if !valid_model(model.trim()) {
-                return Err(OdxError::validation(
-                    "validation.dashboard.model_invalid",
-                    "invalid Odoo model name",
-                ));
-            }
-            validate_domain_value(domain)?;
+            validate_source(model, domain)?;
             if fields.iter().any(|f| !valid_field_path(f.trim())) {
                 return Err(OdxError::validation(
                     "validation.dashboard.fields_invalid",
@@ -242,13 +233,7 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
             limit,
             ..
         } => {
-            if !valid_model(model.trim()) {
-                return Err(OdxError::validation(
-                    "validation.dashboard.model_invalid",
-                    "invalid Odoo model name",
-                ));
-            }
-            validate_domain_value(domain)?;
+            validate_source(model, domain)?;
             // No groupby: one bar per environment.
             if !groupby.trim().is_empty() && !valid_groupby_expr(groupby) {
                 return Err(OdxError::validation(
@@ -272,10 +257,7 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
             measure,
             limit,
         } => {
-            if !valid_model(model.trim()) {
-                return Err(invalid_widget("invalid Odoo model name"));
-            }
-            validate_domain_value(domain)?;
+            validate_source(model, domain)?;
             if !valid_groupby_expr(rows)
                 || (!columns.trim().is_empty() && !valid_groupby_expr(columns))
             {
@@ -298,7 +280,7 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
             })?;
             validate_datasets(widget, datasets)?;
         }
-        WidgetSpec::Markdown { content } => {
+        WidgetSpec::Markdown { content, .. } => {
             if content.len() > MAX_MARKDOWN_LEN {
                 return Err(OdxError::validation(
                     "validation.dashboard.widget_invalid",
@@ -322,12 +304,6 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
                 return Err(OdxError::validation(
                     "validation.dashboard.widget_invalid",
                     "artifact height must be between 120 and 1200 px",
-                ));
-            }
-            if datasets.len() > MAX_ARTIFACT_DATASETS {
-                return Err(OdxError::validation(
-                    "validation.dashboard.widget_invalid",
-                    "an artifact can have at most 10 datasets",
                 ));
             }
             if allowed_models.len() > MAX_ARTIFACT_MODELS
@@ -431,9 +407,11 @@ fn validate_references(draft: &DashboardDraft, widget: &DashboardWidget) -> Resu
         compare_param: Some(p),
         ..
     } = &widget.spec
-        && !param(p).is_some_and(|x| matches!(x.kind, ParamKind::Month))
+        && !param(p).is_some_and(|x| matches!(x.kind, ParamKind::Month | ParamKind::DateRange { .. }))
     {
-        return Err(invalid_widget("compare_param must be a month parameter"));
+        return Err(invalid_widget(
+            "compare_param must be a month or date range parameter",
+        ));
     }
     Ok(())
 }

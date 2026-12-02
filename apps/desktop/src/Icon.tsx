@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "arrow" | "shield"
-  | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner";
+  | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner" | "calendar";
 
 const paths: Record<IconName, string> = {
   server: "M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01",
@@ -44,6 +44,7 @@ const paths: Record<IconName, string> = {
   spinner: "M12 3a9 9 0 1 0 9 9",
   pin: "M9 3h6 M10 3v6l-4 5h12l-4-5V3 M12 14v7",
   monitor: "M3 4h18v12H3z M8 20h8 M12 16v4",
+  calendar: "M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4",
 };
 
 export function Icon({ name, className, style }: { name: IconName; className?: string; style?: CSSProperties }) {

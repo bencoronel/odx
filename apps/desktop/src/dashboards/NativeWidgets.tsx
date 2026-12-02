@@ -1,24 +1,68 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, memo, useMemo, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import type { ComputedColumn, PivotRow } from "../ipc";
+import type { ChartPoint, ComputedColumn, PivotRow, TableColumn } from "../ipc";
 import { Icon } from "../Icon";
 import CopyButton from "../CopyButton";
-import { formatNumber } from "../i18n/format";
-import { cx, valuesTable, valuesTables } from "../ui";
+import { formatDateTime, formatNumber } from "../i18n/format";
+import { useFillIn } from "../fillIn";
+import { cellText, isM2o } from "../table";
+import { Button, cx, valuesTable, valuesTables } from "../ui";
 
 type Row = Record<string, unknown>;
+
+const MarkdownView = lazy(() => import("./MarkdownView"));
+/** Rendered Markdown; the raw text shows while the renderer's chunk loads. */
+export function MarkdownBlock({ content }: { content: string }) {
+  return <Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}><MarkdownView content={content} /></Suspense>;
+}
+
+// Long tables draw their first rows at once and the rest behind, so a 500-row widget never blocks the window.
+const FIRST_ROWS = 60;
+const ROWS_STEP = 120;
 
 // A widget with a fixed height scrolls inside it; otherwise long content stops at 420px.
 export const scroller = (fill: boolean) => (fill ? "flex-1 min-h-0 overflow-auto" : "max-h-[420px] overflow-auto");
 
+/** A cell as read on screen: a many2one shows its name, an empty value a dash. */
 export function formatCell(value: unknown): string {
   if (value === null || value === undefined || value === false) return "—";
   if (value === true) return "✓";
-  if (Array.isArray(value) && value.length === 2 && typeof value[0] === "number" && typeof value[1] === "string") return value[1];
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  return isM2o(value) ? value[1] : cellText(value);
+}
+
+const NUMERIC = new Set(["integer", "float", "monetary"]);
+
+/** A cell by its Odoo field type: numbers and money in the app's language, dates and datetimes (stored in UTC) in local
+ * time, booleans as marks; other types, or no type, as formatCell. */
+export function formatTyped(value: unknown, type?: string): string {
+  if (type === "boolean") return value ? "✓" : "✗";
+  if (typeof value === "number" && type && NUMERIC.has(type)) {
+    return formatNumber(value, type === "monetary" ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 2 });
+  }
+  if (typeof value === "string" && type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    return formatDateTime(new Date(y, m - 1, d), { dateStyle: "medium" });
+  }
+  if (typeof value === "string" && type === "datetime" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(value)) {
+    const at = new Date(`${value.replace(" ", "T")}${/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? "" : "Z"}`);
+    if (!Number.isNaN(at.getTime())) return formatDateTime(at, { dateStyle: "medium", timeStyle: "short" });
+  }
+  return formatCell(value);
+}
+
+/** Props that make a clickable table row reachable and usable from the keyboard. */
+function clickableRow(onClick?: () => void) {
+  if (!onClick) return {};
+  return {
+    className: "cursor-pointer hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-none",
+    tabIndex: 0,
+    onClick,
+    onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => {
+      if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      onClick();
+    },
+  };
 }
 
 /** The value a click hands to a parameter: a many2one gives its id. */
@@ -26,7 +70,7 @@ export function clickValue(value: unknown): unknown {
   return Array.isArray(value) && value.length === 2 && typeof value[0] === "number" ? value[0] : value;
 }
 
-const TONE: Record<string, string> = { ok: "text-ok", warn: "text-warn", danger: "text-err" };
+const TONE: Record<string, string> = { ok: "text-ok", warn: "text-warn", danger: "text-danger" };
 
 function sortKey(value: unknown): number | string {
   const v = clickValue(value);
@@ -45,7 +89,7 @@ function ComputedCell({ column, value, tone }: { column: ComputedColumn; value: 
       <div className="flex items-center gap-1.5 min-w-[90px]">
         <div className="flex-1 h-1.5 rounded-full bg-surface-2 overflow-hidden">
           <div
-            className={cx("h-full rounded-full", tone === "danger" ? "bg-err" : tone === "warn" ? "bg-warn" : tone === "ok" ? "bg-ok" : "bg-accent")}
+            className={cx("h-full rounded-full", tone === "danger" ? "bg-danger" : tone === "warn" ? "bg-warn" : tone === "ok" ? "bg-ok" : "bg-accent")}
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -56,17 +100,17 @@ function ComputedCell({ column, value, tone }: { column: ComputedColumn; value: 
   const text = !Number.isFinite(n)
     ? formatCell(value)
     : column.format === "percent"
-      ? `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`
+      ? `${formatNumber(n, { maximumFractionDigits: 1 })}%`
       : column.format === "currency"
-        ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        ? formatNumber(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : column.format === "number"
-          ? n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+          ? num(n)
           : formatCell(value);
   return <span className={toneClass}>{text}</span>;
 }
 
 /** A table that sorts by any column, searches its rows and colors computed columns. */
-export function DataTable({
+export const DataTable = memo(function DataTable({
   rows,
   fields,
   columns,
@@ -74,6 +118,10 @@ export function DataTable({
   onRowClick,
   onOpenRecord,
   fill = false,
+  fieldInfo,
+  totals,
+  totalCount,
+  onLoadMore,
 }: {
   rows: Row[];
   fields: string[];
@@ -83,6 +131,13 @@ export function DataTable({
   onOpenRecord?: (row: Row) => void;
   /** Fill a widget of fixed height instead of capping at 420px. */
   fill?: boolean;
+  /** Labels and types of `fields`, from the run. */
+  fieldInfo?: TableColumn[];
+  /** Field → sum over every matching record: a totals row. */
+  totals?: Record<string, number>;
+  totalCount?: number;
+  /** Fetches the next page; shown while fewer than totalCount rows are loaded. */
+  onLoadMore?: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -105,7 +160,20 @@ export function DataTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, query, sort, fields, columns]);
 
-  const header = (col: string) => (col === "_environment" ? environmentLabel : computed.get(col)?.label || col);
+  const [drawn] = useFillIn(shown.length, FIRST_ROWS, ROWS_STEP);
+
+  const info = useMemo(() => new Map((fieldInfo ?? []).map((c) => [c.name, c])), [fieldInfo]);
+  const typeOf = (col: string) => info.get(col)?.type;
+  const numeric = (col: string) => NUMERIC.has(typeOf(col) ?? "");
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const more = () => {
+    if (!onLoadMore) return;
+    setLoading(true);
+    setLoadError(false);
+    onLoadMore().catch(() => setLoadError(true)).finally(() => setLoading(false));
+  };
+  const header = (col: string) => (col === "_environment" ? environmentLabel : computed.get(col)?.label || info.get(col)?.label || col);
   const toggleSort = (col: string) =>
     setSort((s) => (s?.col !== col ? { col, desc: false } : s.desc ? null : { col, desc: true }));
 
@@ -129,10 +197,10 @@ export function DataTable({
           <thead>
             <tr>
               {cols.map((col) => (
-                <th key={col} aria-sort={sort?.col === col ? (sort.desc ? "descending" : "ascending") : undefined}>
+                <th key={col} className={numeric(col) ? "text-right!" : undefined} aria-sort={sort?.col === col ? (sort.desc ? "descending" : "ascending") : undefined}>
                   <button
                     type="button"
-                    className="inline-flex items-center gap-0.5 bg-transparent border-0 p-0 cursor-pointer text-inherit font-inherit"
+                    className="inline-flex items-center gap-0.5 bg-transparent border-0 p-0 cursor-pointer text-inherit font-[inherit]"
                     onClick={() => toggleSort(col)}
                   >
                     {header(col)}
@@ -144,17 +212,16 @@ export function DataTable({
             </tr>
           </thead>
           <tbody>
-            {shown.map((row, idx) => (
+            {shown.slice(0, drawn).map((row, idx) => (
               <tr
                 key={`${String(row._environment ?? "")}-${String(row.id ?? idx)}`}
-                className={onRowClick ? "cursor-pointer hover:bg-surface-2" : undefined}
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
+                {...clickableRow(onRowClick && (() => onRowClick(row)))}
               >
                 {cols.map((col) => {
                   const column = computed.get(col);
                   return (
-                    <td key={col} className="mono text-xs">
-                      {column ? <ComputedCell column={column} value={row[col]} tone={row[`_tone:${col}`]} /> : formatCell(row[col])}
+                    <td key={col} className={cx("mono text-xs", numeric(col) && "text-right!", (numeric(col) || typeOf(col)?.startsWith("date")) && "whitespace-nowrap")}>
+                      {column ? <ComputedCell column={column} value={row[col]} tone={row[`_tone:${col}`]} /> : formatTyped(row[col], typeOf(col))}
                     </td>
                   );
                 })}
@@ -175,15 +242,40 @@ export function DataTable({
               </tr>
             ))}
           </tbody>
+          {totals && Object.keys(totals).length > 0 && (
+            <tfoot>
+              <tr>
+                {cols.map((col, i) => (
+                  <td key={col} className={cx("mono text-xs font-semibold", numeric(col) && "text-right! whitespace-nowrap")}>
+                    {totals[col] !== undefined ? formatTyped(totals[col], typeOf(col) ?? "float") : i === 0 ? t("dashboards.total") : ""}
+                  </td>
+                ))}
+                {onOpenRecord && <td />}
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
+      {onLoadMore && totalCount !== undefined && rows.length < totalCount && (
+        <div className="flex items-center justify-center gap-2">
+          <Button size="sm" disabled={loading} onClick={more}>
+            {loading && <Icon name="spinner" className="animate-spin" />}
+            {t("dashboards.loadMore", { shown: formatNumber(rows.length), total: formatNumber(totalCount) })}
+          </Button>
+          {loadError && <span className="text-2xs text-danger">{t("dashboards.loadMoreFailed")}</span>}
+        </div>
+      )}
     </div>
   );
-}
+});
 
 function num(n: number): string {
-  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return formatNumber(n, { maximumFractionDigits: 2 });
 }
+
+// The row label stays in view while the values scroll sideways; a long one is cut, its tooltip has it whole.
+const PIVOT_LABEL = "sticky left-0 z-1 bg-surface text-xs";
+const pivotLabel = (text: string) => <span className="block max-w-[180px] truncate" title={text}>{text}</span>;
 
 /** Rows by columns with totals; a click on a row label hands its group value to the widget's action. */
 export function PivotTable({
@@ -210,7 +302,7 @@ export function PivotTable({
       <table className={valuesTable}>
         <thead>
           <tr>
-            <th />
+            <th className={PIVOT_LABEL} />
             {!single && columns.map((c) => <th key={c} className="text-right">{c || "—"}</th>)}
             <th className="text-right">{t("dashboards.total")}</th>
           </tr>
@@ -219,10 +311,9 @@ export function PivotTable({
           {rows.map((row) => (
             <tr
               key={row.label}
-              className={onRowClick ? "cursor-pointer hover:bg-surface-2" : undefined}
-              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              {...clickableRow(onRowClick && (() => onRowClick(row)))}
             >
-              <td className="text-xs">{row.label || "—"}</td>
+              <td className={PIVOT_LABEL}>{pivotLabel(row.label || "—")}</td>
               {!single && row.cells.map((v, i) => (
                 <td
                   key={i}
@@ -240,7 +331,7 @@ export function PivotTable({
         {rows.length > 1 && (
           <tfoot>
             <tr>
-              <td className="text-xs font-semibold">{t("dashboards.total")}</td>
+              <td className={cx(PIVOT_LABEL, "font-semibold")}>{pivotLabel(t("dashboards.total"))}</td>
               {!single && columnTotals.map((v, i) => <td key={i} className="mono text-xs text-right font-semibold">{num(v)}</td>)}
               <td className="mono text-xs text-right font-semibold">{num(total)}</td>
             </tr>
@@ -259,24 +350,64 @@ export function TextBlock({ content, fill = false }: { content: string; fill?: b
       <div className="flex justify-end">
         <CopyButton text={content} label={t("dashboards.copyText")} />
       </div>
-      <div className={cx("prose-odx text-sm text-fg leading-relaxed space-y-2", scroller(fill))}>
-        <Markdown remarkPlugins={[remarkGfm]}>{content}</Markdown>
+      <div className={cx("prose-odx text-sm text-fg leading-relaxed", scroller(fill))}>
+        <MarkdownBlock content={content} />
       </div>
     </div>
   );
 }
 
-/** The change against the month before. */
-export function KpiDelta({ value, previous }: { value: number; previous: number }) {
+/** The change against the period before; with `lowerIsBetter` a drop is the good news. */
+export function KpiDelta({ value, previous, lowerIsBetter = false }: { value: number; previous: number; lowerIsBetter?: boolean }) {
   const { t } = useTranslation();
   const diff = value - previous;
   const pct = previous ? (diff / Math.abs(previous)) * 100 : null;
-  const tone = diff > 0 ? "text-ok" : diff < 0 ? "text-err" : "text-fg-3";
+  const good = lowerIsBetter ? diff < 0 : diff > 0;
+  const tone = diff === 0 ? "text-fg-3" : good ? "text-ok" : "text-danger";
   return (
     <span className={cx("text-2xs mono", tone)} title={t("dashboards.previousValue", { value: num(previous) })}>
       {diff > 0 ? "▲" : diff < 0 ? "▼" : "＝"} {num(Math.abs(diff))}
-      {pct !== null && ` (${pct > 0 ? "+" : ""}${pct.toFixed(1)}%)`}
+      {pct !== null && ` (${pct > 0 ? "+" : ""}${formatNumber(pct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`}
       <span className="text-fg-3"> {t("dashboards.vsPreviousMonth")}</span>
     </span>
+  );
+}
+
+/** Points of a sparkline in a 100×28 box: the oldest at the left, the range from the lowest to the highest value. */
+export function sparklinePath(values: number[]): string {
+  if (values.length === 0) return "";
+  const min = Math.min(...values);
+  const span = Math.max(...values) - min || 1;
+  const step = values.length > 1 ? 100 / (values.length - 1) : 0;
+  return values.map((v, i) => `${Math.round(i * step * 100) / 100},${Math.round((26 - ((v - min) / span) * 24) * 100) / 100}`).join(" ");
+}
+
+/** The KPI's trend as a line (inline SVG: no chart library for a few points). */
+export function KpiSparkline({ points }: { points: ChartPoint[] }) {
+  if (points.length < 2) return null;
+  const first = points[0];
+  const last = points[points.length - 1];
+  return (
+    <svg className="w-full h-7 text-accent-text overflow-visible" viewBox="0 0 100 28" preserveAspectRatio="none" role="img"
+      aria-label={`${first.label}: ${num(first.value)} → ${last.label}: ${num(last.value)}`}>
+      <title>{`${first.label}: ${num(first.value)} → ${last.label}: ${num(last.value)}`}</title>
+      <polyline points={sparklinePath(points.map((p) => p.value))} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** How far the value is towards its target. */
+export function KpiProgress({ progress, target, lowerIsBetter = false }: { progress: number; target?: number; lowerIsBetter?: boolean }) {
+  const { t } = useTranslation();
+  const reached = lowerIsBetter ? progress <= 1 : progress >= 1;
+  return (
+    <div className="grid gap-0.5" title={target !== undefined ? t("dashboards.targetValue", { value: num(target) }) : undefined}>
+      <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+        <div className={cx("h-full rounded-full", reached ? "bg-ok" : lowerIsBetter ? "bg-warn" : "bg-accent")} style={{ width: `${Math.max(0, Math.min(100, progress * 100))}%` }} />
+      </div>
+      <span className="text-2xs text-fg-3">
+        {t("dashboards.ofTarget", { pct: formatNumber(progress * 100, { maximumFractionDigits: 0 }), target: target !== undefined ? num(target) : "—" })}
+      </span>
+    </div>
   );
 }

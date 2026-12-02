@@ -7,7 +7,8 @@ use super::{
 use crate::{
     error::{OdxError, Result},
     execution::Core,
-    shell::ShellCall,
+    output::ToolError,
+    shell::{ShellCall, ShellResult},
     tools::args::expand_domain_placeholders,
 };
 use chrono::{DateTime, Utc};
@@ -24,7 +25,15 @@ struct ChartQuery<'a> {
     limit: u32,
     order: Option<&'a str>,
     series: Option<&'a str>,
+    /// Count the records when the groups are cut at `limit`, for `total_count`.
+    count: bool,
 }
+
+/// Widgets `run_dashboard` runs at once, so a big dashboard stays within each environment's queue
+/// (a widget makes up to four calls at a time).
+const DASHBOARD_POOL: usize = 4;
+/// Groups a KPI sparkline shows.
+const SPARKLINE_POINTS: u32 = 30;
 
 /// A search_read with nested field paths, shared by Table widgets, artifact datasets and legacy saved views.
 pub(crate) struct TableQuery<'a> {
@@ -122,6 +131,18 @@ pub(super) fn extract_group_label(val: Option<&Value>) -> String {
     }
 }
 
+/// A search_count sent alongside the read: its count, or `fallback` when it failed. The calls ran
+/// concurrently, so the read took the longer of both.
+fn counted(res: std::result::Result<ShellResult, ToolError>, fallback: u64, ms: &mut u64) -> u64 {
+    match res {
+        Ok(c) => {
+            *ms = (*ms).max(c.upstream_ms);
+            c.data.as_u64().unwrap_or(fallback)
+        }
+        Err(_) => fallback,
+    }
+}
+
 fn extract_group_count(obj: &Map<String, Value>, groupby: &str) -> u64 {
     let base = groupby.split(':').next().unwrap_or(groupby);
     let key = format!("{base}_count");
@@ -129,6 +150,21 @@ fn extract_group_count(obj: &Map<String, Value>, groupby: &str) -> u64 {
         .or_else(|| obj.get("__count"))
         .and_then(Value::as_u64)
         .unwrap_or(0)
+}
+
+/// Keeps the points of the first `limit` labels (told apart by group key), each with all its series.
+fn keep_first_labels(points: &mut Vec<ChartPoint>, limit: usize) {
+    let mut seen: Vec<Option<Value>> = Vec::new();
+    points.retain(|p| {
+        if seen.contains(&p.key) {
+            return true;
+        }
+        let room = seen.len() < limit;
+        if room {
+            seen.push(p.key.clone());
+        }
+        room
+    });
 }
 
 pub(super) fn extract_number(obj: &Map<String, Value>, field: &str) -> f64 {
@@ -146,6 +182,7 @@ impl WidgetRunResult {
         Self {
             widget_id: widget.id.clone(),
             environments,
+            params: Vec::new(),
             warnings: Vec::new(),
             data: None,
             error: Some(error),
@@ -199,13 +236,20 @@ fn tag_environment(
         WidgetRunData::Table {
             mut rows,
             total_count,
+            columns,
+            totals,
         } if compare => {
             for row in &mut rows {
                 if let Some(obj) = row.as_object_mut() {
                     obj.insert("_environment".into(), Value::String(env.to_owned()));
                 }
             }
-            WidgetRunData::Table { rows, total_count }
+            WidgetRunData::Table {
+                rows,
+                total_count,
+                columns,
+                totals,
+            }
         }
         WidgetRunData::Chart {
             mut points,
@@ -268,16 +312,33 @@ fn merge_runs(
                 Some(WidgetRunData::Table {
                     mut rows,
                     total_count,
+                    columns,
+                    totals,
                 }),
                 WidgetRunData::Table {
                     rows: more,
                     total_count: more_count,
+                    columns: more_columns,
+                    totals: more_totals,
                 },
             ) => {
                 rows.extend(more);
+                // Totals add up across environments; one that could not sum leaves the field out.
+                let totals = match (totals, more_totals) {
+                    (Some(mut a), Some(b)) => {
+                        a.retain(|k, _| b.contains_key(k));
+                        for (k, v) in &mut a {
+                            *v += b[k];
+                        }
+                        Some(a)
+                    }
+                    (a, b) => a.or(b),
+                };
                 WidgetRunData::Table {
                     rows,
                     total_count: total_count.saturating_add(more_count),
+                    columns: if columns.is_empty() { more_columns } else { columns },
+                    totals,
                 }
             }
             (
@@ -306,14 +367,19 @@ fn merge_runs(
 }
 
 impl Core {
-    /// Execute a single widget on its own environments, returning isolated data or error.
+    /// Execute a single widget on its own environments, returning isolated data or error. `offset`
+    /// pages a table (the rows after the first `offset`); other widgets ignore it.
     pub async fn run_dashboard_widget(
         &self,
         dashboard_id: &str,
         widget_id: &str,
         params: &BTreeMap<String, Value>,
+        offset: u32,
     ) -> Result<WidgetRunResult> {
-        let (widget, names, ctx) = {
+        if offset > MAX_ARTIFACT_QUERY_OFFSET {
+            return Err(OdxError::Invalid("offset is limited to 100000".into()));
+        }
+        let (widget, names, ctx, used) = {
             let s = self.inner.lock().await;
             let data = s.vault()?.data();
             let dashboard = data
@@ -329,15 +395,17 @@ impl Core {
                 .ok_or_else(|| OdxError::Invalid("widget not found".into()))?;
             let ctx =
                 ParamContext::new(&dashboard.params, params, chrono::Local::now().date_naive());
-            (widget, environment_names(data), ctx)
+            let used = super::params::used_params(&widget.spec, &dashboard.params);
+            (widget, environment_names(data), ctx, used)
         };
         let (envs, missing) = widget_environments(&widget, &names);
-        let mut res = self.execute_bound(&widget, &envs, &ctx).await;
+        let mut res = self.execute_bound(&widget, &envs, &ctx, offset).await;
         res.warnings.splice(0..0, missing);
+        res.params = used;
         Ok(res)
     }
 
-    /// Execute every widget in a dashboard concurrently, each on its own environments.
+    /// Execute every widget in a dashboard, a few at a time, each on its own environments.
     pub async fn run_dashboard(
         &self,
         dashboard_id: &str,
@@ -358,11 +426,17 @@ impl Core {
         let now = Utc::now();
         let ctx = ParamContext::new(&dashboard.params, params, chrono::Local::now().date_naive());
         let ctx = &ctx;
+        let pool = tokio::sync::Semaphore::new(DASHBOARD_POOL);
+        let pool = &pool;
+        let defs = &dashboard.params;
         let runs = dashboard.widgets.iter().map(|widget| {
             let (envs, missing) = widget_environments(widget, &names);
             async move {
-                let mut res = self.execute_bound(widget, &envs, ctx).await;
+                // The semaphore is never closed, so acquiring only waits.
+                let _slot = pool.acquire().await.ok();
+                let mut res = self.execute_bound(widget, &envs, ctx, 0).await;
                 res.warnings.splice(0..0, missing);
+                res.params = super::params::used_params(&widget.spec, defs);
                 res
             }
         });
@@ -381,12 +455,14 @@ impl Core {
         widget: &DashboardWidget,
         envs: &[WidgetEnvironment],
         ctx: &ParamContext,
+        offset: u32,
     ) -> WidgetRunResult {
         let now = Utc::now();
-        if let WidgetSpec::Markdown { content } = &widget.spec {
+        if let WidgetSpec::Markdown { content, .. } = &widget.spec {
             return WidgetRunResult {
                 widget_id: widget.id.clone(),
                 environments: Vec::new(),
+                params: Vec::new(),
                 warnings: Vec::new(),
                 data: Some(WidgetRunData::Markdown {
                     content: content.clone(),
@@ -415,7 +491,7 @@ impl Core {
             spec => {
                 let runs = envs
                     .iter()
-                    .map(|env| self.execute_on(spec, &env.id, now))
+                    .map(|env| self.execute_on(spec, &env.id, now, offset))
                     .collect();
                 let runs = join_all(runs).await;
                 let (outcome, warnings) = if matches!(spec, WidgetSpec::Pivot { .. }) {
@@ -433,6 +509,7 @@ impl Core {
         WidgetRunResult {
             widget_id: widget.id.clone(),
             environments: envs.to_vec(),
+            params: Vec::new(),
             warnings,
             data,
             error,
@@ -447,16 +524,49 @@ impl Core {
         spec: &WidgetSpec,
         environment_id: &str,
         now: DateTime<Utc>,
+        offset: u32,
     ) -> RunOutcome {
         match spec {
             WidgetSpec::Kpi {
                 model,
                 domain,
                 aggregate,
+                sparkline,
                 ..
             } => {
-                self.run_kpi(environment_id, model, domain, aggregate, now)
-                    .await
+                let trend = async {
+                    let line = sparkline.as_ref()?;
+                    let groupby = format!("{}:{}", line.field, line.granularity);
+                    let order = format!("{} desc", line.field);
+                    let q = ChartQuery {
+                        model,
+                        domain,
+                        groupby: &groupby,
+                        measure: aggregate,
+                        limit: SPARKLINE_POINTS,
+                        order: Some(&order),
+                        series: None,
+                        count: false,
+                    };
+                    match self.run_chart(environment_id, q, now).await {
+                        Ok((WidgetRunData::Chart { mut points, .. }, _)) => {
+                            points.reverse();
+                            Some(points)
+                        }
+                        _ => None,
+                    }
+                };
+                let (kpi, line) = tokio::join!(
+                    self.run_kpi(environment_id, model, domain, aggregate, now),
+                    trend
+                );
+                let (mut data, ms) = kpi?;
+                if let WidgetRunData::Kpi { values } = &mut data {
+                    for v in values {
+                        v.sparkline.clone_from(&line);
+                    }
+                }
+                Ok((data, ms))
             }
             WidgetSpec::Table {
                 model,
@@ -464,30 +574,44 @@ impl Core {
                 fields,
                 order,
                 limit,
+                totals,
                 ..
-            } => self
-                .run_table(
-                    environment_id,
-                    &TableQuery {
-                        model,
-                        domain,
-                        fields,
-                        order: order.as_deref(),
-                        limit: *limit,
-                        offset: 0,
+            } => {
+                let query = TableQuery {
+                    model,
+                    domain,
+                    fields,
+                    order: order.as_deref(),
+                    limit: *limit,
+                    offset,
+                };
+                // Headers and totals are extras: when Odoo refuses them the rows still show.
+                let extras = async {
+                    let meta = self
+                        .dashboard_fields(environment_id, model)
+                        .await
+                        .unwrap_or_default();
+                    let sums = if *totals && offset == 0 {
+                        self.table_totals(environment_id, model, domain, fields, &meta, now)
+                            .await
+                    } else {
+                        None
+                    };
+                    (super::meta::table_columns(fields, &meta), sums)
+                };
+                let (t, (columns, totals)) =
+                    tokio::join!(self.run_table(environment_id, &query, now), extras);
+                let t = t?;
+                Ok((
+                    WidgetRunData::Table {
+                        rows: t.rows,
+                        total_count: t.total_count,
+                        columns,
+                        totals,
                     },
-                    now,
-                )
-                .await
-                .map(|t| {
-                    (
-                        WidgetRunData::Table {
-                            rows: t.rows,
-                            total_count: t.total_count,
-                        },
-                        t.duration_ms,
-                    )
-                }),
+                    t.duration_ms,
+                ))
+            }
             // No groupby: the environment's total is its one bar.
             WidgetSpec::Chart {
                 model,
@@ -541,6 +665,7 @@ impl Core {
                         limit: *limit,
                         order: order.as_deref(),
                         series: series_groupby.as_deref().filter(|s| !s.trim().is_empty()),
+                        count: true,
                     },
                     now,
                 )
@@ -550,33 +675,6 @@ impl Core {
             WidgetSpec::Markdown { .. } | WidgetSpec::Artifact { .. } | WidgetSpec::Text { .. } => {
                 Err("this widget does not run per environment".into())
             }
-        }
-    }
-
-    /// search_count, or `fallback` when the count itself fails; adds its time to `duration_ms`.
-    async fn count_or(
-        &self,
-        environment_id: &str,
-        model: &str,
-        domain: Value,
-        fallback: u64,
-        duration_ms: &mut u64,
-    ) -> u64 {
-        match self
-            .shell_call(read_call(
-                environment_id,
-                model,
-                "search_count",
-                vec![domain],
-                Map::new(),
-            ))
-            .await
-        {
-            Ok(counted) => {
-                *duration_ms = duration_ms.saturating_add(counted.upstream_ms);
-                counted.data.as_u64().unwrap_or(fallback)
-            }
-            Err(_) => fallback,
         }
     }
 
@@ -605,10 +703,9 @@ impl Core {
                 Ok((
                     WidgetRunData::Kpi {
                         values: vec![KpiValue {
-                            previous: None,
-                            environment: String::new(),
                             value: count as f64,
                             count,
+                            ..KpiValue::default()
                         }],
                     },
                     res.upstream_ms,
@@ -644,10 +741,9 @@ impl Core {
                 Ok((
                     WidgetRunData::Kpi {
                         values: vec![KpiValue {
-                            previous: None,
-                            environment: String::new(),
                             value,
                             count,
+                            ..KpiValue::default()
                         }],
                     },
                     res.upstream_ms,
@@ -675,33 +771,43 @@ impl Core {
         if let Some(ord) = q.order {
             kwargs.insert("order".into(), Value::String(ord.to_owned()));
         }
-        let read = self
-            .shell_call(read_call(
+        let read = async {
+            let read = self
+                .shell_call(read_call(
+                    environment_id,
+                    q.model,
+                    "search_read",
+                    vec![expanded.clone()],
+                    kwargs,
+                ))
+                .await
+                .map_err(|e| e.message)?;
+            let mut rows = read.data.as_array().cloned().unwrap_or_default();
+            let mut reader = crate::tools::nested::ShellReader {
+                core: self,
                 environment_id,
-                q.model,
-                "search_read",
-                vec![expanded.clone()],
-                kwargs,
-            ))
-            .await
-            .map_err(|e| e.message)?;
-        let mut rows = read.data.as_array().cloned().unwrap_or_default();
-        let mut reader = crate::tools::nested::ShellReader {
-            core: self,
-            environment_id,
-            upstream_ms: read.upstream_ms,
+                upstream_ms: read.upstream_ms,
+            };
+            // Unreadable related records stay null; a run has no warnings to report them in.
+            crate::tools::nested::apply(&mut reader, q.model, &mut rows, &selection, &mut Map::new())
+                .await
+                .map_err(|e| e.message)?;
+            Ok::<_, String>((rows, reader.upstream_ms))
         };
-        // Unreadable related records stay null; a run has no warnings to report them in.
-        crate::tools::nested::apply(&mut reader, q.model, &mut rows, &selection, &mut Map::new())
-            .await
-            .map_err(|e| e.message)?;
-        let mut duration_ms = reader.upstream_ms;
+        let count = self.shell_call(read_call(
+            environment_id,
+            q.model,
+            "search_count",
+            vec![expanded.clone()],
+            Map::new(),
+        ));
+        let (read, count) = tokio::join!(read, count);
+        let (rows, mut duration_ms) = read?;
         let shown = rows.len() as u64;
         // A full page may have more after it; a short one ends the records.
         let seen = u64::from(q.offset) + shown;
         let total_count = if shown >= u64::from(q.limit) {
-            self.count_or(environment_id, q.model, expanded, seen, &mut duration_ms)
-                .await
+            counted(count, seen, &mut duration_ms)
         } else {
             seen
         };
@@ -740,16 +846,30 @@ impl Core {
         if let Some(ord) = q.order {
             kwargs.insert("orderby".into(), Value::String(ord.to_owned()));
         }
-        let res = self
-            .shell_call(read_call(
-                environment_id,
-                q.model,
-                "read_group",
-                Vec::new(),
-                kwargs,
-            ))
-            .await
-            .map_err(|e| e.message)?;
+        let read = self.shell_call(read_call(
+            environment_id,
+            q.model,
+            "read_group",
+            Vec::new(),
+            kwargs,
+        ));
+        let count = async {
+            match q.count {
+                true => Some(
+                    self.shell_call(read_call(
+                        environment_id,
+                        q.model,
+                        "search_count",
+                        vec![expanded.clone()],
+                        Map::new(),
+                    ))
+                    .await,
+                ),
+                false => None,
+            }
+        };
+        let (res, count) = tokio::join!(read, count);
+        let res = res.map_err(|e| e.message)?;
         let groups = res.data.as_array().cloned().unwrap_or_default();
         let mut points = Vec::with_capacity(groups.len());
         let mut grouped = 0u64;
@@ -772,13 +892,16 @@ impl Core {
                 count,
             });
         }
+        if q.series.is_some() {
+            keep_first_labels(&mut points, q.limit as usize);
+        }
         let mut duration_ms = res.upstream_ms;
-        // With every group shown their counts add up to the total; a truncated chart needs a real count.
-        let total_count = if groups.len() as u64 >= u64::from(q.limit) {
-            self.count_or(environment_id, q.model, expanded, grouped, &mut duration_ms)
-                .await
-        } else {
-            grouped
+        // With every group read their counts add up to the total; a truncated read needs a real count.
+        let total_count = match count {
+            Some(count) if groups.len() as u64 >= u64::from(limit) => {
+                counted(count, grouped, &mut duration_ms)
+            }
+            _ => grouped,
         };
         Ok((
             WidgetRunData::Chart {
@@ -1004,6 +1127,27 @@ mod tests {
             extract_group_count(eager.as_object().unwrap(), "date_order:month"),
             9
         );
+    }
+
+    #[test]
+    fn series_charts_keep_the_first_labels() {
+        let point = |key: i64, series: &str| ChartPoint {
+            label: key.to_string(),
+            key: Some(json!(key)),
+            series: Some(series.into()),
+            value: 1.0,
+            count: 1,
+        };
+        let mut points = vec![
+            point(1, "a"),
+            point(1, "b"),
+            point(2, "a"),
+            point(3, "a"),
+            point(2, "b"),
+        ];
+        keep_first_labels(&mut points, 2);
+        let kept: Vec<_> = points.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(kept, ["1", "1", "2", "2"]);
     }
 
     #[tokio::test]

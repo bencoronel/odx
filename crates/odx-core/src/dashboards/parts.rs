@@ -79,4 +79,80 @@ pub struct PivotRow {
     pub key: Value,
     pub cells: Vec<f64>,
     pub total: f64,
+    /// Records behind each cell, to weigh averages when pivots merge.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub counts: Vec<u64>,
+}
+
+/// A table column's header and Odoo type, from the model's fields; computed columns carry their own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct TableColumn {
+    /// The field path as the spec lists it (and as the rows key it).
+    pub name: String,
+    /// The field's label; a path past a relation reads "Customer › name".
+    pub label: String,
+    /// Odoo field type (char, integer, float, monetary, date, datetime, many2one…); absent for a path.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub field_type: Option<String>,
+}
+
+fn default_granularity() -> String {
+    "day".into()
+}
+
+/// A KPI's trend: its measure grouped by a date field, the most recent 30 groups oldest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct KpiSparkline {
+    /// A date or datetime field of the KPI's model.
+    pub field: String,
+    /// day (default), week, month, quarter or year.
+    #[serde(default = "default_granularity")]
+    pub granularity: String,
+}
+
+/// A model of an environment, for the editor's model picker.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct ModelInfo {
+    /// Technical name, e.g. "sale.order".
+    pub model: String,
+    /// Label, e.g. "Sales Order".
+    pub name: String,
+}
+
+/// A field of a model, for the editor's field pickers and table headers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct FieldInfo {
+    pub name: String,
+    pub label: String,
+    /// Odoo field type: char, text, integer, float, monetary, boolean, date, datetime, selection, many2one…
+    #[serde(rename = "type")]
+    pub field_type: String,
+    /// The related model of a relational field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub relation: Option<String>,
+    /// Stored fields can be grouped, sorted and summed; computed ones only read.
+    pub stored: bool,
 }

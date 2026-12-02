@@ -1,7 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ipc,
@@ -11,226 +8,54 @@ import {
   type Environment,
   type SavedViewDraft,
   type WidgetAction,
-  type WidgetRunResult,
 } from "./ipc";
 import { Icon } from "./Icon";
-import SearchField from "./SearchField";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
-import { useOnShow } from "./pageVisibility";
-import { WidgetCard, type WidgetLayout } from "./dashboards/WidgetCard";
+import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
+import Select from "./Select";
+import { readPref, writePref } from "./prefs";
+import type { WidgetLayout } from "./dashboards/WidgetCard";
+import { DashboardGrid } from "./dashboards/DashboardGrid";
 import { WidgetEditorDialog } from "./dashboards/WidgetEditorDialog";
-import { DashboardSettingsDialog } from "./dashboards/DashboardSettingsDialog";
+import { DashboardSettingsDialog, keepReferences } from "./dashboards/DashboardSettingsDialog";
 import { HistoryDialog } from "./dashboards/HistoryDialog";
 import { FilterBar, type ParamValues } from "./dashboards/FilterBar";
+import { DashboardList } from "./dashboards/DashboardList";
+import { DASHBOARD_TEMPLATES, templateDraft, type DashboardTemplate } from "./dashboards/templates";
+import { useWidgetRuns } from "./dashboards/useWidgetRuns";
 import {
   Banner,
   Button,
   Chip,
   IconButton,
-  StatusDot,
   cx,
-  detail,
   detailHeader,
   detailPane,
+  detailWide,
   empty,
   emptyIcon,
-  envList,
-  envListText,
-  listEmpty,
-  listEmptyIcon,
-  listPane,
-  listToolbar,
   split,
 } from "./ui";
 
-type DashboardTemplate = {
-  id: string;
-  nameKey: "dashboards.templates.health" | "dashboards.templates.invoicing";
-  descKey: "dashboards.templates.healthDesc" | "dashboards.templates.invoicingDesc";
-  tags: string[];
-  widgets: DashboardWidget[];
-};
+const CONFLICT = "validation.dashboard.conflict";
+/** Dashboard pages kept mounted (hidden) after leaving them, so coming back redraws nothing. */
+const KEEP_PAGES = 3;
+const AUTO_REFRESH_MINUTES = [0, 1, 5, 15] as const;
+const autoRefreshKey = (id: string) => `odx.dashboards.autoRefresh.${id}`;
+const storedAutoRefresh = (id: string) => readPref(autoRefreshKey(id), (raw) => Number(raw) || undefined, 0);
 
-const DASHBOARD_TEMPLATES: DashboardTemplate[] = [
-  {
-    id: "instance-health",
-    nameKey: "dashboards.templates.health",
-    descKey: "dashboards.templates.healthDesc",
-    tags: ["ops"],
-    widgets: [
-      {
-        id: "kpi-failed-mail",
-        title: "Failed emails (7d)",
-        description: "mail.mail in exception",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "mail.mail",
-          domain: [["state", "=", "exception"], ["date", ">=", "{{days_ago:7}}"]],
-          aggregate: { kind: "count" },
-          format: "number",
-          suffix: "",
-          warn_above: 0,
-          err_above: 10,
-        },
-      },
-      {
-        id: "kpi-overdue-crons",
-        title: "Overdue crons",
-        description: "Active crons behind schedule",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "ir.cron",
-          domain: [["active", "=", true], ["nextcall", "<", "{{hours_ago:1}}"]],
-          aggregate: { kind: "count" },
-          format: "number",
-          suffix: "",
-          warn_above: 0,
-          err_above: 3,
-        },
-      },
-      {
-        id: "kpi-pending-modules",
-        title: "Pending modules",
-        description: "Modules waiting upgrade/install",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "ir.module.module",
-          domain: [["state", "in", ["to upgrade", "to install", "to remove"]]],
-          aggregate: { kind: "count" },
-          format: "number",
-          suffix: "",
-          warn_above: 0,
-        },
-      },
-      {
-        id: "tbl-failed-mail",
-        title: "Recent failed emails",
-        description: "Last 50 outgoing emails with errors",
-        col_span: 12,
-        environment_ids: [],
-        spec: {
-          kind: "table",
-          model: "mail.mail",
-          domain: [["state", "=", "exception"], ["date", ">=", "{{days_ago:7}}"]],
-          fields: ["id", "subject", "email_to", "state", "date"],
-          order: "date desc",
-          limit: 50,
-        },
-      },
-    ],
-  },
-  {
-    id: "invoicing-overview",
-    nameKey: "dashboards.templates.invoicing",
-    descKey: "dashboards.templates.invoicingDesc",
-    tags: ["finance"],
-    widgets: [
-      {
-        id: "kpi-draft-inv",
-        title: "Draft invoices",
-        description: "Customer invoices in draft",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "account.move",
-          domain: [["state", "=", "draft"], ["move_type", "in", ["out_invoice", "out_refund"]]],
-          aggregate: { kind: "count" },
-          format: "number",
-          suffix: "",
-        },
-      },
-      {
-        id: "kpi-posted-30d",
-        title: "Invoiced (30d)",
-        description: "Posted customer invoices",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "account.move",
-          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:30}}"]],
-          aggregate: { kind: "sum", field: "amount_total" },
-          format: "currency",
-          suffix: "",
-        },
-      },
-      {
-        id: "kpi-unpaid",
-        title: "Unpaid invoices",
-        description: "Posted invoices not paid",
-        col_span: 4,
-        environment_ids: [],
-        spec: {
-          kind: "kpi",
-          model: "account.move",
-          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["payment_state", "in", ["not_paid", "partial"]]],
-          aggregate: { kind: "count" },
-          format: "number",
-          suffix: "",
-        },
-      },
-      {
-        id: "chart-monthly",
-        title: "Invoicing by month",
-        description: "Sum of amount_total grouped by invoice_date:month",
-        col_span: 6,
-        environment_ids: [],
-        spec: {
-          kind: "chart",
-          chart_type: "bar",
-          model: "account.move",
-          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:365}}"]],
-          groupby: "invoice_date:month",
-          measure: { kind: "sum", field: "amount_total" },
-          limit: 12,
-        },
-      },
-      {
-        id: "chart-payment-state",
-        title: "Invoices by payment state",
-        description: "Distribution of posted customer invoices",
-        col_span: 6,
-        environment_ids: [],
-        spec: {
-          kind: "chart",
-          chart_type: "donut",
-          model: "account.move",
-          domain: [["state", "=", "posted"], ["move_type", "=", "out_invoice"], ["invoice_date", ">=", "{{days_ago:90}}"]],
-          groupby: "payment_state",
-          measure: { kind: "count" },
-          limit: 12,
-        },
-      },
-      {
-        id: "tbl-draft-old",
-        title: "Old draft invoices (>7d)",
-        description: "Draft invoices created more than 7 days ago",
-        col_span: 12,
-        environment_ids: [],
-        spec: {
-          kind: "table",
-          model: "account.move",
-          domain: [["state", "=", "draft"], ["move_type", "in", ["out_invoice", "out_refund"]], ["create_date", "<=", "{{days_ago:7}}"]],
-          fields: ["id", "name", "partner_id", "amount_total", "create_date"],
-          order: "create_date asc",
-          limit: 50,
-        },
-      },
-    ],
-  },
-];
-
-// Dashboards use the whole width; other detail panes keep their reading width.
-const dashboardDetail = detail.replace("max-w-[760px]", "max-w-none");
+/** The list as loaded, reusing the version already held of each dashboard when it is the same or newer: unchanged
+ * dashboards keep their identity (their widgets re-render nothing), and a list fetched before a save landed never undoes it. */
+export function mergeDashboards(held: Record<string, Dashboard>, all: Dashboard[]): Dashboard[] {
+  return all.map((d) => {
+    const h = held[d.id];
+    const use = h && (h.updated_at === d.updated_at || Date.parse(h.updated_at) > Date.parse(d.updated_at)) ? h : d;
+    held[d.id] = use;
+    return use;
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
 
 function dashboardToDraft(d: Dashboard, widgets = d.widgets): DashboardDraft {
   return {
@@ -253,16 +78,23 @@ function dashboardToDraft(d: Dashboard, widgets = d.widgets): DashboardDraft {
   };
 }
 
+/** Filter values, open page and edit mode of one dashboard. */
+type DashboardView = { dashboardId: string | null; params: ParamValues; page: string | null; editing: boolean };
+const freshView = (dashboardId: string | null): DashboardView => ({ dashboardId, params: {}, page: null, editing: false });
+
 function ViewsPage({
   envs,
   openInShell,
   initialDraft,
   onDraftConsumed,
+  listed,
 }: {
   envs: Environment[];
   openInShell?: (env: string, command: string) => void;
   initialDraft?: SavedViewDraft | null;
   onDraftConsumed?: () => void;
+  /** The list App loads on every views-changed (for the sidebar's alert count), shared so it is fetched once. */
+  listed?: Dashboard[] | null;
 }) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.views.listWidth");
@@ -271,63 +103,103 @@ function ViewsPage({
   const [filter, setFilter] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [error, setError] = useState<ErrorState>("");
-
-  const [widgetResults, setWidgetResults] = useState<Record<string, WidgetRunResult>>({});
-  const [runningWidgets, setRunningWidgets] = useState<Record<string, boolean>>({});
+  const showError = useCallback((reason: unknown) => setError(normalizeAppError(reason)), []);
 
   const [editingDashboard, setEditingDashboard] = useState<Dashboard | null | "new">(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [deletedOpen, setDeletedOpen] = useState(false);
   const [editingWidget, setEditingWidget] = useState<DashboardWidget | null | "new">(null);
   const [deletingDashboard, setDeletingDashboard] = useState<Dashboard | null>(null);
   const [deletingWidget, setDeletingWidget] = useState<DashboardWidget | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
 
-  const searchRef = useRef<HTMLInputElement>(null);
-  // Widget ids repeat across dashboards (migrated views all use "main"): drop results of a dashboard no longer shown.
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
-  // Filter values and the open page of the dashboard on screen.
-  const [paramValues, setParamValues] = useState<ParamValues>({});
+  // Switching dashboards shows the new one's defaults in the same render, so its widgets never run with the old filters.
+  const [viewState, setViewState] = useState<DashboardView>(() => freshView(selectedId));
+  const view = viewState.dashboardId === selectedId ? viewState : freshView(selectedId);
+  const updateView = useCallback((patch: (v: DashboardView) => Partial<DashboardView>) => setViewState((prev) => {
+    const base = prev.dashboardId === selectedIdRef.current ? prev : freshView(selectedIdRef.current);
+    return { ...base, ...patch(base) };
+  }), []);
+  const paramValues = view.params;
   const paramValuesRef = useRef(paramValues);
   paramValuesRef.current = paramValues;
-  const [activePage, setActivePage] = useState<string | null>(null);
-  // Dashboards open to read; Edit shows the controls that change them.
-  const [editMode, setEditMode] = useState(false);
-  // The filter values each widget last ran with, so a page shows fresh data without rerunning the rest.
-  const ranWith = useRef<Record<string, string>>({});
+  const editMode = view.editing;
   // An opened dashboard takes the whole width; the list comes back with "Back".
   const [open, setOpen] = useState(false);
+  const pageVisible = usePageVisible();
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  // The last version the store confirmed for each dashboard: saves build on it and send its updated_at.
+  const confirmed = useRef<Record<string, Dashboard>>({});
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const savesPending = useRef(0);
+  const savesDone = useRef(0);
 
-  const load = useCallback(() => {
-    return ipc.dashboards().then(
-      (all) => {
-        const sorted = [...all].sort((a, b) => a.name.localeCompare(b.name));
-        setDashboards(sorted);
-        setSelectedId((prev) => (prev && sorted.some((d) => d.id === prev) ? prev : (sorted[0]?.id ?? null)));
-      },
-      (reason) => setError(normalizeAppError(reason)),
-    );
+  const apply = useCallback((all: Dashboard[]) => {
+    const merged = mergeDashboards(confirmed.current, all);
+    setDashboards((prev) => (prev && prev.length === merged.length && merged.every((d, i) => d === prev[i]) ? prev : merged));
+    setSelectedId((prev) => (prev && merged.some((d) => d.id === prev) ? prev : (merged[0]?.id ?? null)));
   }, []);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const load = useCallback(async () => {
+    // While saves run, the last one reloads; an earlier list would show their edits undone.
+    if (savesPending.current > 0) return;
+    const done = savesDone.current;
+    try {
+      const all = await ipc.dashboards();
+      if (done !== savesDone.current || savesPending.current > 0) return;
+      apply(all);
+    } catch (reason) {
+      showError(reason);
+    }
+  }, [showError, apply]);
 
-  useOnShow(() => {
-    void load();
-  });
-
-  useEffect(() => {
-    const unlisten = listen("views-changed", () => void load());
-    return () => {
-      void unlisten.then((fn) => fn(), () => undefined);
+  /** Saves an existing dashboard. Saves run one at a time, each on top of the version the previous one stored, so quick
+   * edits never undo one another; `basedOn` pins the version a dialog's edit started from, and the store rejects the
+   * save if the dashboard changed since. Once the queue drains the list reloads, which also takes back failed edits. */
+  const save = useCallback((id: string, edit: (base: Dashboard) => DashboardDraft, basedOn?: string) => {
+    savesPending.current++;
+    const run = saveQueue.current.then(async () => {
+      const base = confirmed.current[id];
+      const saved = await ipc.saveDashboard({ ...edit(base), expected_updated_at: basedOn ?? base.updated_at });
+      confirmed.current[saved.id] = saved;
+      return saved;
+    });
+    const drain = () => {
+      savesDone.current++;
+      if (--savesPending.current === 0) void load();
     };
+    saveQueue.current = run.then(drain, drain);
+    return run;
   }, [load]);
+
+  const createDashboard = useCallback(async (draft: DashboardDraft) => {
+    const saved = await ipc.saveDashboard(draft);
+    confirmed.current[saved.id] = saved;
+    setSelectedId(saved.id);
+    setOpen(true);
+    await load();
+    return saved;
+  }, [load]);
+
+  // The version an open dialog's edit started from.
+  const editBase = useRef<string | undefined>(undefined);
+  const saveFromDialog = (id: string, edit: (base: Dashboard) => DashboardDraft) =>
+    save(id, edit, editBase.current).catch((reason: unknown) => {
+      // The list reloads; saving again then knowingly replaces the newer version.
+      if (normalizeAppError(reason).code === CONFLICT) editBase.current = undefined;
+      throw reason;
+    });
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Agents' edits and schedule alerts arrive through App's list.
+  useEffect(() => {
+    if (listed && savesPending.current === 0) apply(listed);
+  }, [listed, apply]);
 
   // Convert legacy SavedViewDraft from Terminal ("Save as view") into a 1-widget Table dashboard.
   useEffect(() => {
@@ -360,32 +232,22 @@ function ViewsPage({
       monitor_widget_id: "main",
     };
     onDraftConsumed?.();
-    void ipc.saveDashboard(draft).then(
-      (saved) => {
-        setSelectedId(saved.id);
-        setOpen(true);
-        void load();
-      },
-      (reason) => setError(normalizeAppError(reason)),
-    );
-  }, [initialDraft, onDraftConsumed, load]);
+    createDashboard(draft).catch(showError);
+  }, [initialDraft, onDraftConsumed, createDashboard, showError]);
 
   const selected = useMemo(
     () => (dashboards ?? []).find((d) => d.id === selectedId) ?? null,
     [dashboards, selectedId],
   );
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
 
   useEffect(() => {
-    setWidgetResults({});
-    setRunningWidgets({});
-    setParamValues({});
-    setActivePage(null);
-    setEditMode(false);
-    ranWith.current = {};
-  }, [selected?.id]);
+    editBase.current = selectedRef.current?.updated_at;
+  }, [editingWidget, editingDashboard]);
 
   const pages = selected?.pages ?? [];
-  const page = pages.find((p) => p.id === activePage)?.id ?? pages[0]?.id ?? null;
+  const page = pages.find((p) => p.id === view.page)?.id ?? pages[0]?.id ?? null;
   // A widget without a page sits on the first one.
   const visibleWidgets = useMemo(
     () => (selected?.widgets ?? []).filter((w) => !page || (w.page ?? pages[0]?.id) === page),
@@ -393,125 +255,140 @@ function ViewsPage({
     [selected, page],
   );
 
-  const allTags = useMemo(() => {
-    const set = new Set<string>();
-    for (const d of dashboards ?? []) {
-      for (const tag of d.tags) set.add(tag);
-    }
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [dashboards]);
-
-  const filtered = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return (dashboards ?? []).filter((d) => {
-      if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
-      if (!q) return true;
-      return (
-        d.name.toLowerCase().includes(q) ||
-        d.description.toLowerCase().includes(q) ||
-        d.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-  }, [dashboards, filter, activeTag]);
-
-  // Each widget reads its own environments; the dashboard has none.
-  const runWidget = useCallback(async (dash: Dashboard, widget: DashboardWidget) => {
-    if (widget.spec.kind === "markdown") return;
-    const params = paramValuesRef.current;
-    ranWith.current[widget.id] = JSON.stringify(params);
-    setRunningWidgets((prev) => ({ ...prev, [widget.id]: true }));
-    try {
-      const res = await ipc.runDashboardWidget(dash.id, widget.id, params);
-      if (selectedIdRef.current !== dash.id) return;
-      setWidgetResults((prev) => ({ ...prev, [widget.id]: res }));
-    } catch (reason) {
-      if (selectedIdRef.current !== dash.id) return;
-      setWidgetResults((prev) => ({
-        ...prev,
-        [widget.id]: {
-          widget_id: widget.id,
-          environments: [],
-          error: formatAppError(normalizeAppError(reason)),
-          duration_ms: 0,
-          at: new Date().toISOString(),
-        },
-      }));
-    } finally {
-      setRunningWidgets((prev) => ({ ...prev, [widget.id]: false }));
-    }
-  }, []);
-
-  const runAllWidgets = useCallback(
-    async (dash: Dashboard, widgets = dash.widgets) => {
-      const runnable = widgets.filter((w) => w.spec.kind !== "markdown");
-      await Promise.all(runnable.map((w) => runWidget(dash, w)));
-    },
-    [runWidget],
+  const focused = open && selected !== null;
+  // The pages kept mounted, the one on screen first; rendered in a fixed order, since moving an iframe reloads it.
+  const [keptPages, setKeptPages] = useState<string[]>([]);
+  const currentKey = focused && selected ? `${selected.id}\n${page ?? ""}` : null;
+  const shownPages = useMemo(
+    () => (currentKey ? [currentKey, ...keptPages.filter((k) => k !== currentKey)] : keptPages)
+      .filter((k) => (dashboards ?? []).some((d) => d.id === k.split("\n")[0])).slice(0, KEEP_PAGES),
+    [currentKey, keptPages, dashboards],
   );
+  useEffect(() => { if (currentKey) setKeptPages((prev) => [currentKey, ...prev.filter((k) => k !== currentKey)].slice(0, KEEP_PAGES)); }, [currentKey]);
+  const keptIds = useMemo(() => [...new Set(shownPages.map((k) => k.split("\n")[0]))], [shownPages]);
+  const runs = useWidgetRuns(keptIds);
+  const current = runs.of(selected?.id ?? null);
 
-  // Opening a dashboard, a page or new filter values loads the widgets on screen that have not run with them.
+  // Opening a dashboard, a page or new filter values runs the widgets that have not run with them (or whose definition
+  // an agent changed): those on screen first, then the dashboard's other pages behind them.
   const paramsKey = JSON.stringify(paramValues);
   useEffect(() => {
     if (!open || !selected) return;
-    const stale = visibleWidgets.filter((w) => ranWith.current[w.id] !== paramsKey);
-    if (stale.length > 0) void runAllWidgets(selected, stale);
-    // A restore clears ranWith, so updated_at then reruns the widgets on screen.
+    const onScreen = new Set(visibleWidgets.map((w) => w.id));
+    for (const w of visibleWidgets) {
+      if (runs.isStale(selected.id, w, paramValues)) void runs.run(selected.id, w, paramValues, 0);
+    }
+    for (const w of selected.widgets) {
+      if (!onScreen.has(w.id) && runs.isStale(selected.id, w, paramValues)) void runs.run(selected.id, w, paramValues, 1);
+    }
+    // A restore forgets the runs, so updated_at then reruns the widgets.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selected?.id, selected?.updated_at, page, paramsKey]);
 
-  const applyAction = useCallback((action: WidgetAction, value: unknown) => {
-    if (action.kind === "set_param") {
-      setParamValues((prev) => ({ ...prev, [action.param]: value }));
-      if (action.page) setActivePage(action.page);
-    } else if (action.kind === "open_page") {
-      setActivePage(action.page);
-    }
-  }, []);
+  const refreshPage = () => {
+    if (!selected) return;
+    for (const w of visibleWidgets) if (!current.running[w.id]) void runs.run(selected.id, w, paramValues, 0);
+  };
+  const refreshPageRef = useRef(refreshPage);
+  refreshPageRef.current = refreshPage;
 
-  const persistDashboard = async (draft: DashboardDraft) => {
-    try {
-      const saved = await ipc.saveDashboard(draft);
-      setSelectedId(saved.id);
-        setOpen(true);
-      await load();
-    } catch (reason) {
-      setError(normalizeAppError(reason));
-      throw reason;
+  // Auto-refresh, per dashboard on this device; it pauses while the page or the window is hidden.
+  const [autoRefresh, setAutoRefresh] = useState<Record<string, number>>({});
+  const autoMinutes = selected ? (autoRefresh[selected.id] ?? storedAutoRefresh(selected.id)) : 0;
+  const changeAutoRefresh = (minutes: number) => {
+    if (!selected) return;
+    setAutoRefresh((prev) => ({ ...prev, [selected.id]: minutes }));
+    writePref(autoRefreshKey(selected.id), String(minutes));
+  };
+  useEffect(() => {
+    if (!autoMinutes || !focused || !pageVisible) return;
+    const timer = window.setInterval(() => { if (!document.hidden) refreshPageRef.current(); }, autoMinutes * 60_000);
+    return () => window.clearInterval(timer);
+  }, [autoMinutes, focused, pageVisible, selected?.id]);
+
+  const [clickedLabels, setClickedLabels] = useState<Record<string, string>>({});
+  const applyAction = useCallback((action: WidgetAction, value: unknown, label?: string) => {
+    if (label !== undefined && value !== null && value !== undefined) setClickedLabels((prev) => ({ ...prev, [String(value)]: label }));
+    if (action.kind === "set_param") {
+      updateView((v) => ({ params: { ...v.params, [action.param]: value }, page: action.page ?? v.page }));
+    } else if (action.kind === "open_page") {
+      updateView(() => ({ page: action.page }));
     }
+  }, [updateView]);
+
+  // Stable, so a card rerenders only when its own widget or result changes.
+  const { run: runWidget } = runs;
+  const refreshWidget = useCallback((widget: DashboardWidget) => {
+    const dash = selectedRef.current;
+    if (dash) void runWidget(dash.id, widget, paramValuesRef.current);
+  }, [runWidget]);
+
+  const { loadMore } = runs;
+  const loadMoreRows = useCallback((widget: DashboardWidget, offset: number) => {
+    const dash = selectedRef.current;
+    return dash ? loadMore(dash.id, widget, paramValuesRef.current, offset) : Promise.resolve();
+  }, [loadMore]);
+
+  /** Shows a widget change at once and saves it; a failed save is taken back by the reload. */
+  const changeWidgets = useCallback((change: (widgets: DashboardWidget[]) => DashboardWidget[]) => {
+    const dash = selectedRef.current;
+    if (!dash) return;
+    setDashboards((prev) => prev?.map((d) => (d.id === dash.id ? { ...d, widgets: change(d.widgets) } : d)) ?? prev);
+    save(dash.id, (base) => dashboardToDraft(base, change(base.widgets))).catch(showError);
+  }, [save, showError]);
+
+  const layoutWidget = useCallback((widgetId: string, layout: WidgetLayout) => {
+    changeWidgets((widgets) => widgets.map((w) => (w.id === widgetId ? { ...w, ...layout } : w)));
+  }, [changeWidgets]);
+
+  const moveWidget = useCallback((activeId: string, overId: string) => {
+    changeWidgets((widgets) => {
+      const from = widgets.findIndex((w) => w.id === activeId);
+      const to = widgets.findIndex((w) => w.id === overId);
+      if (from === -1 || to === -1) return widgets;
+      const next = [...widgets];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    });
+  }, [changeWidgets]);
+
+  // The copy goes right after the original and runs once the save lands (its updated_at reruns new widgets).
+  const duplicateWidget = useCallback((widget: DashboardWidget) => {
+    const copy = { ...widget, id: `w-${crypto.randomUUID().slice(0, 8)}`, title: t("dashboards.copyName", { name: widget.title }), col_start: undefined };
+    changeWidgets((widgets) => {
+      const at = widgets.findIndex((w) => w.id === widget.id);
+      return at === -1 ? [...widgets, copy] : [...widgets.slice(0, at + 1), copy, ...widgets.slice(at + 1)];
+    });
+  }, [changeWidgets, t]);
+
+  const duplicateDashboard = (d: Dashboard) => {
+    const draft = dashboardToDraft(d);
+    // A copied schedule would send every alert twice: the copy starts with it off.
+    createDashboard({ ...draft, id: null, name: t("dashboards.copyName", { name: d.name }), schedule: draft.schedule && { ...draft.schedule, enabled: false } })
+      .catch(showError);
   };
 
   const handleSaveWidget = async (widget: DashboardWidget) => {
-    if (!selected) return;
-    const exists = selected.widgets.some((w) => w.id === widget.id);
-    const nextWidgets = exists
-      ? selected.widgets.map((w) => (w.id === widget.id ? widget : w))
-      : [...selected.widgets, widget];
-    await persistDashboard(dashboardToDraft(selected, nextWidgets));
+    const dash = selectedRef.current;
+    if (!dash) return;
+    await saveFromDialog(dash.id, (base) => dashboardToDraft(
+      base,
+      base.widgets.some((w) => w.id === widget.id) ? base.widgets.map((w) => (w.id === widget.id ? widget : w)) : [...base.widgets, widget],
+    ));
     setEditingWidget(null);
-    if (widget.spec.kind !== "markdown") {
-      const updated: Dashboard = { ...selected, widgets: nextWidgets };
-      void runWidget(updated, widget);
+    void runWidget(dash.id, widget, paramValuesRef.current);
+  };
+
+  const handleSaveSettings = async (draft: DashboardDraft) => {
+    if (!draft.id) {
+      await createDashboard(draft);
+      return;
     }
+    // Widgets as stored now (an agent may have changed them meanwhile), keeping only pages and filters that remain.
+    await saveFromDialog(draft.id, (base) => ({ ...draft, widgets: keepReferences(base.widgets, draft.pages, draft.params) }));
   };
 
-  const handleLayoutWidget = async (widgetId: string, layout: WidgetLayout) => {
-    if (!selected) return;
-    const nextWidgets = selected.widgets.map((w) => (w.id === widgetId ? { ...w, ...layout } : w));
-    await persistDashboard(dashboardToDraft(selected, nextWidgets));
-  };
-
-  const handleDragEnd = async (event: DragEndEvent) => {
-    if (!selected || !event.over || event.active.id === event.over.id) return;
-    const oldIdx = selected.widgets.findIndex((w) => w.id === event.active.id);
-    const newIdx = selected.widgets.findIndex((w) => w.id === event.over?.id);
-    if (oldIdx === -1 || newIdx === -1) return;
-    const reordered = arrayMove(selected.widgets, oldIdx, newIdx);
-    setDashboards((prev) =>
-      prev ? prev.map((d) => (d.id === selected.id ? { ...d, widgets: reordered } : d)) : prev,
-    );
-    await persistDashboard(dashboardToDraft(selected, reordered));
-  };
-
+  // Errors surface in the confirm dialog, which stays open.
   const handleDeleteDashboard = async () => {
     if (!deletingDashboard) return;
     setBusyDelete(true);
@@ -520,159 +397,54 @@ function ViewsPage({
       setDeletingDashboard(null);
       setOpen(false);
       await load();
-    } catch (reason) {
-      setError(normalizeAppError(reason));
     } finally {
       setBusyDelete(false);
     }
   };
 
   const handleDeleteWidget = async () => {
-    if (!selected || !deletingWidget) return;
+    const dash = selectedRef.current;
+    if (!dash || !deletingWidget) return;
     setBusyDelete(true);
     try {
-      const nextWidgets = selected.widgets.filter((w) => w.id !== deletingWidget.id);
-      await persistDashboard(dashboardToDraft(selected, nextWidgets));
+      await save(dash.id, (base) => dashboardToDraft(base, base.widgets.filter((w) => w.id !== deletingWidget.id)));
       setDeletingWidget(null);
     } finally {
       setBusyDelete(false);
     }
   };
 
-  const createFromTemplate = async (tpl: DashboardTemplate) => {
-    await persistDashboard({
-      id: null,
-      name: t(tpl.nameKey),
-      description: t(tpl.descKey),
-      tags: tpl.tags,
-      // Templates read the first environment; their widgets can be edited to read more.
-      widgets: tpl.widgets.map((w) => ({ ...w, environment_ids: envs[0] ? [envs[0].id] : [] })),
-      pages: [],
-      params: [],
-      schedule: null,
-      monitor_widget_id: tpl.widgets[0]?.id ?? null,
-    });
+  const createFromTemplate = (tpl: DashboardTemplate) => {
+    // Templates read the first environment; their widgets can be edited to read more.
+    createDashboard(templateDraft(tpl, t, envs[0]?.id)).catch(showError);
   };
 
-  const anyRunning = Object.values(runningWidgets).some(Boolean);
-  const focused = open && selected !== null;
+  // Only this page's widgets: a slow one elsewhere must not hold the button.
+  const pageRunning = visibleWidgets.some((w) => current.running[w.id]);
+  const gridPages = useMemo(() => [...shownPages].sort().flatMap((key) => {
+    const [dashId, pageId] = key.split("\n");
+    const d = dashboards?.find((x) => x.id === dashId);
+    if (!d) return [];
+    const first = d.pages[0]?.id;
+    return [{ key, dashboard: d, widgets: d.widgets.filter((w) => !pageId || (w.page ?? first) === pageId) }];
+  }), [shownPages, dashboards]);
 
   return (
     <div className={focused ? "flex-1 min-h-0 grid grid-cols-1" : split} style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
       {!focused && (<>
-      <section className={listPane}>
-        <div className={listToolbar}>
-          <SearchField
-            inputRef={searchRef}
-            label={t("dashboards.searchPlaceholder")}
-            value={filter}
-            onChange={setFilter}
-            placeholder={t("dashboards.searchPlaceholder")}
-          />
-          <Button
-            variant="primary"
-            size="sm"
-            iconOnly
-            aria-label={t("dashboards.newDashboard")}
-            onClick={() => setEditingDashboard("new")}
-          >
-            <Icon name="plus" />
-          </Button>
-        </div>
-
-        {allTags.length > 0 && (
-          <div className="flex flex-wrap gap-1 px-2.5 pb-2 border-b border-line">
-            <button
-              type="button"
-              className={cx(
-                "text-2xs px-2 py-0.5 rounded-full border cursor-pointer",
-                activeTag === null
-                  ? "bg-accent-soft border-accent/40 text-accent font-medium"
-                  : "bg-surface border-line text-fg-3 hover:text-fg",
-              )}
-              onClick={() => setActiveTag(null)}
-            >
-              {t("dashboards.all")}
-            </button>
-            {allTags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className={cx(
-                  "text-2xs px-2 py-0.5 rounded-full border cursor-pointer",
-                  activeTag === tag
-                    ? "bg-accent-soft border-accent/40 text-accent font-medium"
-                    : "bg-surface border-line text-fg-3 hover:text-fg",
-                )}
-                onClick={() => setActiveTag((prev) => (prev === tag ? null : tag))}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className={envList}>
-          {dashboards === null ? (
-            <div className={listEmpty}>
-              <Icon name="spinner" className="animate-spin" />
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className={listEmpty}>
-              <div className={listEmptyIcon}><Icon name="table" /></div>
-              <p className="m-0 text-sm font-medium text-fg-2">{t("dashboards.emptyTitle")}</p>
-              <p className="m-0 text-xs text-fg-3">{t("dashboards.emptyHint")}</p>
-              <div className="flex flex-col gap-1.5 mt-3 w-full">
-                {DASHBOARD_TEMPLATES.map((tpl) => (
-                  <Button key={tpl.id} size="sm" onClick={() => void createFromTemplate(tpl)}>
-                    <Icon name="plus" /> {t(tpl.nameKey)}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            filtered.map((dash) => {
-              const hasAlert = Boolean(dash.schedule?.enabled && dash.schedule.last_runs.some((r) => r.triggered || r.error));
-              const active = dash.id === selectedId;
-              return (
-                <button
-                  key={dash.id}
-                  type="button"
-                  aria-current={active ? "true" : undefined}
-                  className={cx(
-                    "w-full text-left px-2.5 py-2 rounded-md border flex flex-col gap-1 cursor-pointer transition-colors",
-                    active
-                      ? "bg-accent-soft/70 border-accent/40 text-fg"
-                      : "bg-transparent border-transparent hover:bg-surface-2 text-fg",
-                  )}
-                  onClick={() => {
-                    setSelectedId(dash.id);
-                    setOpen(true);
-                  }}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {hasAlert && <StatusDot tone="warn" />}
-                    <span className={cx(envListText, "font-medium truncate flex-1")}>{dash.name}</span>
-                    <span className="text-2xs mono text-fg-3 shrink-0">{dash.widgets.length}</span>
-                  </div>
-                  {(dash.tags.length > 0 || dash.description) && (
-                    <div className="flex items-center gap-1 flex-wrap">
-                      {dash.tags.slice(0, 3).map((tag) => (
-                        <Chip key={tag}>{tag}</Chip>
-                      ))}
-                      {dash.tags.length === 0 && dash.description && (
-                        <span className="text-2xs text-fg-3 truncate">{dash.description}</span>
-                      )}
-                    </div>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      <ListResizer width={listWidth} setWidth={setListWidth} label={t("navigation.views.title")} />
+        <DashboardList
+          dashboards={dashboards}
+          selectedId={selectedId}
+          onOpen={(id) => { setSelectedId(id); setOpen(true); }}
+          onNew={() => setEditingDashboard("new")}
+          onTemplate={createFromTemplate}
+          onRecentlyDeleted={() => setDeletedOpen(true)}
+          filter={filter}
+          setFilter={setFilter}
+          activeTag={activeTag}
+          setActiveTag={setActiveTag}
+        />
+        <ListResizer width={listWidth} setWidth={setListWidth} label={t("navigation.views.title")} />
       </>)}
 
       <section className={detailPane}>
@@ -684,24 +456,26 @@ function ViewsPage({
           </Banner>
         )}
 
-        {!focused || !selected ? (
+        {(!focused || !selected) && (
           <div className={empty}>
             <div className={emptyIcon()}><Icon name="table" /></div>
             <h2 className="m-0 text-base font-semibold text-fg">{t("dashboards.selectOrCreate")}</h2>
-            <p className="m-0 text-sm text-fg-3 max-w-md text-center">{t("dashboards.selectHint")}</p>
+            <p className="m-0 text-sm text-fg-3 max-w-[448px] text-center">{t("dashboards.selectHint")}</p>
             <div className="flex flex-wrap gap-2 justify-center mt-2">
               <Button variant="primary" onClick={() => setEditingDashboard("new")}>
                 <Icon name="plus" /> {t("dashboards.newDashboard")}
               </Button>
               {DASHBOARD_TEMPLATES.map((tpl) => (
-                <Button key={tpl.id} onClick={() => void createFromTemplate(tpl)}>
+                <Button key={tpl.id} onClick={() => createFromTemplate(tpl)}>
                   {t(tpl.nameKey)}
                 </Button>
               ))}
             </div>
           </div>
-        ) : (
-          <div className={dashboardDetail}>
+        )}
+        {(focused || gridPages.length > 0) && (
+          <div className={detailWide} hidden={!focused || !selected}>
+            {focused && selected && (<>
             <div className={detailHeader}>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -722,12 +496,19 @@ function ViewsPage({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <Select<string>
+                  className="w-[150px]"
+                  label={t("dashboards.autoRefresh")}
+                  value={String(autoMinutes)}
+                  options={AUTO_REFRESH_MINUTES.map((m) => ({ value: String(m), label: m ? t("dashboards.autoRefreshEvery", { count: m }) : t("dashboards.autoRefreshOff") }))}
+                  onChange={(value) => changeAutoRefresh(Number(value))}
+                />
                 <Button
                   variant="primary"
-                  disabled={anyRunning || selected.widgets.length === 0}
-                  onClick={() => void runAllWidgets(selected, visibleWidgets)}
+                  disabled={pageRunning || visibleWidgets.length === 0}
+                  onClick={refreshPage}
                 >
-                  <Icon name={anyRunning ? "spinner" : "refresh"} className={anyRunning ? "animate-spin" : undefined} />
+                  <Icon name={pageRunning ? "spinner" : "refresh"} className={pageRunning ? "animate-spin" : undefined} />
                   {t("dashboards.refreshAll")}
                 </Button>
                 {editMode && (
@@ -737,6 +518,9 @@ function ViewsPage({
                     </Button>
                     <IconButton aria-label={t("dashboards.history")} onClick={() => setHistoryOpen(true)}>
                       <Icon name="clock" />
+                    </IconButton>
+                    <IconButton aria-label={t("dashboards.duplicateDashboard")} title={t("dashboards.duplicateDashboard")} onClick={() => duplicateDashboard(selected)}>
+                      <Icon name="copy" />
                     </IconButton>
                     <IconButton
                       aria-label={t("dashboards.editDashboard")}
@@ -752,7 +536,7 @@ function ViewsPage({
                     </IconButton>
                   </>
                 )}
-                <Button variant={editMode ? "primary" : undefined} aria-pressed={editMode} onClick={() => setEditMode((on) => !on)}>
+                <Button variant={editMode ? "primary" : undefined} aria-pressed={editMode} onClick={() => updateView((v) => ({ editing: !v.editing }))}>
                   <Icon name={editMode ? "check" : "pencil"} /> {editMode ? t("dashboards.doneEditing") : t("dashboards.edit")}
                 </Button>
               </div>
@@ -772,7 +556,7 @@ function ViewsPage({
                           "px-3 py-1.5 text-xs border-0 border-b-2 -mb-px bg-transparent cursor-pointer",
                           p.id === page ? "border-accent text-fg font-semibold" : "border-transparent text-fg-3 hover:text-fg",
                         )}
-                        onClick={() => setActivePage(p.id)}
+                        onClick={() => updateView(() => ({ page: p.id }))}
                       >
                         {p.title}
                       </button>
@@ -780,44 +564,48 @@ function ViewsPage({
                   </div>
                 )}
                 {selected.params.length > 0 && (
-                  <FilterBar dashboardId={selected.id} params={selected.params} values={paramValues} onChange={setParamValues} />
+                  <FilterBar dashboardId={selected.id} params={selected.params} values={paramValues} clickedLabels={clickedLabels} onChange={(params) => updateView(() => ({ params }))} />
                 )}
               </div>
             )}
 
-            {selected.widgets.length === 0 ? (
+            {selected.widgets.length === 0 && (
               <div className="flex flex-col items-center justify-center gap-2 py-16 border border-dashed border-line rounded-md bg-surface-2/30">
                 <p className="m-0 text-sm font-medium text-fg-2">{t("dashboards.noWidgets")}</p>
-                <p className="m-0 text-xs text-fg-3 text-center max-w-md">{t("dashboards.noWidgetsHint")}</p>
-                <Button variant="primary" className="mt-2" onClick={() => { setEditMode(true); setEditingWidget("new"); }}>
+                <p className="m-0 text-xs text-fg-3 text-center max-w-[448px]">{t("dashboards.noWidgetsHint")}</p>
+                <Button variant="primary" className="mt-2" onClick={() => { updateView(() => ({ editing: true })); setEditingWidget("new"); }}>
                   <Icon name="plus" /> {t("dashboards.addWidget")}
                 </Button>
               </div>
-            ) : (
-              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => void handleDragEnd(e)}>
-                <SortableContext items={visibleWidgets.map((w) => w.id)} strategy={rectSortingStrategy}>
-                  <div className="grid grid-cols-12 gap-3 pb-6">
-                    {visibleWidgets.map((widget) => (
-                      <WidgetCard
-                        key={widget.id}
-                        dashboardId={selected.id}
-                        widget={widget}
-                        result={widgetResults[widget.id]}
-                        running={Boolean(runningWidgets[widget.id])}
-                        envs={envs}
-                        onRefresh={() => void runWidget(selected, widget)}
-                        onEdit={() => setEditingWidget(widget)}
-                        onDelete={() => setDeletingWidget(widget)}
-                        onLayout={(layout) => void handleLayoutWidget(widget.id, layout)}
-                        openInShell={openInShell}
-                        onAction={applyAction}
-                        editable={editMode}
-                      />
-                    ))}
-                  </div>
-                </SortableContext>
-              </DndContext>
             )}
+            </>)}
+            {gridPages.map(({ key, dashboard, widgets }) => {
+              const onScreen = key === currentKey;
+              const of = runs.of(dashboard.id);
+              return (
+                <div key={key} hidden={!onScreen}>
+                  <PageVisibleProvider value={onScreen && pageVisible}>
+                    <DashboardGrid
+                      dashboardId={dashboard.id}
+                      widgets={widgets}
+                      results={of.results}
+                      running={of.running}
+                      envs={envs}
+                      onRefresh={refreshWidget}
+                      onEdit={setEditingWidget}
+                      onDelete={setDeletingWidget}
+                      onDuplicate={duplicateWidget}
+                      onLayout={layoutWidget}
+                      onMove={moveWidget}
+                      openInShell={openInShell}
+                      onAction={applyAction}
+                      onLoadMore={loadMoreRows}
+                      editable={onScreen && editMode}
+                    />
+                  </PageVisibleProvider>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -826,7 +614,7 @@ function ViewsPage({
         <HistoryDialog
           dashboard={selected}
           onRestored={() => {
-            ranWith.current = {};
+            runs.forget();
             setHistoryOpen(false);
             void load();
           }}
@@ -834,11 +622,24 @@ function ViewsPage({
         />
       )}
 
+      {deletedOpen && (
+        <HistoryDialog
+          deleted
+          onRestored={(id) => {
+            setDeletedOpen(false);
+            setSelectedId(id);
+            setOpen(true);
+            void load();
+          }}
+          onClose={() => setDeletedOpen(false)}
+        />
+      )}
+
       {editingDashboard !== null && (
         <DashboardSettingsDialog
           initial={editingDashboard === "new" ? null : editingDashboard}
           envs={envs}
-          onSave={persistDashboard}
+          onSave={handleSaveSettings}
           onClose={() => setEditingDashboard(null)}
         />
       )}
@@ -850,7 +651,7 @@ function ViewsPage({
           pages={selected.pages}
           params={selected.params}
           defaultPage={page ?? undefined}
-          onSave={(w) => void handleSaveWidget(w)}
+          onSave={handleSaveWidget}
           onClose={() => setEditingWidget(null)}
         />
       )}
@@ -884,4 +685,4 @@ function ViewsPage({
   );
 }
 
-export default ViewsPage;
+export default memo(ViewsPage);

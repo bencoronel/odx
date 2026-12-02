@@ -1,9 +1,12 @@
 //! Declarative Odoo dashboards with native widgets (KPI, Table, Chart, Markdown)
 //! and sandboxed Artifact widgets fed by policy-checked datasets.
+mod clean;
 mod compose;
 mod history;
 pub use history::DashboardRevision;
+pub(crate) use history::push_revision;
 mod expr;
+mod meta;
 mod params;
 mod parts;
 mod run;
@@ -15,9 +18,13 @@ use crate::{
     views::{SavedView, ViewSchedule, ViewScheduleDraft},
 };
 use chrono::{DateTime, Utc};
+use clean::{clean_widget, trim};
 pub(crate) use params::ParamContext;
 pub use params::{DashboardPage, DashboardParam, ParamKind, ParamOption};
-pub use parts::{ColumnFormat, ComputedColumn, PivotRow, WidgetAction};
+pub use parts::{
+    ColumnFormat, ComputedColumn, FieldInfo, KpiSparkline, ModelInfo, PivotRow, TableColumn,
+    WidgetAction,
+};
 pub(crate) use run::TableQuery;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,6 +119,12 @@ pub enum ChartType {
     Donut,
     /// Bars stacked by `series_groupby` (or by environment).
     StackedBar,
+    /// A line chart filled below the line.
+    Area,
+    /// Areas stacked by `series_groupby` (or by environment).
+    StackedArea,
+    /// Stages as decreasing bars, in the order the groups come.
+    Funnel,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,10 +199,22 @@ pub enum WidgetSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         err_above: Option<f64>,
-        /// A month parameter: the KPI also shows its value for the month before.
+        /// A month or date range parameter: the KPI also shows its value for the period before
+        /// (the month before; for a range, the same number of whole months or days before it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         compare_param: Option<String>,
+        /// A drop is good news (costs, overdue items): the UI colours the delta the other way.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+        lower_is_better: bool,
+        /// A goal: a number, or an expression over `value`, `previous` and `count` (e.g. "previous * 1.1").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(type = "number | string", optional))]
+        target: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        sparkline: Option<KpiSparkline>,
     },
     Table {
         model: String,
@@ -206,6 +231,10 @@ pub enum WidgetSpec {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(as = "Option<Vec<ComputedColumn>>", optional))]
         columns: Vec<ComputedColumn>,
+        /// A totals row: the sum of each stored numeric field over every matching record (not just the page).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+        totals: bool,
     },
     Chart {
         #[serde(default)]
@@ -247,8 +276,13 @@ pub enum WidgetSpec {
         #[serde(default)]
         datasets: Vec<ArtifactDataset>,
     },
+    /// Static markdown; it reads no environment.
     Markdown {
         content: String,
+        /// A section header: drawn full width without a card frame.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+        section: bool,
     },
     Artifact {
         #[serde(default)]
@@ -330,6 +364,10 @@ pub struct DashboardWidget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub height: Option<u32>,
+    /// Hides the card header (title and buttons) outside edit mode; its buttons then float on hover.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub hide_header: bool,
     /// Environments the widget reads. A dashboard has no environment of its own: each widget
     /// names one or more, and with several its data compares them.
     #[serde(default, alias = "environment_id", deserialize_with = "one_or_many")]
@@ -404,6 +442,10 @@ pub struct DashboardDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub monitor_widget_id: Option<String>,
+    /// The `updated_at` the editor loaded; a save is refused when the stored dashboard has moved on.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub expected_updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -440,7 +482,7 @@ pub struct WidgetEnvironment {
 }
 
 /// A KPI value in one environment.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(
     test,
     derive(ts_rs::TS),
@@ -451,10 +493,22 @@ pub struct KpiValue {
     pub value: f64,
     #[cfg_attr(test, ts(as = "u32"))]
     pub count: u64,
-    /// The value for the month before, with `compare_param`.
+    /// The value for the period before, with `compare_param`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub previous: Option<f64>,
+    /// The spec's `target` resolved to a number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub target: Option<f64>,
+    /// `value / target` (1.0 = reached); absent without a target or with a zero one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub progress: Option<f64>,
+    /// With a `sparkline` spec: the measure per date group, oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub sparkline: Option<Vec<ChartPoint>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -475,6 +529,14 @@ pub enum WidgetRunData {
         rows: Vec<Value>,
         #[cfg_attr(test, ts(as = "u32"))]
         total_count: u64,
+        /// Headers and types of the spec's `fields`, in order; empty when the fields could not be read.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(as = "Option<Vec<TableColumn>>", optional))]
+        columns: Vec<TableColumn>,
+        /// With `totals`, on the first page: field → sum over all matching records (of every environment).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        totals: Option<BTreeMap<String, f64>>,
     },
     Chart {
         points: Vec<ChartPoint>,
@@ -510,6 +572,10 @@ pub struct WidgetRunResult {
     pub widget_id: String,
     /// The environments the run read, in the widget's order.
     pub environments: Vec<WidgetEnvironment>,
+    /// Ids of the dashboard parameters the widget uses: only these changing needs a re-run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+    pub params: Vec<String>,
     /// Environments that failed while others answered, as "name: error".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
@@ -550,9 +616,11 @@ impl Dashboard {
             description: view.description.clone(),
             col_span: 12,
             col_start: None,
+            hide_header: false,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Table {
+                totals: false,
                 columns: Vec::new(),
                 model: view.model,
                 domain: view.domain,
@@ -615,8 +683,15 @@ impl Dashboard {
         else {
             return false;
         };
+        let (columns, totals) = match &mut widget.spec {
+            WidgetSpec::Table {
+                columns, totals, ..
+            } => (std::mem::take(columns), *totals),
+            _ => (Vec::new(), false),
+        };
         widget.spec = WidgetSpec::Table {
-            columns: Vec::new(),
+            totals,
+            columns,
             model: view.model,
             domain: view.domain,
             fields: view.fields,
@@ -673,119 +748,8 @@ fn clean_tags(tags: &[String]) -> Vec<String> {
     out
 }
 
-fn clean_widget(mut w: DashboardWidget) -> DashboardWidget {
-    if w.id.trim().is_empty() {
-        w.id = Uuid::new_v4().to_string();
-    } else {
-        w.id = w.id.trim().to_owned();
-    }
-    w.title = w.title.trim().to_owned();
-    w.description = w.description.trim().to_owned();
-    let mut envs: Vec<String> = Vec::new();
-    for e in w.environment_ids.iter().map(|e| e.trim()) {
-        if !e.is_empty() && !envs.iter().any(|x| x == e) {
-            envs.push(e.to_owned());
-        }
-    }
-    w.environment_ids = envs;
-    w.page = w
-        .page
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    match &mut w.spec {
-        WidgetSpec::Kpi { model, suffix, .. } => {
-            *model = model.trim().to_owned();
-            *suffix = suffix.trim().to_owned();
-        }
-        WidgetSpec::Table {
-            model,
-            fields,
-            order,
-            ..
-        } => {
-            *model = model.trim().to_owned();
-            *fields = fields
-                .iter()
-                .map(|f| f.trim().to_owned())
-                .filter(|f| !f.is_empty())
-                .collect();
-            *order = order
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-        }
-        WidgetSpec::Chart {
-            model,
-            groupby,
-            order,
-            ..
-        } => {
-            *model = model.trim().to_owned();
-            *groupby = groupby.trim().to_owned();
-            *order = order
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-        }
-        WidgetSpec::Markdown { .. } | WidgetSpec::Text { .. } => {}
-        WidgetSpec::Pivot {
-            model,
-            rows,
-            columns,
-            ..
-        } => {
-            *model = model.trim().to_owned();
-            *rows = rows.trim().to_owned();
-            *columns = columns.trim().to_owned();
-        }
-        WidgetSpec::Artifact {
-            datasets,
-            allowed_models,
-            ..
-        } => {
-            let mut models: Vec<String> = Vec::new();
-            for m in allowed_models.iter().map(|m| m.trim()) {
-                if !m.is_empty() && !models.iter().any(|x| x == m) {
-                    models.push(m.to_owned());
-                }
-            }
-            *allowed_models = models;
-            for ds in datasets {
-                ds.name = ds.name.trim().to_owned();
-                ds.model = ds.model.trim().to_owned();
-                ds.fields = ds
-                    .fields
-                    .iter()
-                    .map(|f| f.trim().to_owned())
-                    .filter(|f| !f.is_empty())
-                    .collect();
-                ds.groupby = ds
-                    .groupby
-                    .iter()
-                    .map(|g| g.trim().to_owned())
-                    .filter(|g| !g.is_empty())
-                    .collect();
-                ds.order = ds
-                    .order
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                ds.environment_id = ds
-                    .environment_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-            }
-        }
-    }
-    w
-}
+/// Error code of a save refused because the dashboard changed since it was read.
+pub const CONFLICT: &str = "validation.dashboard.conflict";
 
 impl Core {
     pub async fn dashboards(&self) -> Result<Vec<Dashboard>> {
@@ -793,8 +757,20 @@ impl Core {
         Ok(s.vault()?.data().dashboards.clone())
     }
 
+    /// One dashboard by id or (case-insensitive) name, without copying the others.
+    pub(crate) async fn dashboard(&self, reference: &str) -> Result<Option<Dashboard>> {
+        let s = self.inner.lock().await;
+        let list = &s.vault()?.data().dashboards;
+        Ok(list
+            .iter()
+            .find(|d| d.id == reference)
+            .or_else(|| list.iter().find(|d| d.name.eq_ignore_ascii_case(reference)))
+            .cloned())
+    }
+
+    /// The desktop's save; the version it replaces is kept (rapid saves as one step).
     pub async fn save_dashboard(&self, draft: DashboardDraft) -> Result<Dashboard> {
-        self.save_dashboard_as(draft, None).await
+        self.save_dashboard_as(draft, Some(history::BY_USER)).await
     }
 
     /// Saves; when `revision` names what replaces it, the previous version is kept to restore.
@@ -803,6 +779,16 @@ impl Core {
         draft: DashboardDraft,
         revision: Option<&str>,
     ) -> Result<Dashboard> {
+        let mut draft = draft;
+        // Ids are validated and referenced trimmed, so they are kept trimmed.
+        for p in &mut draft.pages {
+            trim(&mut p.id);
+            trim(&mut p.title);
+        }
+        for p in &mut draft.params {
+            trim(&mut p.id);
+            trim(&mut p.label);
+        }
         draft.validate()?;
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
@@ -823,6 +809,14 @@ impl Core {
                 .id
                 .as_deref()
                 .and_then(|id| data.dashboards.iter().position(|item| item.id == id));
+            if let (Some(expected), Some(i)) = (draft.expected_updated_at.as_deref(), existing)
+                && expected.parse::<DateTime<Utc>>().ok() != Some(data.dashboards[i].updated_at)
+            {
+                return Err(OdxError::validation(
+                    CONFLICT,
+                    "the dashboard changed since it was loaded; reload it and try again",
+                ));
+            }
             if existing.is_none() && data.dashboards.len() >= MAX_DASHBOARDS {
                 return Err(OdxError::validation(
                     "validation.dashboard.limit_reached",
@@ -873,11 +867,20 @@ impl Core {
     }
 
     pub async fn delete_dashboard(&self, id: &str) -> Result<()> {
+        self.delete_dashboard_as(id, history::BY_USER).await
+    }
+
+    /// Deletes; the last version and the earlier ones stay so `deleted_dashboards` can restore it
+    /// (for a while: see history.rs).
+    pub(crate) async fn delete_dashboard_as(&self, id: &str, by: &str) -> Result<()> {
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
+        let now = Utc::now();
         v.update(|data| {
-            data.dashboards.retain(|item| item.id != id);
-            data.dashboard_revisions.retain(|r| r.dashboard_id != id);
+            if let Some(i) = data.dashboards.iter().position(|item| item.id == id) {
+                let previous = data.dashboards.remove(i);
+                history::push_revision(data, previous, by, now);
+            }
             Ok(())
         })
     }
@@ -940,10 +943,14 @@ mod tests {
                         description: String::new(),
                         col_span: 4,
                         col_start: None,
+                        hide_header: false,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Kpi {
                             compare_param: None,
+                            lower_is_better: false,
+                            target: None,
+                            sparkline: None,
                             model: "account.move".into(),
                             domain: json!([["state", "=", "draft"]]),
                             aggregate: KpiAggregate::Count,
@@ -961,6 +968,7 @@ mod tests {
                         description: String::new(),
                         col_span: 8,
                         col_start: None,
+                        hide_header: false,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Chart {
@@ -984,6 +992,7 @@ mod tests {
                         description: String::new(),
                         col_span: 12,
                         col_start: None,
+                        hide_header: false,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Artifact {
@@ -1006,6 +1015,7 @@ mod tests {
                 ],
                 schedule: None,
                 monitor_widget_id: Some("kpi-1".into()),
+                expected_updated_at: None,
             })
             .await
             .unwrap();
@@ -1034,9 +1044,11 @@ mod tests {
             description: String::new(),
             col_span: 12,
             col_start: None,
+            hide_header: false,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Table {
+                totals: false,
                 columns: Vec::new(),
                 model: "sale.order".into(),
                 domain: json!([]),
@@ -1056,10 +1068,12 @@ mod tests {
             description: String::new(),
             col_span: 12,
             col_start: None,
+            hide_header: false,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Markdown {
                 content: "hello".into(),
+                section: false,
             },
         }
     }
@@ -1075,6 +1089,7 @@ mod tests {
             widgets,
             schedule: None,
             monitor_widget_id: monitor.map(str::to_owned),
+            expected_updated_at: None,
         }
     }
 

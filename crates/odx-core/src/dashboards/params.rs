@@ -1,7 +1,7 @@
 //! Dashboard pages and parameters. A parameter is a value the user picks in the filter bar (a month, an
 //! option, records, text) that widget domains use through `{{param:id}}` placeholders.
 use crate::error::{OdxError, Result};
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -61,8 +61,32 @@ pub enum ParamKind {
     },
     /// A day, "YYYY-MM-DD"; no filter until one is picked.
     Date,
+    /// A span of days. The value is a preset name (see `DATE_PRESETS`) or `{"from": "YYYY-MM-DD",
+    /// "to": "YYYY-MM-DD"}`, both days included. Placeholders: `.from`, `.to` (last day), `.next` (the
+    /// day after `to`, for `<`) and `{{param:id}}` ("from..to"). No filter until picked, unless
+    /// `default_preset` names one.
+    DateRange {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        default_preset: Option<String>,
+    },
     Text,
 }
+
+/// Presets of a date range parameter, resolved on the local date. Weeks start on Monday; `this_*`
+/// periods are whole (they may end after today), `ytd` and `last_*_days` end today.
+pub const DATE_PRESETS: &[&str] = &[
+    "today",
+    "this_week",
+    "this_month",
+    "this_quarter",
+    "ytd",
+    "last_7_days",
+    "last_30_days",
+    "previous_month",
+    "previous_quarter",
+    "previous_year",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(
@@ -131,6 +155,13 @@ pub(crate) fn validate_params(params: &[DashboardParam]) -> Result<()> {
             {
                 return Err(invalid("a select parameter takes 1 to 200 options"));
             }
+            ParamKind::DateRange {
+                default_preset: Some(preset),
+            } if !DATE_PRESETS.contains(&preset.as_str()) => {
+                return Err(invalid(
+                    "default_preset must be one of today, this_week, this_month, this_quarter, ytd, last_7_days, last_30_days, previous_month, previous_quarter, previous_year",
+                ));
+            }
             ParamKind::Record {
                 model,
                 environment_id,
@@ -166,6 +197,8 @@ enum Bound {
 pub(crate) struct ParamContext {
     values: BTreeMap<String, Value>,
     months: BTreeMap<String, NaiveDate>,
+    /// Date ranges, both days included.
+    ranges: BTreeMap<String, (NaiveDate, NaiveDate)>,
 }
 
 fn month_start(raw: &str) -> Option<NaiveDate> {
@@ -177,6 +210,87 @@ fn shift(month: NaiveDate, delta: i32) -> NaiveDate {
     let index = month.year() * 12 + month.month0() as i32 + delta;
     NaiveDate::from_ymd_opt(index.div_euclid(12), index.rem_euclid(12) as u32 + 1, 1)
         .unwrap_or(month)
+}
+
+fn day(v: Option<&Value>) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(v?.as_str()?.trim(), "%Y-%m-%d").ok()
+}
+
+/// The first and last day of a preset on `today`.
+pub(crate) fn preset_range(preset: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+    let month = today.with_day(1)?;
+    let quarter = shift(month, -((month.month0() % 3) as i32));
+    let last = |start: NaiveDate, months: i32| shift(start, months).pred_opt();
+    let back = |days: u64| today.checked_sub_days(Days::new(days));
+    Some(match preset {
+        "today" => (today, today),
+        "this_week" => {
+            let monday = back(u64::from(today.weekday().num_days_from_monday()))?;
+            (monday, monday.checked_add_days(Days::new(6))?)
+        }
+        "this_month" => (month, last(month, 1)?),
+        "this_quarter" => (quarter, last(quarter, 3)?),
+        "ytd" => (today.with_ordinal(1)?, today),
+        "last_7_days" => (back(6)?, today),
+        "last_30_days" => (back(29)?, today),
+        "previous_month" => (shift(month, -1), month.pred_opt()?),
+        "previous_quarter" => (shift(quarter, -3), quarter.pred_opt()?),
+        "previous_year" => {
+            let jan = today.with_ordinal(1)?;
+            (shift(jan, -12), jan.pred_opt()?)
+        }
+        _ => return None,
+    })
+}
+
+/// A range picked as a preset name or `{from, to}`.
+fn picked_range(v: &Value, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+    match v {
+        Value::String(preset) => preset_range(preset.trim(), today),
+        Value::Object(o) => {
+            let (from, to) = (day(o.get("from"))?, day(o.get("to"))?);
+            (from <= to).then_some((from, to))
+        }
+        _ => None,
+    }
+}
+
+/// The period of the same length just before: as many whole months when the range is whole months,
+/// otherwise as many days.
+fn previous_range((from, to): (NaiveDate, NaiveDate)) -> Option<(NaiveDate, NaiveDate)> {
+    let before = from.pred_opt()?;
+    if from.day() == 1 && to.succ_opt()?.day() == 1 {
+        let months = (to.year() - from.year()) * 12 + to.month() as i32 - from.month() as i32 + 1;
+        return Some((shift(from, -months), before));
+    }
+    let days = u64::try_from((to - from).num_days()).ok()?;
+    Some((before.checked_sub_days(Days::new(days))?, before))
+}
+
+/// Ids of the parameters a widget uses: placeholders anywhere in its spec, and its KPI comparison.
+pub(crate) fn used_params(spec: &super::WidgetSpec, defs: &[DashboardParam]) -> Vec<String> {
+    let text = serde_json::to_string(spec).unwrap_or_default();
+    let mut found: Vec<&str> = text
+        .match_indices("param:")
+        .map(|(i, _)| {
+            let rest = text[i + 6..].trim_start();
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                .unwrap_or(rest.len());
+            &rest[..end]
+        })
+        .collect();
+    if let super::WidgetSpec::Kpi {
+        compare_param: Some(p),
+        ..
+    } = spec
+    {
+        found.push(p);
+    }
+    defs.iter()
+        .filter(|d| found.contains(&d.id.as_str()))
+        .map(|d| d.id.clone())
+        .collect()
 }
 
 fn is_empty(v: &Value) -> bool {
@@ -215,6 +329,17 @@ impl ParamContext {
                             .insert(def.id.clone(), json!(day.format("%Y-%m-%d").to_string()));
                     }
                 }
+                ParamKind::DateRange { default_preset } => {
+                    let range = match picked {
+                        Some(v) => picked_range(v, today),
+                        None => default_preset
+                            .as_deref()
+                            .and_then(|p| preset_range(p, today)),
+                    };
+                    if let Some(range) = range {
+                        ctx.ranges.insert(def.id.clone(), range);
+                    }
+                }
                 _ => {
                     if let Some(v) = picked {
                         ctx.values.insert(def.id.clone(), v.clone());
@@ -225,11 +350,16 @@ impl ParamContext {
         ctx
     }
 
-    /// The same values with one month parameter moved by `delta` months (for comparisons).
-    pub(crate) fn shifted(&self, id: &str, delta: i32) -> Option<Self> {
-        let month = *self.months.get(id)?;
+    /// The same values with a month parameter on the month before, or a date range on the period
+    /// before (for comparisons).
+    pub(crate) fn previous(&self, id: &str) -> Option<Self> {
         let mut next = self.clone();
-        next.months.insert(id.to_owned(), shift(month, delta));
+        if let Some(month) = self.months.get(id) {
+            next.months.insert(id.to_owned(), shift(*month, -1));
+        } else {
+            let range = previous_range(*self.ranges.get(id)?)?;
+            next.ranges.insert(id.to_owned(), range);
+        }
         Some(next)
     }
 
@@ -249,6 +379,16 @@ impl ParamContext {
                 "mm" => json!(month.format("%m").to_string()),
                 _ => return Bound::Empty,
             });
+        }
+        if let Some((from, to)) = self.ranges.get(id) {
+            let ymd = |d: &NaiveDate| json!(d.format("%Y-%m-%d").to_string());
+            return match attr {
+                "" => Bound::Value(json!(format!("{from}..{to}"))),
+                "from" => Bound::Value(ymd(from)),
+                "to" => Bound::Value(ymd(to)),
+                "next" => to.succ_opt().map_or(Bound::Empty, |d| Bound::Value(ymd(&d))),
+                _ => Bound::Empty,
+            };
         }
         match self.values.get(id) {
             Some(v) if attr.is_empty() => Bound::Value(v.clone()),
@@ -278,7 +418,7 @@ impl ParamContext {
                 break;
             };
             match self.lookup(after[..end].trim()) {
-                Bound::Value(v) => out.push_str(&text_of(&v)),
+                Bound::Value(v) => out.push_str(&super::expr::text(&v)),
                 Bound::Empty => return Bound::Empty,
             }
             rest = &after[end + 2..];
@@ -293,44 +433,68 @@ impl ParamContext {
             return s.to_owned();
         }
         match self.bind_str(s) {
-            Bound::Value(v) => text_of(&v),
+            Bound::Value(v) => super::expr::text(&v),
             Bound::Empty => String::new(),
         }
     }
 
-    /// A domain with its placeholders resolved. A condition whose parameter has no value becomes
-    /// an always-true leaf on `id`, so prefix operators keep their arity (some read_group overrides,
-    /// such as project.task's, reject Odoo's literal `(1, "=", 1)`).
+    /// A domain with its placeholders resolved. A condition whose parameter has no value is dropped,
+    /// and the `&`, `|` and `!` holding it with it, so it is neutral wherever it sits (a `true` leaf
+    /// would flip under `!` and swallow a `|`).
     pub(crate) fn bind_domain(&self, domain: &Value) -> Value {
         let Some(items) = domain.as_array() else {
             return domain.clone();
         };
-        Value::Array(
-            items
-                .iter()
-                .map(|item| match item.as_array() {
+        let mut rest = items.iter();
+        let mut out = Vec::with_capacity(items.len());
+        while rest.len() > 0 {
+            match self.bind_term(&mut rest) {
+                Some(Some(term)) => out.extend(term),
+                Some(None) => {}
+                // A malformed domain goes upstream as it is, for Odoo to reject.
+                None => return domain.clone(),
+            }
+        }
+        Value::Array(out)
+    }
+
+    /// The next term of a prefix domain, bound: `None` when the domain ends early, `Some(None)`
+    /// when every condition in it was dropped.
+    fn bind_term(&self, rest: &mut std::slice::Iter<'_, Value>) -> Option<Option<Vec<Value>>> {
+        let item = rest.next()?;
+        let arity = match item.as_str() {
+            Some("&" | "|") => 2,
+            Some("!") => 1,
+            _ => {
+                return Some(match item.as_array() {
                     Some(leaf)
                         if leaf.len() == 3
                             && leaf[2].as_str().is_some_and(|s| s.contains("{{param:")) =>
                     {
                         match self.bind_str(leaf[2].as_str().unwrap_or_default()) {
-                            Bound::Value(v) => json!([leaf[0], leaf[1], v]),
-                            Bound::Empty => json!(["id", "!=", false]),
+                            Bound::Value(v) => Some(vec![json!([leaf[0], leaf[1], v])]),
+                            Bound::Empty => None,
                         }
                     }
-                    _ => item.clone(),
-                })
-                .collect(),
-        )
-    }
-}
-
-pub(crate) fn text_of(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        Value::Array(items) => items.iter().map(text_of).collect::<Vec<_>>().join(", "),
-        other => other.to_string(),
+                    _ => Some(vec![item.clone()]),
+                });
+            }
+        };
+        let mut kept = Vec::new();
+        for _ in 0..arity {
+            if let Some(term) = self.bind_term(rest)? {
+                kept.push(term);
+            }
+        }
+        Some(match kept.len() {
+            0 => None,
+            n if n < arity => kept.pop(),
+            _ => Some(
+                std::iter::once(item.clone())
+                    .chain(kept.into_iter().flatten())
+                    .collect(),
+            ),
+        })
     }
 }
 
@@ -369,12 +533,54 @@ mod tests {
                 ["date", ">=", "2026-12-01"],
                 ["date", "<", "2027-01-01"],
                 ["user_id", "in", [7, 9]],
-                ["id", "!=", false],
                 ["month", "=", "12"],
                 ["year", "=", 2026]
             ])
         );
-        let prev = ctx.shifted("mes", -1).unwrap();
+        // An unpicked condition is neutral under | and ! too: it goes, with the operators holding it.
+        let q = |d: Value| ctx.bind_domain(&d);
+        assert_eq!(
+            q(json!([
+                "|",
+                ["name", "ilike", "{{param:q}}"],
+                ["a", "=", 1]
+            ])),
+            json!([["a", "=", 1]])
+        );
+        assert_eq!(
+            q(json!([
+                "!",
+                ["name", "ilike", "{{param:q}}"],
+                ["a", "=", 1]
+            ])),
+            json!([["a", "=", 1]])
+        );
+        assert_eq!(
+            q(json!([
+                "&",
+                "!",
+                ["name", "=", "{{param:q}}"],
+                "|",
+                ["a", "=", 1],
+                ["b", "=", "{{param:q}}"]
+            ])),
+            json!([["a", "=", 1]])
+        );
+        assert_eq!(
+            q(json!([
+                "!",
+                "|",
+                ["a", "=", 1],
+                ["user_id", "in", "{{param:user}}"]
+            ])),
+            json!(["!", "|", ["a", "=", 1], ["user_id", "in", [7, 9]]])
+        );
+        assert_eq!(
+            q(json!(["|", ["a", "=", 1]])),
+            json!(["|", ["a", "=", 1]]),
+            "malformed stays"
+        );
+        let prev = ctx.previous("mes").unwrap();
         assert_eq!(
             prev.render_text("{{param:mes}} hasta {{param:mes.end}}"),
             "2026-11 hasta 2026-11-30"
@@ -422,6 +628,75 @@ mod tests {
             &BTreeMap::from([("dia".to_owned(), json!("30/11/2026"))]),
             today,
         );
-        assert_eq!(junk.bind_domain(&domain), json!([["id", "!=", false]]));
+        assert_eq!(junk.bind_domain(&domain), json!([]));
+    }
+
+    #[test]
+    fn date_ranges_resolve_presets_and_compare_with_the_period_before() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap(); // a Wednesday
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let r = |p: &str| preset_range(p, today).unwrap();
+        assert_eq!(r("this_week"), (d("2026-11-30"), d("2026-12-06")));
+        assert_eq!(r("this_quarter"), (d("2026-10-01"), d("2026-12-31")));
+        assert_eq!(r("ytd"), (d("2026-01-01"), today));
+        assert_eq!(r("last_7_days"), (d("2026-11-26"), today));
+        assert_eq!(r("previous_month"), (d("2026-11-01"), d("2026-11-30")));
+        assert_eq!(r("previous_quarter"), (d("2026-07-01"), d("2026-09-30")));
+        assert_eq!(r("previous_year"), (d("2025-01-01"), d("2025-12-31")));
+        assert!(DATE_PRESETS.iter().all(|p| preset_range(p, today).is_some()));
+        // Whole months compare with as many months before; other spans with as many days.
+        assert_eq!(
+            previous_range(r("this_quarter")),
+            Some((d("2026-07-01"), d("2026-09-30")))
+        );
+        assert_eq!(
+            previous_range(r("this_week")),
+            Some((d("2026-11-23"), d("2026-11-29")))
+        );
+        let defs: Vec<DashboardParam> = serde_json::from_value(json!([
+            {"id": "p", "label": "P", "kind": "date_range", "default_preset": "this_month"},
+            {"id": "q", "label": "Q", "kind": "date_range"}
+        ]))
+        .unwrap();
+        assert!(validate_params(&defs).is_ok());
+        let given = BTreeMap::from([(
+            "q".to_owned(),
+            json!({"from": "2026-11-10", "to": "2026-11-19"}),
+        )]);
+        let ctx = ParamContext::new(&defs, &given, today);
+        let domain = json!([
+            ["date", ">=", "{{param:p.from}}"],
+            ["date", "<", "{{param:p.next}}"],
+            ["date", "<=", "{{param:q.to}}"]
+        ]);
+        assert_eq!(
+            ctx.bind_domain(&domain),
+            json!([
+                ["date", ">=", "2026-12-01"],
+                ["date", "<", "2027-01-01"],
+                ["date", "<=", "2026-11-19"]
+            ])
+        );
+        let before = ctx.previous("q").unwrap();
+        assert_eq!(before.render_text("{{param:q}}"), "2026-10-31..2026-11-09");
+        // Unpicked and without a default: the filter is off.
+        let none = ParamContext::new(&defs[1..], &BTreeMap::new(), today);
+        assert_eq!(none.bind_domain(&json!([["d", "<=", "{{param:q.to}}"]])), json!([]));
+    }
+
+    #[test]
+    fn widgets_report_the_parameters_they_use() {
+        let defs: Vec<DashboardParam> = serde_json::from_value(json!([
+            {"id": "mes", "label": "Mes", "kind": "month"},
+            {"id": "q", "label": "Q", "kind": "text"},
+            {"id": "user", "label": "U", "kind": "text"}
+        ]))
+        .unwrap();
+        let spec: super::super::WidgetSpec = serde_json::from_value(json!({
+            "kind": "kpi", "model": "sale.order", "compare_param": "mes",
+            "domain": [["name", "ilike", "{{param: q}}"], ["x", "=", "{{param:mesa}}"]]
+        }))
+        .unwrap();
+        assert_eq!(used_params(&spec, &defs), ["mes", "q"]);
     }
 }

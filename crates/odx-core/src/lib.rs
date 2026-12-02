@@ -38,8 +38,8 @@ pub use config::{Environment, EnvironmentDraft, Protocol, Settings, Stage, Write
 pub use dashboards::{
     ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
     ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardRevision,
-    DashboardRunResult, DashboardWidget, KpiAggregate, KpiFormat, KpiValue, ParamKind, ParamOption,
-    PivotRow, WidgetAction, WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
+    DashboardRunResult, DashboardWidget, FieldInfo, KpiAggregate, KpiFormat, KpiSparkline, KpiValue,
+    ModelInfo, ParamKind, ParamOption, PivotRow, TableColumn, WidgetAction, WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
 };
 pub use environments::{EnvironmentView, HealthReport};
 pub use execution::{Core, SettingsView};

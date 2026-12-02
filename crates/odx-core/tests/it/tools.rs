@@ -1750,6 +1750,7 @@ async fn dashboard_tools_hide_and_refuse_ungranted_environments() {
                 alert_on: odx_core::AlertCondition::AnyRows,
             }),
             monitor_widget_id: None,
+            expected_updated_at: None,
         })
         .await
         .unwrap();
@@ -1854,6 +1855,265 @@ async fn dashboard_tools_hide_and_refuse_ungranted_environments() {
 }
 
 #[tokio::test]
+async fn agents_change_only_what_their_environments_cover() {
+    let f = fixture().await;
+    let (editor, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    let draft = |name: &str, widgets: Value, params: Value| odx_core::DashboardDraft {
+        pages: vec![],
+        params: serde_json::from_value(params).unwrap(),
+        id: None,
+        name: name.into(),
+        description: String::new(),
+        tags: vec![],
+        widgets: serde_json::from_value(widgets).unwrap(),
+        schedule: None,
+        monitor_widget_id: None,
+        expected_updated_at: None,
+    };
+    let on_a = json!({"id": "a", "title": "A", "environment_ids": [f.a],
+                      "spec": {"kind": "table", "model": "nest.order",
+                               "columns": [{"name": "x", "expr": "1"}]}});
+    let on_b = json!({"id": "b", "title": "B", "environment_ids": [f._b],
+                      "spec": {"kind": "table", "model": "nest.order"}});
+    let who_b = json!([{"id": "who", "label": "Who", "kind": "record", "model": "res.users",
+                        "environment_id": f._b}]);
+    let mixed = f
+        .core
+        .save_dashboard(draft("Mixed", json!([on_a, on_b]), who_b))
+        .await
+        .unwrap();
+    let only_b = f
+        .core
+        .save_dashboard(draft("Only B", json!([on_b]), json!([])))
+        .await
+        .unwrap();
+    let run = |tool: &'static str, args: Value| {
+        let (core, editor) = (f.core.clone(), editor.clone());
+        async move { core.run_tool(&editor, tool, args).await }
+    };
+
+    // Reading: specs, parameter environments and dashboards wholly on B stay hidden.
+    let list = run("dashboards", json!({"format": "json"})).await.unwrap();
+    let names: Vec<&str> = list
+        .data
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Mixed"]);
+    assert!(
+        run("dashboard_get", json!({"dashboard": "Only B"}))
+            .await
+            .is_err()
+    );
+    let got = run(
+        "dashboard_get",
+        json!({"dashboard": "Mixed", "format": "json"}),
+    )
+    .await
+    .unwrap()
+    .data;
+    assert_eq!(got["widgets"][1]["spec"], json!({"kind": "table"}));
+    assert!(got["widgets"][1]["hidden"].is_string());
+    assert_eq!(got["widgets"][0]["spec"]["model"], "nest.order");
+    assert_eq!(got["params"][0]["environment_id"], "");
+    assert!(!got.to_string().contains(&f._b), "{got}");
+
+    // Writing: B's widget keeps its spec, survives being left out and cannot be removed or deleted.
+    let changed_b = json!({"id": "b", "title": "B", "environment_ids": [f._b],
+                           "spec": {"kind": "table", "model": "res.partner"}});
+    let err = run(
+        "dashboard_save",
+        json!({"id": mixed.id, "name": "Mixed", "widgets": [changed_b]}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code.as_str(), "forbidden", "{}", err.message);
+    let mut a2 = got["widgets"][0].clone();
+    a2["title"] = json!("A2");
+    run(
+        "dashboard_save",
+        json!({"id": mixed.id, "name": "Mixed", "widgets": [a2], "params": got["params"],
+               "expected_updated_at": got["updated_at"]}),
+    )
+    .await
+    .unwrap();
+    let after = f.core.dashboards().await.unwrap().remove(0);
+    let ids: Vec<&str> = after.widgets.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"], "the hidden widget stays");
+    assert_eq!(after.widgets[0].title, "A2");
+    assert_eq!(
+        after.params, mixed.params,
+        "the hidden parameter stays as it was"
+    );
+    let stale = run(
+        "dashboard_save",
+        json!({"id": mixed.id, "name": "Mixed", "widgets": [], "expected_updated_at": got["updated_at"]}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(stale.ui_code, Some("validation.dashboard.conflict"));
+    let patch = |args: Value| run("dashboard_patch_widget", args);
+    let err = patch(json!({"dashboard": "Mixed", "action": "remove", "widget_id": "b"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code.as_str(), "forbidden");
+    let err = run("dashboard_delete", json!({"dashboard": "Mixed"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code.as_str(), "forbidden");
+
+    // Patching: index is a checked integer, positions clamp, moves and removes work.
+    let err =
+        patch(json!({"dashboard": "Mixed", "action": "move", "widget_id": "b", "index": "0"}))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code.as_str(), "invalid_arguments");
+    let note = json!({"id": "n", "title": "N", "spec": {"kind": "markdown", "content": "hi"}});
+    patch(json!({"dashboard": "Mixed", "action": "upsert", "widget": note, "index": 99}))
+        .await
+        .unwrap();
+    patch(json!({"dashboard": "Mixed", "action": "move", "widget_id": "n", "index": 0}))
+        .await
+        .unwrap();
+    patch(json!({"dashboard": "Mixed", "action": "move", "widget_id": "b", "index": 7}))
+        .await
+        .unwrap();
+    let order =
+        |d: &odx_core::Dashboard| d.widgets.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        order(&f.core.dashboards().await.unwrap()[0]),
+        ["n", "a", "b"]
+    );
+    patch(json!({"dashboard": "Mixed", "action": "remove", "widget_id": "n"}))
+        .await
+        .unwrap();
+    assert_eq!(order(&f.core.dashboards().await.unwrap()[0]), ["a", "b"]);
+
+    // Desktop saves: a stale expected_updated_at is a conflict, a current one or none is not.
+    let current = f.core.dashboards().await.unwrap().remove(0);
+    let mut edit = draft("Mixed", json!([on_a, on_b]), json!([]));
+    edit.id = Some(current.id.clone());
+    edit.expected_updated_at = Some(mixed.updated_at.to_rfc3339());
+    let err = f.core.save_dashboard(edit.clone()).await.unwrap_err();
+    assert_eq!(err.code(), "validation.dashboard.conflict");
+    edit.expected_updated_at = Some(current.updated_at.to_rfc3339());
+    f.core.save_dashboard(edit.clone()).await.unwrap();
+    edit.expected_updated_at = None;
+    f.core.save_dashboard(edit).await.unwrap();
+
+    // The legacy view tool keeps computed columns and the replaced version.
+    let mine = f
+        .core
+        .save_dashboard(draft("Mine", json!([on_a]), json!([])))
+        .await
+        .unwrap();
+    run(
+        "view_save",
+        json!({"id": mine.id, "name": "Mine", "model": "nest.order", "limit": 10}),
+    )
+    .await
+    .unwrap();
+    let saved = f.core.dashboard_revisions(&mine.id).await.unwrap();
+    assert_eq!(saved.len(), 1);
+    let now = f
+        .core
+        .dashboards()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|d| d.id == mine.id)
+        .unwrap();
+    assert!(
+        matches!(&now.widgets[0].spec, odx_core::WidgetSpec::Table { columns, limit: 10, .. } if columns.len() == 1),
+        "{:?}",
+        now.widgets[0].spec
+    );
+    let err = run(
+        "view_save",
+        json!({"id": mixed.id, "name": "Mixed", "model": "res.partner"}),
+    )
+    .await;
+    assert!(err.is_ok(), "the view of Mixed is its first table, on A");
+    let err = run(
+        "view_save",
+        json!({"id": only_b.id, "name": "Only B", "model": "res.partner"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.code.as_str(),
+        "forbidden",
+        "a table on B keeps its query"
+    );
+
+    // An agent's delete keeps the last version, and restoring it brings the dashboard back.
+    run("dashboard_delete", json!({"dashboard": "Mine"}))
+        .await
+        .unwrap();
+    let kept = f.core.dashboard_revisions(&mine.id).await.unwrap();
+    assert_eq!(kept.len(), 2);
+    f.core
+        .restore_dashboard_revision(&mine.id, &kept[0].replaced_at.to_rfc3339())
+        .await
+        .unwrap();
+    assert!(
+        f.core
+            .dashboards()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.id == mine.id)
+    );
+}
+
+#[tokio::test]
+async fn monitor_runs_do_not_move_updated_at() {
+    let f = fixture().await;
+    let widget = json!({"id": "t", "title": "Pages", "environment_ids": [f.a],
+                        "spec": {"kind": "table", "model": "pages.many", "fields": ["display_name"]}});
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Watched".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![serde_json::from_value(widget).unwrap()],
+            schedule: Some(odx_core::ViewScheduleDraft {
+                enabled: true,
+                environment_ids: vec![f.a.clone()],
+                interval_minutes: 60,
+                alert_on: odx_core::AlertCondition::AnyRows,
+            }),
+            monitor_widget_id: None,
+            expected_updated_at: None,
+        })
+        .await
+        .unwrap();
+    f.core.run_due_views().await.unwrap();
+    let after = f.core.dashboards().await.unwrap().remove(0);
+    let schedule = after.schedule.as_ref().unwrap();
+    assert!(schedule.last_run_at.is_some(), "the monitor ran");
+    assert_eq!(after.updated_at, dash.updated_at, "a run is not an edit");
+    assert!(
+        f.core
+            .dashboard_revisions(&dash.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn artifact_queries_page_and_stay_within_declared_models() {
     let f = fixture().await;
     let widget = json!({"id": "art", "title": "Live", "environment_ids": [f.a], "spec": {
@@ -1871,6 +2131,7 @@ async fn artifact_queries_page_and_stay_within_declared_models() {
             widgets: vec![serde_json::from_value(widget).unwrap()],
             schedule: None,
             monitor_widget_id: None,
+            expected_updated_at: None,
         })
         .await
         .unwrap();
@@ -1938,6 +2199,7 @@ async fn widgets_compare_their_own_environments() {
             widgets: serde_json::from_value(widgets).unwrap(),
             schedule: None,
             monitor_widget_id: None,
+            expected_updated_at: None,
         })
         .await
         .unwrap();
@@ -2054,6 +2316,7 @@ async fn native_widgets_bind_params_and_compute() {
         widgets: serde_json::from_value(widgets).unwrap(),
         schedule: None,
         monitor_widget_id: None,
+        expected_updated_at: None,
     };
     let dash = f.core.save_dashboard(draft(widgets.clone())).await.unwrap();
     let given = std::collections::BTreeMap::from([("month".to_owned(), json!("2026-11"))]);

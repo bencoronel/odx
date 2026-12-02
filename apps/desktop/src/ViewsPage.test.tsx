@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Dashboard, DashboardDraft, DashboardRevision, Environment, WidgetRunResult } from "./ipc";
 
@@ -9,6 +9,7 @@ const { mocks } = vi.hoisted(() => ({
     deleteDashboard: vi.fn<(id: string) => Promise<void>>(),
     runDashboardWidget: vi.fn<(id: string, widgetId: string, params?: Record<string, unknown>) => Promise<WidgetRunResult>>(),
     openUrl: vi.fn<() => Promise<void>>(),
+    openExternal: vi.fn<(url: string) => Promise<void>>(),
     shellExport: vi.fn<() => Promise<string>>(),
     artifactDocumentUrl: vi.fn<(html: string) => Promise<string>>(),
     dashboardRevisions: vi.fn<(id: string) => Promise<DashboardRevision[]>>(),
@@ -30,12 +31,13 @@ vi.mock("./ipc", () => ({
     dashboardRevisions: (id: string) => mocks.dashboardRevisions(id),
     restoreDashboardRevision: (id: string, at: string) => mocks.restoreDashboardRevision(id, at),
     openUrl: () => mocks.openUrl(),
+    openExternal: (url: string) => mocks.openExternal(url),
     shellExport: () => mocks.shellExport(),
     artifactDocumentUrl: (html: string) => mocks.artifactDocumentUrl(html),
   },
 }));
 
-import ViewsPage from "./ViewsPage";
+import ViewsPage, { mergeDashboards } from "./ViewsPage";
 
 const envs: Environment[] = [
   {
@@ -135,6 +137,7 @@ describe("ViewsPage (Dashboards)", () => {
     }));
     mocks.deleteDashboard.mockResolvedValue(undefined);
     mocks.openUrl.mockResolvedValue(undefined);
+    mocks.openExternal.mockResolvedValue(undefined);
     mocks.artifactDocumentUrl.mockResolvedValue("odx-artifact://localhost/doc-1");
   });
 
@@ -204,8 +207,67 @@ describe("ViewsPage (Dashboards)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Datasets (JSON)" }));
     expect(screen.getByTestId("artifact-datasets").textContent).toContain('"partners": 123');
 
+    // An artifact asking to open a URL needs the user's confirmation, showing the whole address.
+    window.dispatchEvent(new MessageEvent("message", {
+      data: { type: "odx:open_url", url: "https://evil.example/?leak=42" },
+      source: (iframe as HTMLIFrameElement).contentWindow,
+    }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain("evil.example");
+    expect(confirm.textContent).toContain("https://evil.example/?leak=42");
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
+    await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://evil.example/?leak=42"));
+
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("button", { name: /Acme Operations/i })).toBeTruthy();
+  });
+
+  it("hides a widget's header outside edit mode and shows it while editing", async () => {
+    const headless: Dashboard = { ...sampleDashboard, widgets: [{ ...sampleDashboard.widgets[0], hide_header: true }] };
+    mocks.dashboards.mockResolvedValue([headless]);
+    mocks.runDashboardWidget.mockResolvedValue({ widget_id: "kpi-1", environments: [], duration_ms: 1, at: "", data: { kind: "kpi", values: [] } });
+    render(<ViewsPage envs={envs} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Acme Operations/i }));
+    const card = await screen.findByTestId("widget-card-kpi-1");
+    expect(within(card).queryByRole("heading", { name: "Draft invoices" })).toBeNull();
+    // The refresh button still exists, floating over the card.
+    expect(within(card).getByRole("button", { name: "Run widget" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
+    await screen.findByRole("button", { name: "Drag to reorder" });
+    expect(within(screen.getByTestId("widget-card-kpi-1")).getByRole("heading", { name: "Draft invoices" })).toBeTruthy();
+  });
+
+  it("saves quick layout changes on top of each other and takes back one that fails", async () => {
+    let stored: Dashboard = { ...sampleDashboard, updated_at: "v1" };
+    mocks.dashboards.mockImplementation(async () => [stored]);
+    mocks.runDashboardWidget.mockResolvedValue({ widget_id: "kpi-1", environments: [], duration_ms: 1, at: "", data: { kind: "kpi", values: [] } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    mocks.saveDashboard.mockImplementation(async (draft) => {
+      await gate;
+      if (draft.expected_updated_at !== stored.updated_at) throw { code: "validation.dashboard.conflict" };
+      stored = { ...stored, widgets: draft.widgets, updated_at: `${stored.updated_at}+` };
+      return stored;
+    });
+    render(<ViewsPage envs={envs} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Acme Operations/i }));
+    await screen.findByTestId("widget-card-kpi-1");
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
+    // Two widths changed before the first save returns: the second must not undo the first.
+    fireEvent.click(screen.getByText("4/12"));
+    fireEvent.click(screen.getByText("8/12"));
+    expect(screen.getByText("6/12")).toBeTruthy();
+    release();
+    await waitFor(() => expect(mocks.saveDashboard).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(stored.widgets.map((w) => w.col_span)).toEqual([6, 12, 12]));
+    expect(mocks.saveDashboard.mock.calls.map(([d]) => d.expected_updated_at)).toEqual(["v1", "v1+"]);
+
+    // A save the store refuses is taken back on screen and its error shown.
+    mocks.saveDashboard.mockRejectedValueOnce({ code: "validation.dashboard.conflict" });
+    fireEvent.click(screen.getByText("6/12"));
+    expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("6/12")).toBeTruthy());
   });
 
   it("filters dashboards by tag and resizes widget width", async () => {
@@ -256,10 +318,13 @@ describe("ViewsPage (Dashboards)", () => {
     });
     render(<ViewsPage envs={envs} />);
     fireEvent.click(await screen.findByRole("button", { name: /Acme Operations/i }));
-    const card = await screen.findByTestId("widget-card-kpi-1");
+    await screen.findByTestId("widget-card-kpi-1");
+    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
+    // Edit mode loads the sortable grid, which mounts the cards anew.
+    await screen.findByRole("button", { name: "Drag to reorder" });
+    const card = screen.getByTestId("widget-card-kpi-1");
     // jsdom has no layout: a 1200px grid gives 100px columns.
     Object.defineProperty(card.parentElement, "clientWidth", { configurable: true, value: 1200 });
-    fireEvent.click(screen.getByRole("button", { name: /^Edit$/ }));
 
     fireEvent.keyDown(screen.getByRole("separator", { name: /^Left edge/ }), { key: "ArrowLeft" });
     await waitFor(() => expect(mocks.saveDashboard).toHaveBeenCalledTimes(1));
@@ -269,7 +334,7 @@ describe("ViewsPage (Dashboards)", () => {
     // Growing from zero height stops at the KPI minimum.
     fireEvent.keyDown(screen.getByRole("separator", { name: /^Bottom edge/ }), { key: "ArrowDown" });
     await waitFor(() => expect(mocks.saveDashboard).toHaveBeenCalledTimes(2));
-        expect(mocks.saveDashboard.mock.calls[1][0].widgets[0]).toMatchObject({ col_start: 4, col_span: 5, height: 120 });
+        expect(mocks.saveDashboard.mock.calls[1][0].widgets[0]).toMatchObject({ col_start: 4, col_span: 5, height: 144 });
   });
 
   it("restores a version an agent replaced and reloads the dashboard", async () => {
@@ -339,8 +404,8 @@ describe("ViewsPage (Dashboards)", () => {
     fireEvent.click(screen.getByText("Planning"));
     await waitFor(() => expect(screen.getByText("T1")).toBeTruthy());
     expect(screen.queryByTestId("widget-card-tasks")).toBeNull();
-    expect(mocks.runDashboardWidget).toHaveBeenCalledWith("dash-native", "people", {});
-    expect(mocks.runDashboardWidget).not.toHaveBeenCalledWith("dash-native", "tasks", expect.anything());
+    // The page on screen runs first; the other page's widgets run behind it.
+    expect(mocks.runDashboardWidget.mock.calls[0]).toEqual(["dash-native", "people", {}]);
     expect(screen.getByText("50%")).toBeTruthy();
 
     fireEvent.click(screen.getByText("T1"));
@@ -349,4 +414,20 @@ describe("ViewsPage (Dashboards)", () => {
     expect(screen.getByRole("tab", { name: "Person" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByLabelText("Person").textContent).toContain("User A");
   });
+});
+
+it("a reload keeps unchanged dashboards and never goes back to an older version", () => {
+  const a = { ...sampleDashboard, id: "a", name: "A", updated_at: "2026-01-01T00:00:00Z" };
+  const b = { ...sampleDashboard, id: "b", name: "B", updated_at: "2026-01-01T00:00:00Z" };
+  const held: Record<string, Dashboard> = {};
+  const first = mergeDashboards(held, [b, a]);
+  expect(first.map((d) => d.id)).toEqual(["a", "b"]);
+  // Same versions: the same objects, so nothing re-renders.
+  const again = mergeDashboards(held, [{ ...a }, { ...b }]);
+  expect(again[0]).toBe(a);
+  expect(again[1]).toBe(b);
+  // A newer b replaces it; a list fetched before that save landed does not bring the old one back.
+  const newer = { ...b, updated_at: "2026-01-01T00:00:00.5Z" };
+  expect(mergeDashboards(held, [a, newer])[1]).toBe(newer);
+  expect(mergeDashboards(held, [a, b])[1]).toBe(newer);
 });

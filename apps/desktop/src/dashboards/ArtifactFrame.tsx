@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readThemeTokens, tokensCss, useTheme, type Theme } from "./theme";
 import { formatAppError, normalizeAppError } from "../appError";
+import { Banner } from "../ui";
 
 // An artifact cannot prove a user click, so record opens are rate-limited instead.
 const OPEN_RECORD_INTERVAL_MS = 1500;
@@ -210,6 +211,7 @@ export function ArtifactFrame({
   // Built once per html: theme switches arrive as messages, so the artifact keeps its state.
   const srcDoc = useMemo(() => buildDocument({ html, theme: latest.current.theme, tokens: readThemeTokens() }), [html]);
   const [src, setSrc] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
   const loadRef = useRef(loadDocument);
   loadRef.current = loadDocument;
   useEffect(() => {
@@ -218,7 +220,11 @@ export function ArtifactFrame({
     let live = true;
     readyRef.current = false;
     setSrc(null);
-    load(srcDoc).then((url) => { if (live) setSrc(url); }, () => undefined);
+    setLoadError("");
+    load(srcDoc).then(
+      (url) => { if (live) setSrc(url); },
+      (reason: unknown) => { if (live) setLoadError(formatAppError(normalizeAppError(reason))); },
+    );
     return () => { live = false; };
   }, [srcDoc]);
 
@@ -286,6 +292,7 @@ export function ArtifactFrame({
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  if (loadError) return <Banner tone="danger" role="alert">{loadError}</Banner>;
   return (
     <iframe
       ref={iframeRef}

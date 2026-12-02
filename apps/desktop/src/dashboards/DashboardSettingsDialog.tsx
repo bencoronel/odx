@@ -1,11 +1,13 @@
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
+import { RANGE_PRESETS } from "./DatePickers";
 import type { AlertCondition, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardWidget, Environment, ViewScheduleDraft } from "../ipc";
 import Select from "../Select";
 import { Icon } from "../Icon";
 import { dialogContent, dialogOverlay } from "../ConfirmDialog";
-import { Button, IconButton, field } from "../ui";
+import { formatAppError, normalizeAppError, type ErrorState } from "../appError";
+import { Banner, Button, IconButton, field } from "../ui";
 
 const INTERVALS = [5, 15, 30, 60, 360, 1440] as const;
 
@@ -19,7 +21,7 @@ function parsePages(text: string): DashboardPage[] {
 }
 
 /** Widgets keep only the pages and parameters that still exist. */
-function keepReferences(widgets: DashboardWidget[], pages: DashboardPage[], params: DashboardParam[]): DashboardWidget[] {
+export function keepReferences(widgets: DashboardWidget[], pages: DashboardPage[], params: DashboardParam[]): DashboardWidget[] {
   const page = (p?: string) => (p && pages.some((x) => x.id === p) ? p : undefined);
   return widgets.map((w) => {
     const action = w.action?.kind === "set_param"
@@ -27,7 +29,7 @@ function keepReferences(widgets: DashboardWidget[], pages: DashboardPage[], para
       : w.action?.kind === "open_page"
         ? (page(w.action.page) ? w.action : undefined)
         : w.action;
-    const spec = w.spec.kind === "kpi" && w.spec.compare_param && !params.some((p) => p.id === (w.spec.kind === "kpi" && w.spec.compare_param) && p.kind === "month")
+    const spec = w.spec.kind === "kpi" && w.spec.compare_param && !params.some((p) => p.id === (w.spec.kind === "kpi" && w.spec.compare_param) && (p.kind === "month" || p.kind === "date_range"))
       ? { ...w.spec, compare_param: undefined }
       : w.spec;
     return { ...w, page: page(w.page), action, spec };
@@ -63,6 +65,7 @@ export function DashboardSettingsDialog({
   const [pagesText, setPagesText] = useState((initial?.pages ?? []).map((p) => `${p.id}: ${p.title}`).join("\n"));
   const [paramsText, setParamsText] = useState(initial?.params.length ? JSON.stringify(initial.params, null, 2) : "");
   const [paramsError, setParamsError] = useState("");
+  const [error, setError] = useState<ErrorState>("");
 
   const toggleMonitorEnv = (id: string) => {
     setMonitorEnvIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -83,6 +86,7 @@ export function DashboardSettingsDialog({
     }
     const pages = parsePages(pagesText);
     setSaving(true);
+    setError("");
     try {
       const alertOn: AlertCondition = alertKind === "count_above"
         ? { kind: "count_above", threshold: Math.max(0, Number(threshold) || 0) }
@@ -100,6 +104,7 @@ export function DashboardSettingsDialog({
         name: name.trim(),
         description: description.trim(),
         tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
+        // The page saves the widgets as stored at that moment, not as they were when this dialog opened.
         widgets: keepReferences(initial?.widgets ?? [], pages, params),
         pages,
         params,
@@ -107,6 +112,8 @@ export function DashboardSettingsDialog({
         monitor_widget_id: monitorWidgetId || null,
       });
       onClose();
+    } catch (reason) {
+      setError(normalizeAppError(reason));
     } finally {
       setSaving(false);
     }
@@ -128,7 +135,9 @@ export function DashboardSettingsDialog({
               </Dialog.Title>
               <IconButton aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
             </div>
+            <Dialog.Description className="sr-only">{t("dashboards.settingsDescription")}</Dialog.Description>
             <div className="p-4 overflow-y-auto grid gap-3">
+              {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
               <label className={field}>
                 <span>{t("views.name")}</span>
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("dashboards.namePlaceholder")} required autoFocus />
@@ -159,9 +168,9 @@ export function DashboardSettingsDialog({
                     className="mono text-xs"
                     value={paramsText}
                     onChange={(e) => { setParamsText(e.target.value); setParamsError(""); }}
-                    placeholder={'[{"id": "mes", "label": "Mes", "kind": "month"}]'}
+                    placeholder={'[{"id": "mes", "label": "Mes", "kind": "month"}, {"id": "periodo", "label": "Periodo", "kind": "date_range", "default_preset": "this_month"}]'}
                   />
-                  <span className={paramsError ? "text-2xs text-err" : "text-2xs text-fg-3"}>{paramsError || t("dashboards.paramsHint", { placeholder: "{{param:id}}" })}</span>
+                  <span className={paramsError ? "text-2xs text-danger" : "text-2xs text-fg-3"}>{paramsError || t("dashboards.paramsHint", { placeholder: "{{param:id}}" })} {t("dashboards.paramsDateRangeHint", { presets: RANGE_PRESETS.join(", ") })}</span>
                 </label>
               </div>
 

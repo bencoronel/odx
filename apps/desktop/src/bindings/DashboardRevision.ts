@@ -7,6 +7,6 @@ export type DashboardRevision = { dashboard_id: string,
  */
 replaced_at: string, 
 /**
- * What replaced it: "agent" (an MCP client's save) or "restore".
+ * What replaced it: "user" (a desktop save or delete), "agent" (an MCP client's) or "restore".
  */
 replaced_by: string, dashboard: Dashboard, };

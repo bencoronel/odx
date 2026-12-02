@@ -1,11 +1,15 @@
 //! Text widget templates: Markdown with `{{dataset}}`, `{{dataset.field}}`, `{{param:id}}`,
 //! `{{= expression}}`, `{{#each dataset}}…{{/each}}` and `{{#if x}}…{{else}}…{{/if}}`.
-use super::{expr::Expr, params::ParamContext};
+use super::{
+    expr::{Expr, format_number, truthy},
+    params::ParamContext,
+};
 use chrono::NaiveDate;
 use serde_json::{Map, Value};
 
 const MAX_OUTPUT: usize = 100_000;
 const MAX_NESTING: usize = 8;
+const MAX_STEPS: usize = 200_000;
 
 #[derive(Debug)]
 enum Node {
@@ -107,24 +111,24 @@ fn build(
     }
 }
 
+static NULL: Value = Value::Null;
+
 /// The value a step reaches; a many2one pair reads as its name, `.id` as its id.
-fn step(value: &Value, key: &str) -> Value {
+fn step<'a>(value: &'a Value, key: &str) -> &'a Value {
     match value {
-        Value::Object(map) => map.get(key).cloned().unwrap_or(Value::Null),
-        Value::Array(pair) if key == "id" && pair.len() == 2 && pair[0].is_number() => {
-            pair[0].clone()
-        }
+        Value::Object(map) => map.get(key).unwrap_or(&NULL),
+        Value::Array(pair) if key == "id" && pair.len() == 2 && pair[0].is_number() => &pair[0],
         Value::Array(items) => key
             .parse::<usize>()
             .ok()
-            .and_then(|i| items.get(i).cloned())
-            .unwrap_or(Value::Null),
-        _ => Value::Null,
+            .and_then(|i| items.get(i))
+            .unwrap_or(&NULL),
+        _ => &NULL,
     }
 }
 
-fn resolve(scopes: &[&Value], path: &str) -> Value {
-    for scope in scopes.iter().rev() {
+fn resolve<'a>(scopes: &[&'a Value], path: &str) -> &'a Value {
+    for &scope in scopes.iter().rev() {
         let mut parts = path.split('.');
         let first = parts.next().unwrap_or_default();
         let mut value = step(scope, first);
@@ -132,11 +136,11 @@ fn resolve(scopes: &[&Value], path: &str) -> Value {
             continue;
         }
         for part in parts {
-            value = step(&value, part);
+            value = step(value, part);
         }
         return value;
     }
-    Value::Null
+    &NULL
 }
 
 /// What `{{x}}` prints: a dataset prints its count.
@@ -147,38 +151,21 @@ fn display(value: &Value) -> String {
         Value::Array(pair) if pair.len() == 2 && pair[0].is_number() => display(&pair[1]),
         Value::Array(items) => items.len().to_string(),
         Value::Object(map) => map.get("total_count").map_or_else(String::new, display),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
-            Some(f) => format!("{:.2}", f)
-                .trim_end_matches('0')
-                .trim_end_matches('.')
-                .to_owned(),
-            None => n.to_string(),
-        },
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| n.to_string(), |f| format_number(f, Some(2))),
         other => other.to_string(),
     }
 }
 
-fn items(value: &Value) -> Vec<Value> {
+fn items(value: &Value) -> &[Value] {
     match value {
-        Value::Array(items) => items.clone(),
+        Value::Array(items) => items,
         Value::Object(map) => map
             .get("rows")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(map) => map.get("total_count").map_or(!map.is_empty(), truthy),
-        Value::Bool(true) => true,
+            .map_or(&[], Vec::as_slice),
+        _ => &[],
     }
 }
 
@@ -186,6 +173,9 @@ struct Ctx<'a> {
     params: &'a ParamContext,
     today: NaiveDate,
     out: String,
+    /// Nodes and loop turns left before the render stops: nested loops multiply.
+    steps: usize,
+    done: bool,
 }
 
 impl Template {
@@ -200,18 +190,25 @@ impl Template {
             params,
             today,
             out: String::new(),
+            steps: MAX_STEPS,
+            done: false,
         };
-        render(&self.0, &[data], &mut ctx);
+        render(&self.0, &mut vec![data], &mut ctx);
         ctx.out
     }
 }
 
-fn render(nodes: &[Node], scopes: &[&Value], ctx: &mut Ctx<'_>) {
+fn render(nodes: &[Node], scopes: &mut Vec<&Value>, ctx: &mut Ctx<'_>) {
     for node in nodes {
-        if ctx.out.len() > MAX_OUTPUT {
-            ctx.out.push('…');
+        if ctx.done {
             return;
         }
+        if ctx.out.len() > MAX_OUTPUT || ctx.steps == 0 {
+            ctx.out.push('…');
+            ctx.done = true;
+            return;
+        }
+        ctx.steps -= 1;
         match node {
             Node::Text(t) => ctx.out.push_str(t),
             Node::Var(path) => {
@@ -219,7 +216,7 @@ fn render(nodes: &[Node], scopes: &[&Value], ctx: &mut Ctx<'_>) {
                     Some(reference) => ctx
                         .params
                         .render_text(&format!("{{{{param:{reference}}}}}")),
-                    None => display(&resolve(scopes, path)),
+                    None => display(resolve(scopes, path)),
                 };
                 ctx.out.push_str(&text);
             }
@@ -229,14 +226,18 @@ fn render(nodes: &[Node], scopes: &[&Value], ctx: &mut Ctx<'_>) {
                 ctx.out.push_str(&display(&e.eval(row, ctx.today)));
             }
             Node::Each(path, body) => {
-                for item in items(&resolve(scopes, path)) {
-                    let mut inner = scopes.to_vec();
-                    inner.push(&item);
-                    render(body, &inner, ctx);
+                for item in items(resolve(scopes, path)) {
+                    if ctx.done || ctx.steps == 0 {
+                        break;
+                    }
+                    ctx.steps -= 1;
+                    scopes.push(item);
+                    render(body, scopes, ctx);
+                    scopes.pop();
                 }
             }
             Node::If(path, then, otherwise) => {
-                let branch = if truthy(&resolve(scopes, path)) {
+                let branch = if truthy(resolve(scopes, path)) {
                     then
                 } else {
                     otherwise
@@ -276,5 +277,27 @@ mod tests {
         assert!(Template::parse("{{#each x}}open").is_err());
         assert!(Template::parse("{{#each x}}{{else}}{{/each}}").is_err());
         assert!(Template::parse("{{= rm(1)}}").is_err());
+        assert_eq!(
+            Template::parse("{{= 0 - 0.001}}|{{= 0.5 - 0.5}}")
+                .unwrap()
+                .render(&data, &params, today),
+            "0|0",
+            "no negative zero"
+        );
+    }
+
+    #[test]
+    fn nested_loops_stop_at_the_work_budget() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let rows: Vec<Value> = (0..500).map(|i| json!({"n": i})).collect();
+        let data = json!({"a": {"rows": rows}});
+        let tpl = Template::parse(
+            "{{#each a}}{{#each a}}{{#each a}}{{#each a}}x{{/each}}{{/each}}{{/each}}{{/each}}",
+        )
+        .unwrap();
+        let started = std::time::Instant::now();
+        let out = tpl.render(&data, &ParamContext::default(), today);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(out.ends_with('…') && out.len() < MAX_STEPS, "{}", out.len());
     }
 }

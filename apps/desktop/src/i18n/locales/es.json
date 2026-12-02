@@ -287,7 +287,9 @@
       "importAction": "Importar selección",
       "imported": "Importadas {{views}} vistas, {{snippets}} snippets y {{rules}} reglas globales.",
       "pendingEnvsTitle": "Plantillas de entorno importadas (añade tu usuario y API key)",
-      "configureEnv": "Configurar"
+      "configureEnv": "Configurar",
+      "dashboardsCount": "{{count}} dashboards",
+      "dashboardsArtifacts": "{{count}} widgets ejecutan código propio (artifacts): importa solo paquetes de confianza"
     },
     "odooConnection": "Conexión",
     "security": "Seguridad",
@@ -1163,7 +1165,8 @@
       "dashboardTooManyWidgets": "Un dashboard puede tener como máximo 30 widgets.",
       "dashboardWidgetInvalid": "La configuración del widget no es válida.",
       "dashboardRevisionMissing": "Esa versión del dashboard ya no se conserva.",
-      "dashboardParamInvalid": "Las páginas o filtros del dashboard no son válidos."
+      "dashboardParamInvalid": "Las páginas o filtros del dashboard no son válidos.",
+      "dashboardConflict": "Este dashboard ha cambiado en otro sitio (un agente u otra ventana). Se ha recargado; revísalo y vuelve a guardar."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",
@@ -1380,9 +1383,62 @@
     "proWriteWarning": "Este entorno está marcado como PRODUCCIÓN (PRO). Los cambios se aplicarán directamente sobre datos reales sin aprobación individual."
   },
   "dashboards": {
+    "addColumn": "Añadir columna",
+    "applyRange": "Aplicar",
+    "columnExpr": "Expresión",
+    "columnFormat": "Formato",
+    "columnLabel": "Etiqueta",
+    "columnName": "Nombre",
+    "columnTone": "Color (expresión)",
+    "customRange": "Rango personalizado",
+    "datasetAggregates": "Agregados",
+    "deletedAt": "Borrado {{when}}",
+    "loadMore": "Cargar más ({{shown}} de {{total}})",
+    "loadMoreFailed": "No se pudieron cargar más filas.",
+    "lowerIsBetter": "Menos es mejor (una bajada se ve en verde)",
+    "ofTarget": "{{pct}}% del objetivo {{target}}",
+    "paramsDateRangeHint": "Los filtros de rango de fechas usan \"kind\": \"date_range\" y un \"default_preset\" opcional ({{presets}}).",
+    "rangeFrom": "Desde",
+    "rangeTo": "Hasta",
+    "recentlyDeleted": "Borrados recientemente",
+    "recentlyDeletedHint": "La última versión de cada dashboard borrado. Al restaurarlo vuelve con sus widgets.",
+    "recentlyDeletedEmpty": "No hay dashboards borrados.",
+    "sectionHeader": "Encabezado de sección (ancho completo, sin tarjeta)",
+    "sparklineField": "Tendencia por (campo fecha)",
+    "sparklineGranularity": "Paso de la tendencia",
+    "target": "Objetivo (número o expresión)",
+    "targetValue": "Objetivo: {{value}}",
+    "totalsRow": "Fila de totales (suma de los campos numéricos sobre todos los registros)",
+    "beforeUser": "Antes de tu edición",
+    "columnFormats": {
+      "text": "Texto",
+      "number": "Número",
+      "percent": "Porcentaje",
+      "currency": "Moneda",
+      "progress": "Barra de progreso"
+    },
+    "granularities": {
+      "day": "Día",
+      "week": "Semana",
+      "month": "Mes",
+      "quarter": "Trimestre",
+      "year": "Año"
+    },
+    "rangePresets": {
+      "today": "Hoy",
+      "this_week": "Esta semana",
+      "this_month": "Este mes",
+      "this_quarter": "Este trimestre",
+      "ytd": "En lo que va de año",
+      "last_7_days": "Últimos 7 días",
+      "last_30_days": "Últimos 30 días",
+      "previous_month": "Mes anterior",
+      "previous_quarter": "Trimestre anterior",
+      "previous_year": "Año anterior"
+    },
     "history": "Historial de versiones",
-    "historyHint": "Versiones que reemplazaron las ediciones de un agente, hasta 5. Al restaurar una, la actual también se guarda aquí.",
-    "historyEmpty": "Aún no hay versiones anteriores: se guardan cuando un agente cambia este dashboard.",
+    "historyHint": "Versiones reemplazadas por tus ediciones, las de un agente o una restauración, hasta 5. Al restaurar una, la actual también se guarda aquí.",
+    "historyEmpty": "Aún no hay versiones anteriores: se guardan cada vez que cambia este dashboard.",
     "beforeAgent": "Antes de un cambio de un agente",
     "beforeRestore": "Antes de una restauración",
     "revisionSummary": "{{widgets}} widgets, {{pages}} páginas",
@@ -1414,7 +1470,7 @@
     "total": "Total",
     "copyText": "Copiar texto",
     "previousValue": "Mes anterior: {{value}}",
-    "vsPreviousMonth": "vs mes anterior",
+    "vsPreviousMonth": "vs periodo anterior",
     "pages": "Páginas",
     "pagesHint": "Una por línea como id: Título. Cada widget elige su página; sin ella va en la primera.",
     "paramsHint": "Lista JSON: {id, label, kind: month | date | select {options, multiple} | record {model, environment_id} | text}. Los dominios y plantillas usan {{placeholder}}.",
@@ -1436,8 +1492,12 @@
     "actionField": "Campo de la fila (id por defecto)",
     "actionPage": "Después abrir",
     "stayOnPage": "Quedarse en esta página",
-    "actions": { "none": "Nada", "open_record": "Abrir registro", "set_param": "Fijar un filtro", "open_page": "Abrir una página" },
-    "all": "Todos",
+    "actions": {
+      "none": "Nada",
+      "open_record": "Abrir registro",
+      "set_param": "Fijar un filtro",
+      "open_page": "Abrir una página"
+    },
     "rowsShown": "{{shown}} de {{total}} filas",
     "openInTerminal": "Terminal",
     "searchPlaceholder": "Buscar dashboards o etiquetas…",
@@ -1510,7 +1570,10 @@
       "bar": "Barras",
       "horizontal_bar": "Barras horizontales",
       "line": "Líneas",
-      "donut": "Donut"
+      "donut": "Donut",
+      "area": "Área",
+      "stacked_area": "Área apilada",
+      "funnel": "Embudo"
     },
     "aggregates": {
       "count": "Recuento",
@@ -1521,8 +1584,65 @@
       "health": "Salud de instancia",
       "healthDesc": "Correos fallidos, crons atrasados y módulos pendientes",
       "invoicing": "Resumen de facturación",
-      "invoicingDesc": "Facturación mensual, estados de pago y facturas en borrador"
-    }
+      "invoicingDesc": "Facturación mensual, estados de pago y facturas en borrador",
+      "widgets": {
+        "kpi-failed-mail": {
+          "title": "Correos fallidos (7d)",
+          "description": "mail.mail en excepción"
+        },
+        "kpi-overdue-crons": {
+          "title": "Crons atrasados",
+          "description": "Crons activos con retraso"
+        },
+        "kpi-pending-modules": {
+          "title": "Módulos pendientes",
+          "description": "Módulos a la espera de actualizar o instalar"
+        },
+        "tbl-failed-mail": {
+          "title": "Correos fallidos recientes",
+          "description": "Últimos 50 correos salientes con errores"
+        },
+        "kpi-draft-inv": {
+          "title": "Facturas en borrador",
+          "description": "Facturas de cliente en borrador"
+        },
+        "kpi-posted-30d": {
+          "title": "Facturado (30d)",
+          "description": "Facturas de cliente publicadas"
+        },
+        "kpi-unpaid": {
+          "title": "Facturas sin pagar",
+          "description": "Facturas publicadas no pagadas"
+        },
+        "chart-monthly": {
+          "title": "Facturación por mes",
+          "description": "Suma de amount_total agrupada por invoice_date:month"
+        },
+        "chart-payment-state": {
+          "title": "Facturas por estado de pago",
+          "description": "Distribución de las facturas de cliente publicadas"
+        },
+        "tbl-draft-old": {
+          "title": "Borradores antiguos (>7d)",
+          "description": "Facturas en borrador creadas hace más de 7 días"
+        }
+      }
+    },
+    "openUrlTitle": "¿Abrir un enlace externo?",
+    "openUrlBody": "El código de un widget quiere abrir {{host}} en tu navegador. La dirección puede llevar datos del dashboard; ábrela solo si confías en ella:\n\n{{url}}",
+    "openUrlConfirm": "Abrir en el navegador",
+    "settingsDescription": "Nombre, etiquetas, páginas, filtros y monitorización del dashboard.",
+    "widgetEditorDescription": "Qué muestra el widget y qué entornos lee.",
+    "pngCopied": "Gráfico copiado al portapapeles como PNG",
+    "copyPng": "Copiar gráfico como PNG",
+    "duplicateWidget": "Duplicar widget",
+    "duplicateDashboard": "Duplicar panel",
+    "copyName": "{{name}} (copia)",
+    "runTimedOut": "Sin respuesta tras {{seconds}} s. Inténtalo más tarde.",
+    "autoRefresh": "Actualización automática",
+    "autoRefreshOff": "Sin actualización automática",
+    "autoRefreshEvery": "Cada {{count}} min",
+    "hideHeader": "Ocultar cabecera (título y botones aparecen al pasar el ratón; siempre visible al editar)"
   },
   "views": {
     "name": "Nombre",

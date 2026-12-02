@@ -265,6 +265,15 @@ impl Core {
     }
 
     pub async fn save_view(&self, draft: SavedViewDraft) -> Result<SavedView> {
+        self.save_view_as(draft, None).await
+    }
+
+    /// Saves; when `revision` names what replaces it, the dashboard's previous version is kept to restore.
+    pub(crate) async fn save_view_as(
+        &self,
+        draft: SavedViewDraft,
+        revision: Option<&str>,
+    ) -> Result<SavedView> {
         draft.validate()?;
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
@@ -323,8 +332,12 @@ impl Core {
             match existing {
                 // Only the table the view exposes changes; the dashboard's other widgets stay.
                 Some(i) => {
+                    let previous = data.dashboards[i].clone();
                     if !data.dashboards[i].apply_saved_view(view.clone()) {
                         return Err(OdxError::Invalid("saved view not found".into()));
+                    }
+                    if let Some(by) = revision {
+                        crate::dashboards::push_revision(data, previous, by, now);
                     }
                 }
                 None => data
@@ -448,7 +461,7 @@ impl Core {
                     &std::collections::BTreeMap::new(),
                     chrono::Local::now().date_naive(),
                 );
-                let run = self.execute_bound(&widget, &[env], &ctx).await;
+                let run = self.execute_bound(&widget, &[env], &ctx, 0).await;
                 if let Some(msg) = run.error {
                     alerts.push(ViewAlert {
                         view_id: dash.id.clone(),

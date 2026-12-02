@@ -646,7 +646,7 @@ impl Core {
         let id = args.str_opt("id")?;
         let name = args.str("name")?;
         let model = crate::tools::args::model(&mut args)?;
-        let description = args.text("description")?.unwrap_or_default();
+        let description = args.text("description")?;
         let domain = args.array("domain")?.unwrap_or_default();
         let fields = match args.array("fields")? {
             Some(items) => {
@@ -664,44 +664,70 @@ impl Core {
         let order = args.text("order")?.filter(|s| !s.trim().is_empty());
         let limit = args.int("limit", 50, 1, 500)? as u32;
         // A view is a dashboard's table: updating one changes an existing dashboard.
-        let exists = match id.as_deref() {
+        let existing = match id.as_deref() {
             Some(view_id) => self
-                .dashboards()
+                .dashboard(view_id)
                 .await
                 .map_err(ToolError::from)?
-                .iter()
-                .any(|d| d.id == view_id),
-            None => false,
+                .filter(|d| d.id == view_id),
+            None => None,
         };
-        crate::tools::dashboards::require_overwrite_grant(client, exists)?;
-        // Preserve any existing schedule when updating an existing view by id.
-        let existing_schedule = if let Some(ref view_id) = id {
-            self.views()
-                .await
-                .ok()
-                .and_then(|list| list.into_iter().find(|v| v.id == *view_id))
-                .and_then(|v| v.schedule)
+        crate::tools::dashboards::require_overwrite_grant(client, existing.is_some())?;
+        let view = existing.as_ref().and_then(|d| d.as_saved_view());
+        // The table it changes may read environments this client is not granted: then only an
+        // unchanged query passes, as with dashboard_save.
+        if let Some(table) = existing.as_ref().and_then(|d| {
+            d.widgets
+                .iter()
+                .find(|w| matches!(w.spec, crate::dashboards::WidgetSpec::Table { .. }))
+        }) && table
+            .environment_ids
+            .iter()
+            .any(|e| !client.environment_ids.contains(e))
+            && !view.as_ref().is_some_and(|v| {
+                v.model == model
+                    && v.domain == Value::Array(domain.clone())
+                    && v.fields == fields
+                    && v.order == order
+                    && v.limit == limit
+            })
+        {
+            return Err(ToolError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "view {} reads an environment not granted to this client; its query cannot change",
+                    table.id
+                ),
+                Outcome::NotSent,
+            ));
+        }
+        // Omitted description and the schedule keep their saved values.
+        let description = description
+            .or_else(|| view.as_ref().map(|v| v.description.clone()))
+            .unwrap_or_default();
+        let existing_schedule =
+            view.and_then(|v| v.schedule)
                 .map(|s| crate::views::ViewScheduleDraft {
                     enabled: s.enabled,
                     environment_ids: s.environment_ids,
                     interval_minutes: s.interval_minutes,
                     alert_on: s.alert_on,
-                })
-        } else {
-            None
-        };
+                });
         let saved = self
-            .save_view(crate::views::SavedViewDraft {
-                id,
-                name,
-                description,
-                model,
-                domain: Value::Array(domain),
-                fields,
-                order,
-                limit,
-                schedule: existing_schedule,
-            })
+            .save_view_as(
+                crate::views::SavedViewDraft {
+                    id,
+                    name,
+                    description,
+                    model,
+                    domain: Value::Array(domain),
+                    fields,
+                    order,
+                    limit,
+                    schedule: existing_schedule,
+                },
+                Some("agent"),
+            )
             .await
             .map_err(ToolError::from)?;
         let _ = self.send_desktop(DesktopRequest::ViewsChanged);

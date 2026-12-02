@@ -169,6 +169,7 @@ export const codeKeys: Record<string, string> = {
   "validation.dashboard.widget_invalid": "errors.validation.dashboardWidgetInvalid",
   "validation.dashboard.param_invalid": "errors.validation.dashboardParamInvalid",
   "validation.dashboard.revision_missing": "errors.validation.dashboardRevisionMissing",
+  "validation.dashboard.conflict": "errors.validation.dashboardConflict",
   invalid_arguments: "errors.codes.invalidInput",
   unauthenticated: "errors.codes.unauthorized",
   not_found: "errors.codes.notFound",

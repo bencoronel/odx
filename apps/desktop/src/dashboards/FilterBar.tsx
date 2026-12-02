@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ipc, type DashboardParam, type ParamOption } from "../ipc";
 import { Icon } from "../Icon";
 import Select from "../Select";
 import { Button, Chip, IconButton, cx } from "../ui";
-import { DatePicker, MonthPicker } from "./DatePickers";
+import { DatePicker, DateRangePicker, MonthPicker } from "./DatePickers";
 
 export type ParamValues = Record<string, unknown>;
 
@@ -43,13 +43,15 @@ function RecordPicker({
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<ParamOption[]>([]);
   const [openList, setOpenList] = useState(false);
+  const [active, setActive] = useState(-1);
+  const listId = useId();
   const request = useRef(0);
   useEffect(() => {
     if (!openList) return;
     const current = ++request.current;
     const timer = window.setTimeout(() => {
       ipc.dashboardParamOptions(dashboardId, param.id, query)
-        .then((found) => { if (current === request.current) setOptions(found); })
+        .then((found) => { if (current === request.current) { setOptions(found); setActive(-1); } })
         .catch(() => { if (current === request.current) setOptions([]); });
     }, 200);
     return () => window.clearTimeout(timer);
@@ -61,6 +63,22 @@ function RecordPicker({
     onPick(param.multiple ? [...picked.filter((p) => p !== id), id] : id, option);
     setQuery("");
     setOpenList(false);
+  };
+  const shown = openList && options.length > 0;
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!openList) setOpenList(true);
+      if (options.length) setActive((i) => (e.key === "ArrowDown" ? (i + 1) % options.length : (i <= 0 ? options.length : i) - 1));
+    } else if (e.key === "Enter" && shown && options[active]) {
+      e.preventDefault();
+      choose(options[active]);
+    } else if (e.key === "Escape" && openList) {
+      // Only the list closes; a dialog around it stays open.
+      e.preventDefault();
+      e.stopPropagation();
+      setOpenList(false);
+    }
   };
   return (
     <div className="relative flex items-center gap-1 flex-wrap">
@@ -83,22 +101,30 @@ function RecordPicker({
           value={query}
           placeholder={t("dashboards.searchRecord")}
           aria-label={param.label}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={shown}
+          aria-controls={listId}
+          aria-activedescendant={shown && active >= 0 ? `${listId}-${active}` : undefined}
           onFocus={() => setOpenList(true)}
-          onBlur={() => window.setTimeout(() => setOpenList(false), 150)}
+          // Options take the mouse press without focus (preventDefault), so a blur means the user left the picker.
+          onBlur={() => setOpenList(false)}
+          onKeyDown={onKeyDown}
           onChange={(e) => { setQuery(e.target.value); setOpenList(true); }}
         />
       )}
-      {openList && options.length > 0 && (
-        <ul className="absolute left-0 top-full mt-1 z-30 m-0 p-1 list-none min-w-48 max-h-64 overflow-auto bg-surface border border-line rounded-sm shadow-pop">
-          {options.map((o) => (
-            <li key={o.value}>
-              <button
-                type="button"
-                className="w-full text-left text-xs px-2 py-1 rounded-sm bg-transparent border-0 cursor-pointer hover:bg-surface-2 text-fg"
-                onMouseDown={(e) => { e.preventDefault(); choose(o); }}
-              >
-                {o.label}
-              </button>
+      {shown && (
+        <ul id={listId} role="listbox" aria-label={param.label} className="absolute left-0 top-full mt-1 z-30 m-0 p-1 list-none min-w-48 max-h-64 overflow-auto bg-surface border border-line rounded-sm shadow-pop">
+          {options.map((o, i) => (
+            <li
+              key={o.value}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === active}
+              className={cx("text-xs px-2 py-1 rounded-sm cursor-pointer hover:bg-surface-2 text-fg", i === active && "bg-surface-2")}
+              onMouseDown={(e) => { e.preventDefault(); choose(o); }}
+            >
+              {o.label}
             </li>
           ))}
         </ul>
@@ -113,17 +139,22 @@ export function FilterBar({
   params,
   values,
   onChange,
+  clickedLabels,
 }: {
   dashboardId: string;
   params: DashboardParam[];
   values: ParamValues;
   onChange: (values: ParamValues) => void;
+  /** Labels of values a widget click set (a bar's or row's name for its id). */
+  clickedLabels?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   // Labels of picked records, so chips read names rather than ids.
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const [picked, setLabels] = useState<Record<string, string>>({});
+  const labels = clickedLabels ? { ...clickedLabels, ...picked } : picked;
   const set = (id: string, value: unknown) => onChange({ ...values, [id]: value });
-  const changed = params.some((p) => p.kind !== "month" && asList(values[p.id]).length > 0)
+  const changed = params.some((p) => p.kind !== "month" && p.kind !== "date_range" && asList(values[p.id]).length > 0)
+    || params.some((p) => p.kind === "date_range" && values[p.id] !== undefined && values[p.id] !== null)
     || params.some((p) => p.kind === "month" && values[p.id] !== undefined && values[p.id] !== currentMonth());
 
   return (
@@ -137,17 +168,20 @@ export function FilterBar({
             return (
               <div className="flex items-center gap-0.5">
                 <IconButton size="sm" aria-label={t("dashboards.previousMonth")} onClick={() => set(p.id, shiftMonth(month, -1))}>
-                  <Icon name="chevron" className="rotate-90" />
+                  <Icon name="chevron" className="rotate-180" />
                 </IconButton>
                 <MonthPicker label={p.label} value={month} onChange={(m) => set(p.id, m)} />
                 <IconButton size="sm" aria-label={t("dashboards.nextMonth")} onClick={() => set(p.id, shiftMonth(month, 1))}>
-                  <Icon name="chevron" className="-rotate-90" />
+                  <Icon name="chevron" />
                 </IconButton>
               </div>
             );
           })()}
           {p.kind === "date" && (
             <DatePicker label={p.label} value={typeof values[p.id] === "string" ? (values[p.id] as string) : ""} onChange={(d) => set(p.id, d || null)} />
+          )}
+          {p.kind === "date_range" && (
+            <DateRangePicker label={p.label} value={values[p.id]} defaultPreset={p.default_preset} onChange={(range) => set(p.id, range)} />
           )}
           {p.kind === "select" && !p.multiple && (
             <Select

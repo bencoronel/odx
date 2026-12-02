@@ -8,14 +8,19 @@ import { formatAppError, normalizeAppError } from "../appError";
 import { formatDateTime } from "../i18n/format";
 import { Banner, Button, IconButton } from "../ui";
 
-/** The versions an agent's edits replaced, newest first; restoring one keeps the current version too. */
+const BY_KEY = { user: "dashboards.beforeUser", agent: "dashboards.beforeAgent", restore: "dashboards.beforeRestore" } as const;
+
+/** Earlier versions, newest first: a dashboard's (the user's and agents' edits replaced them), or with `deleted` the
+ * last version of each deleted dashboard. Restoring one keeps the current version too. */
 export function HistoryDialog({
   dashboard,
+  deleted = false,
   onRestored,
   onClose,
 }: {
-  dashboard: Dashboard;
-  onRestored: (restored: Dashboard) => void;
+  dashboard?: Dashboard;
+  deleted?: boolean;
+  onRestored: (dashboardId: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -25,18 +30,19 @@ export function HistoryDialog({
 
   useEffect(() => {
     let live = true;
-    ipc.dashboardRevisions(dashboard.id).then(
+    (deleted || !dashboard ? ipc.dashboardsDeleted() : ipc.dashboardRevisions(dashboard.id)).then(
       (list) => { if (live) setRevisions(list); },
       (reason: unknown) => { if (live) setError(formatAppError(normalizeAppError(reason))); },
     );
     return () => { live = false; };
-  }, [dashboard.id]);
+  }, [dashboard?.id, deleted]);
 
   const restore = async (revision: DashboardRevision) => {
     setBusy(revision.replaced_at);
     setError("");
     try {
-      onRestored(await ipc.restoreDashboardRevision(dashboard.id, revision.replaced_at));
+      await ipc.restoreDashboardRevision(revision.dashboard_id, revision.replaced_at);
+      onRestored(revision.dashboard_id);
     } catch (reason) {
       setError(formatAppError(normalizeAppError(reason)));
       setBusy(null);
@@ -49,24 +55,26 @@ export function HistoryDialog({
         <Dialog.Overlay className={dialogOverlay} />
         <Dialog.Content className={`${dialogContent} w-[min(520px,calc(100%-32px))] p-0`}>
           <div className="flex items-center justify-between px-4 py-3 border-b border-line">
-            <Dialog.Title className="m-0 text-base font-semibold">{t("dashboards.history")}</Dialog.Title>
+            <Dialog.Title className="m-0 text-base font-semibold">{t(deleted ? "dashboards.recentlyDeleted" : "dashboards.history")}</Dialog.Title>
             <IconButton aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
           </div>
           <div className="p-4 grid gap-3">
-            <Dialog.Description className="m-0 text-xs text-fg-3">{t("dashboards.historyHint")}</Dialog.Description>
+            <Dialog.Description className="m-0 text-xs text-fg-3">{t(deleted ? "dashboards.recentlyDeletedHint" : "dashboards.historyHint")}</Dialog.Description>
             {error && <Banner tone="danger">{error}</Banner>}
             {revisions === null && !error && <Icon name="spinner" className="animate-spin text-fg-3" />}
-            {revisions?.length === 0 && <p className="m-0 text-sm text-fg-3">{t("dashboards.historyEmpty")}</p>}
+            {revisions?.length === 0 && <p className="m-0 text-sm text-fg-3">{t(deleted ? "dashboards.recentlyDeletedEmpty" : "dashboards.historyEmpty")}</p>}
             {revisions && revisions.length > 0 && (
               <ul className="m-0 p-0 list-none grid gap-1.5">
                 {revisions.map((r) => (
-                  <li key={r.replaced_at} className="flex items-center gap-3 border border-line rounded-md px-3 py-2">
+                  <li key={`${r.dashboard_id}-${r.replaced_at}`} className="flex items-center gap-3 border border-line rounded-md px-3 py-2">
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm text-fg">
-                        {formatDateTime(new Date(r.replaced_at), { dateStyle: "medium", timeStyle: "short" })}
+                      <div className="text-sm text-fg truncate">
+                        {deleted ? r.dashboard.name : formatDateTime(new Date(r.replaced_at), { dateStyle: "medium", timeStyle: "short" })}
                       </div>
                       <div className="text-2xs text-fg-3 truncate">
-                        {t(r.replaced_by === "restore" ? "dashboards.beforeRestore" : "dashboards.beforeAgent")}
+                        {deleted
+                          ? t("dashboards.deletedAt", { when: formatDateTime(new Date(r.replaced_at), { dateStyle: "medium", timeStyle: "short" }) })
+                          : t(BY_KEY[r.replaced_by as keyof typeof BY_KEY] ?? "dashboards.beforeAgent")}
                         {" · "}
                         {t("dashboards.revisionSummary", { widgets: r.dashboard.widgets.length, pages: Math.max(1, r.dashboard.pages.length) })}
                       </div>

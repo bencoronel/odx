@@ -3,7 +3,7 @@ import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type C
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type Client, type Environment, type Pending, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type Client, type Dashboard, type Environment, type Pending, type SavedViewDraft, type ServiceStatus } from "./ipc";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { flushShellSessions } from "./shellFlush";
 import CommandPalette from "./CommandPalette";
@@ -42,7 +42,8 @@ const McpLocalPage = lazyPage(() => import("./McpLocalPage"));
 const ActivityPage = lazyPage(() => import("./ActivityPage"));
 const ShellPage = lazyPage(() => import("./ShellPage"));
 const ViewsPage = lazyPage(() => import("./ViewsPage"));
-const lazyPages = [SettingsPage, ApprovalsPage, McpLocalPage, ActivityPage, ShellPage, ViewsPage];
+// Not Views: its chunk (dashboards) is the biggest, and most sessions never open it.
+const lazyPages = [SettingsPage, ApprovalsPage, McpLocalPage, ActivityPage, ShellPage];
 
 /** Keep the previous value when a refresh brings nothing new, so unchanged data re-renders nothing. */
 const keep = <T,>(shown: T, next: T) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next;
@@ -113,6 +114,8 @@ export default function App() {
   }, []);
   const [pending, setPending] = useState<Pending[]>([]);
   const [viewAlerts, setViewAlerts] = useState(0);
+  // Loaded once per views-changed and handed to the Views page, which would otherwise fetch the same list.
+  const [dashboardList, setDashboardList] = useState<Dashboard[] | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [services, setServices] = useState<ServiceStatus | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -176,6 +179,7 @@ export default function App() {
     const stopEnvs = listen("environments-changed", () => void refresh());
     const loadViewAlerts = () => void Promise.resolve().then(() => ipc.dashboards()).then((list) => {
       if (!Array.isArray(list)) return;
+      setDashboardList(list);
       setViewAlerts(list.filter((v) => v.schedule?.enabled && v.schedule.last_runs.some((r) => r.triggered || r.error)).length);
     }).catch(() => undefined);
     loadViewAlerts();
@@ -424,7 +428,7 @@ export default function App() {
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
       />)}
-      {pane("views", () => <ViewsPage envs={envs} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} openInShell={openShellFor} />)}
+      {pane("views", () => <ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} openInShell={openShellFor} />)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
       {pane("mcp", () => <McpLocalPage clients={clients} services={services} envs={envs} busy={busy} update={updateClient} />)}
       {pane("approvals", () => <ApprovalsPage pending={pending} envs={envs} deciding={deciding} focusId={approvalFocus}

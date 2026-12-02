@@ -5,8 +5,10 @@ use std::{borrow::Cow, collections::VecDeque, sync::Mutex};
 use tauri::http::{Response, StatusCode, header};
 
 pub const SCHEME: &str = "odx-artifact";
-/// One per artifact on screen; the oldest is dropped past this.
-const MAX_DOCS: usize = 64;
+/// One per artifact frame, kept while frames may reload them; the least recently used go first
+/// past either limit, so the frames of open dashboards (and kept-mounted pages) keep theirs.
+const MAX_DOCS: usize = 1024;
+const MAX_TOTAL_BYTES: usize = 64_000_000;
 pub const MAX_DOC_BYTES: usize = 2_000_000;
 const ARTIFACT_CSP: &str =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:";
@@ -18,8 +20,19 @@ pub struct ArtifactDocs {
 }
 
 impl ArtifactDocs {
-    /// Keeps a document and returns the id its frame loads.
+    /// Keeps a document and returns the id its frame loads. The same html again gets the same id
+    /// (and becomes the most recently used), so a remounted frame reuses its document.
     pub fn put(&self, html: String) -> String {
+        {
+            let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = docs.iter().position(|(_, kept)| *kept == html)
+                && let Some(doc) = docs.remove(pos)
+            {
+                let id = doc.0.clone();
+                docs.push_back(doc);
+                return id;
+            }
+        }
         let id = {
             let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
             *next += 1;
@@ -27,17 +40,23 @@ impl ArtifactDocs {
         };
         let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
         docs.push_back((id.clone(), html));
-        while docs.len() > MAX_DOCS {
-            docs.pop_front();
+        let mut bytes: usize = docs.iter().map(|(_, html)| html.len()).sum();
+        while docs.len() > 1 && (docs.len() > MAX_DOCS || bytes > MAX_TOTAL_BYTES) {
+            if let Some((_, html)) = docs.pop_front() {
+                bytes -= html.len();
+            }
         }
         id
     }
 
+    /// A document by id; reading it makes it the most recently used.
     fn get(&self, id: &str) -> Option<String> {
-        let docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
-        docs.iter()
-            .find(|(k, _)| k == id)
-            .map(|(_, html)| html.clone())
+        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
+        let pos = docs.iter().position(|(k, _)| k == id)?;
+        let doc = docs.remove(pos)?;
+        let html = doc.1.clone();
+        docs.push_back(doc);
+        Some(html)
     }
 
     /// The response for `odx-artifact://localhost/<id>`.
@@ -72,8 +91,22 @@ mod tests {
         assert_eq!(ok.status(), StatusCode::OK);
         assert_eq!(ok.body().as_ref(), b"<p>first</p>");
         assert_eq!(ok.headers()["Content-Security-Policy"], ARTIFACT_CSP);
-        for _ in 0..MAX_DOCS {
-            docs.put(String::new());
+        assert_eq!(docs.put("<p>first</p>".into()), first, "same html, same document");
+        let second = docs.put("<p>second</p>".into());
+        for n in 0..MAX_DOCS - 2 {
+            docs.put(n.to_string());
+        }
+        // Reloading the first keeps it; the second, untouched, is the next to go.
+        assert_eq!(docs.respond(&format!("/{first}")).status(), StatusCode::OK);
+        docs.put("one more".into());
+        assert_eq!(docs.respond(&format!("/{first}")).status(), StatusCode::OK);
+        assert_eq!(
+            docs.respond(&format!("/{second}")).status(),
+            StatusCode::NOT_FOUND
+        );
+        // Large documents are dropped by total size too.
+        for n in 0..MAX_TOTAL_BYTES / MAX_DOC_BYTES + 1 {
+            docs.put(format!("{}{n:08}", "x".repeat(MAX_DOC_BYTES - 8)));
         }
         assert_eq!(
             docs.respond(&format!("/{first}")).status(),

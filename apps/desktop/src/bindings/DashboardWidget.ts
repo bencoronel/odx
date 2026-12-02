@@ -12,6 +12,10 @@ col_start?: number,
  */
 height?: number, 
 /**
+ * Hides the card header (title and buttons) outside edit mode; its buttons then float on hover.
+ */
+hide_header?: boolean, 
+/**
  * Environments the widget reads. A dashboard has no environment of its own: each widget
  * names one or more, and with several its data compares them.
  */

@@ -82,7 +82,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "dashboard_delete",
         title: "Delete dashboard",
-        description: "Delete an Odx dashboard by id or name. Needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Delete an Odx dashboard by id or name; refused when it reads environments not granted to this client. The user can restore it from its revisions. Needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: true,
         access: Access::Write,
@@ -90,7 +90,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "dashboard_get",
         title: "Get dashboard",
-        description: "Return the full definition (metadata, tags, widgets, specs) of one Odx dashboard by id or name. Makes no Odoo calls.",
+        description: "Return the full definition (metadata, tags, widgets, specs) of one Odx dashboard by id or name. Widgets reading environments not granted to this client show no spec (hidden); dashboard_save keeps them when left out. Makes no Odoo calls.",
         read_only: true,
         destructive: false,
         access: Access::Read,

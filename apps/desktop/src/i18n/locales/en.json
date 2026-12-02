@@ -287,7 +287,9 @@
       "importAction": "Import selected",
       "imported": "Imported {{views}} views, {{snippets}} snippets and {{rules}} global rules.",
       "pendingEnvsTitle": "Imported environment templates (add your user and API key)",
-      "configureEnv": "Configure"
+      "configureEnv": "Configure",
+      "dashboardsCount": "{{count}} dashboards",
+      "dashboardsArtifacts": "{{count}} widgets run custom code (artifacts): import only bundles you trust"
     },
     "odooConnection": "Connection",
     "security": "Security",
@@ -1163,7 +1165,8 @@
       "dashboardTooManyWidgets": "A dashboard can have at most 30 widgets.",
       "dashboardWidgetInvalid": "Widget configuration is not valid.",
       "dashboardRevisionMissing": "That version of the dashboard is no longer kept.",
-      "dashboardParamInvalid": "The dashboard's pages or filters are not valid."
+      "dashboardParamInvalid": "The dashboard's pages or filters are not valid.",
+      "dashboardConflict": "This dashboard changed elsewhere (an agent or another window). It has been reloaded; check it and save again."
     },
     "codes": {
       "locked": "The vault is locked.",
@@ -1380,9 +1383,62 @@
     "proWriteWarning": "This environment is marked as PRODUCTION (PRO). Changes will apply directly to live data without individual approval."
   },
   "dashboards": {
+    "addColumn": "Add column",
+    "applyRange": "Apply",
+    "columnExpr": "Expression",
+    "columnFormat": "Format",
+    "columnLabel": "Label",
+    "columnName": "Name",
+    "columnTone": "Colour (expression)",
+    "customRange": "Custom range",
+    "datasetAggregates": "Aggregates",
+    "deletedAt": "Deleted {{when}}",
+    "loadMore": "Load more ({{shown}} of {{total}})",
+    "loadMoreFailed": "Could not load more rows.",
+    "lowerIsBetter": "Lower is better (a drop shows green)",
+    "ofTarget": "{{pct}}% of target {{target}}",
+    "paramsDateRangeHint": "Date range filters take \"kind\": \"date_range\" and an optional \"default_preset\" ({{presets}}).",
+    "rangeFrom": "From",
+    "rangeTo": "To",
+    "recentlyDeleted": "Recently deleted",
+    "recentlyDeletedHint": "The last version of each deleted dashboard. Restoring one brings it back with its widgets.",
+    "recentlyDeletedEmpty": "No deleted dashboards.",
+    "sectionHeader": "Section header (full width, no card)",
+    "sparklineField": "Trend by (date field)",
+    "sparklineGranularity": "Trend step",
+    "target": "Target (number or expression)",
+    "targetValue": "Target: {{value}}",
+    "totalsRow": "Totals row (sum of numeric fields over every record)",
+    "beforeUser": "Before your edit",
+    "columnFormats": {
+      "text": "Text",
+      "number": "Number",
+      "percent": "Percent",
+      "currency": "Currency",
+      "progress": "Progress bar"
+    },
+    "granularities": {
+      "day": "Day",
+      "week": "Week",
+      "month": "Month",
+      "quarter": "Quarter",
+      "year": "Year"
+    },
+    "rangePresets": {
+      "today": "Today",
+      "this_week": "This week",
+      "this_month": "This month",
+      "this_quarter": "This quarter",
+      "ytd": "Year to date",
+      "last_7_days": "Last 7 days",
+      "last_30_days": "Last 30 days",
+      "previous_month": "Previous month",
+      "previous_quarter": "Previous quarter",
+      "previous_year": "Previous year"
+    },
     "history": "Version history",
-    "historyHint": "Versions an agent's edits replaced, up to 5. Restoring one keeps the current version here too.",
-    "historyEmpty": "No earlier versions yet: they are kept when an agent changes this dashboard.",
+    "historyHint": "Versions replaced by your edits, an agent's or a restore, up to 5. Restoring one keeps the current version here too.",
+    "historyEmpty": "No earlier versions yet: they are kept each time this dashboard changes.",
     "beforeAgent": "Before an agent's change",
     "beforeRestore": "Before a restore",
     "revisionSummary": "{{widgets}} widgets, {{pages}} pages",
@@ -1414,7 +1470,7 @@
     "total": "Total",
     "copyText": "Copy text",
     "previousValue": "Month before: {{value}}",
-    "vsPreviousMonth": "vs month before",
+    "vsPreviousMonth": "vs previous period",
     "pages": "Pages",
     "pagesHint": "One per line as id: Title. Widgets pick their page; without one they sit on the first.",
     "paramsHint": "JSON list: {id, label, kind: month | date | select {options, multiple} | record {model, environment_id} | text}. Domains and templates use {{placeholder}}.",
@@ -1436,8 +1492,12 @@
     "actionField": "Row field (id by default)",
     "actionPage": "Then open",
     "stayOnPage": "Stay on this page",
-    "actions": { "none": "Nothing", "open_record": "Open record", "set_param": "Set a filter", "open_page": "Open a page" },
-    "all": "All",
+    "actions": {
+      "none": "Nothing",
+      "open_record": "Open record",
+      "set_param": "Set a filter",
+      "open_page": "Open a page"
+    },
     "rowsShown": "{{shown}} of {{total}} rows",
     "openInTerminal": "Terminal",
     "searchPlaceholder": "Search dashboards or tags…",
@@ -1510,7 +1570,10 @@
       "bar": "Bar",
       "horizontal_bar": "Horizontal bar",
       "line": "Line",
-      "donut": "Donut"
+      "donut": "Donut",
+      "area": "Area",
+      "stacked_area": "Stacked area",
+      "funnel": "Funnel"
     },
     "aggregates": {
       "count": "Count",
@@ -1521,8 +1584,65 @@
       "health": "Instance Health",
       "healthDesc": "Failed emails, overdue crons, and pending modules",
       "invoicing": "Invoicing Overview",
-      "invoicingDesc": "Monthly billing chart, payment states, and draft invoices"
-    }
+      "invoicingDesc": "Monthly billing chart, payment states, and draft invoices",
+      "widgets": {
+        "kpi-failed-mail": {
+          "title": "Failed emails (7d)",
+          "description": "mail.mail in exception"
+        },
+        "kpi-overdue-crons": {
+          "title": "Overdue crons",
+          "description": "Active crons behind schedule"
+        },
+        "kpi-pending-modules": {
+          "title": "Pending modules",
+          "description": "Modules waiting upgrade/install"
+        },
+        "tbl-failed-mail": {
+          "title": "Recent failed emails",
+          "description": "Last 50 outgoing emails with errors"
+        },
+        "kpi-draft-inv": {
+          "title": "Draft invoices",
+          "description": "Customer invoices in draft"
+        },
+        "kpi-posted-30d": {
+          "title": "Invoiced (30d)",
+          "description": "Posted customer invoices"
+        },
+        "kpi-unpaid": {
+          "title": "Unpaid invoices",
+          "description": "Posted invoices not paid"
+        },
+        "chart-monthly": {
+          "title": "Invoicing by month",
+          "description": "Sum of amount_total grouped by invoice_date:month"
+        },
+        "chart-payment-state": {
+          "title": "Invoices by payment state",
+          "description": "Distribution of posted customer invoices"
+        },
+        "tbl-draft-old": {
+          "title": "Old draft invoices (>7d)",
+          "description": "Draft invoices created more than 7 days ago"
+        }
+      }
+    },
+    "openUrlTitle": "Open an external link?",
+    "openUrlBody": "A widget's code wants to open {{host}} in your browser. The address can carry dashboard data, so open it only if you trust it:\n\n{{url}}",
+    "openUrlConfirm": "Open in browser",
+    "settingsDescription": "Name, tags, pages, filters and monitoring of the dashboard.",
+    "widgetEditorDescription": "What the widget shows and which environments it reads.",
+    "pngCopied": "Chart copied to the clipboard as PNG",
+    "copyPng": "Copy chart as PNG",
+    "duplicateWidget": "Duplicate widget",
+    "duplicateDashboard": "Duplicate dashboard",
+    "copyName": "{{name}} (copy)",
+    "runTimedOut": "No answer after {{seconds}} s. Try again later.",
+    "autoRefresh": "Auto-refresh",
+    "autoRefreshOff": "Auto-refresh off",
+    "autoRefreshEvery": "Every {{count}} min",
+    "hideHeader": "Hide header (title and buttons show on hover; always shown while editing)"
   },
   "views": {
     "name": "Name",

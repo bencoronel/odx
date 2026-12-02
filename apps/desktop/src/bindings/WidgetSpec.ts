@@ -4,16 +4,34 @@ import type { ChartType } from "./ChartType";
 import type { ComputedColumn } from "./ComputedColumn";
 import type { KpiAggregate } from "./KpiAggregate";
 import type { KpiFormat } from "./KpiFormat";
+import type { KpiSparkline } from "./KpiSparkline";
 
 export type WidgetSpec = { "kind": "kpi", model: string, domain: unknown[], aggregate: KpiAggregate, format: KpiFormat, suffix: string, warn_above?: number, err_above?: number, 
 /**
- * A month parameter: the KPI also shows its value for the month before.
+ * A month or date range parameter: the KPI also shows its value for the period before
+ * (the month before; for a range, the same number of whole months or days before it).
  */
-compare_param?: string, } | { "kind": "table", model: string, domain: unknown[], fields: Array<string>, order?: string, limit: number, columns?: Array<ComputedColumn>, } | { "kind": "chart", chart_type: ChartType, model: string, domain: unknown[], groupby: string, measure: KpiAggregate, limit: number, order?: string, 
+compare_param?: string, 
+/**
+ * A drop is good news (costs, overdue items): the UI colours the delta the other way.
+ */
+lower_is_better?: boolean, 
+/**
+ * A goal: a number, or an expression over `value`, `previous` and `count` (e.g. "previous * 1.1").
+ */
+target?: number | string, sparkline?: KpiSparkline, } | { "kind": "table", model: string, domain: unknown[], fields: Array<string>, order?: string, limit: number, columns?: Array<ComputedColumn>, 
+/**
+ * A totals row: the sum of each stored numeric field over every matching record (not just the page).
+ */
+totals?: boolean, } | { "kind": "chart", chart_type: ChartType, model: string, domain: unknown[], groupby: string, measure: KpiAggregate, limit: number, order?: string, 
 /**
  * A second groupby: one series per value (stacked with `stacked_bar`).
  */
-series_groupby?: string, } | { "kind": "pivot", model: string, domain: unknown[], rows: string, columns: string, measure: KpiAggregate, limit: number, } | { "kind": "text", template: string, datasets: Array<ArtifactDataset>, } | { "kind": "markdown", content: string, } | { "kind": "artifact", datasets: Array<ArtifactDataset>, html: string, height: number, 
+series_groupby?: string, } | { "kind": "pivot", model: string, domain: unknown[], rows: string, columns: string, measure: KpiAggregate, limit: number, } | { "kind": "text", template: string, datasets: Array<ArtifactDataset>, } | { "kind": "markdown", content: string, 
+/**
+ * A section header: drawn full width without a card frame.
+ */
+section?: boolean, } | { "kind": "artifact", datasets: Array<ArtifactDataset>, html: string, height: number, 
 /**
  * Extra models the artifact may read live with `odx.query` (its datasets' models are always allowed).
  */

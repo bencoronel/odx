@@ -54,6 +54,24 @@ export type TeamBundle = {
   tag_colors: Record<string, string>;
 };
 
+/** A dashboard as shared: environment ids are local to this machine, so widgets, datasets and record filters drop them. */
+export function bundleDashboard(d: Dashboard): BundleDashboard {
+  return {
+    name: d.name,
+    description: d.description,
+    tags: d.tags,
+    widgets: d.widgets.map((w) => ({
+      ...w,
+      environment_ids: [],
+      spec: w.spec.kind === "artifact" || w.spec.kind === "text"
+        ? { ...w.spec, datasets: w.spec.datasets.map(({ environment_id: _, ...ds }) => ds) }
+        : w.spec,
+    })),
+    pages: d.pages,
+    params: d.params.map((p) => (p.kind === "record" ? { ...p, environment_id: "" } : p)),
+  };
+}
+
 function parseBundle(text: string): TeamBundle | null {
   try {
     const raw = JSON.parse(text);
@@ -123,6 +141,7 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<TeamBundle | null>(null);
   const [pickViews, setPickViews] = useState(true);
+  const [pickDashboards, setPickDashboards] = useState(true);
   const [pickSnippets, setPickSnippets] = useState(true);
   const [pickRules, setPickRules] = useState(true);
   const [pickColors, setPickColors] = useState(true);
@@ -162,14 +181,7 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
           order: v.order ?? null,
           limit: v.limit,
         })),
-        dashboards: dashboards.map((d) => ({
-          name: d.name,
-          description: d.description,
-          tags: d.tags,
-          widgets: d.widgets.map((w) => ({ ...w, environment_id: undefined })),
-          pages: d.pages,
-          params: d.params,
-        })),
+        dashboards: dashboards.map(bundleDashboard),
         global_rules: rules
           .filter((r) => r.scope?.kind === "global")
           .map((r) => ({
@@ -210,6 +222,7 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
       }
       setPreview(parsed);
       setPickViews(parsed.views.length > 0);
+      setPickDashboards(!!parsed.dashboards?.length);
       setPickSnippets(parsed.snippets.length > 0);
       setPickRules(parsed.global_rules.length > 0);
       setPickColors(Object.keys(parsed.tag_colors).length > 0);
@@ -229,11 +242,13 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
       let viewsAdded = 0;
       let snippetsAdded = 0;
       let rulesAdded = 0;
-      if (pickViews && ((preview.dashboards && preview.dashboards.length) || preview.views.length)) {
-        if (preview.dashboards && preview.dashboards.length) {
+      const bundleDashboards = preview.dashboards ?? [];
+      // A bundle with dashboards carries its views inside them; older bundles only have views.
+      if (bundleDashboards.length ? pickDashboards : pickViews && preview.views.length) {
+        if (bundleDashboards.length) {
           const existing = await ipc.dashboards().catch(() => []);
           const existingNames = new Set(existing.map((d) => d.name.toLowerCase()));
-          for (const d of preview.dashboards) {
+          for (const d of bundleDashboards) {
             if (existingNames.has(d.name.toLowerCase())) continue;
             const draft: DashboardDraft = {
               id: null,
@@ -296,6 +311,9 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
     } finally { setBusy(false); }
   }
 
+  // Artifacts run their own code: the preview says how many come in.
+  const artifactCount = (preview?.dashboards ?? []).flatMap((d) => d.widgets).filter((w) => w.spec?.kind === "artifact").length;
+
   return <section className={panel}>
     <PanelHeader><h3>{t("settingsPage.bundle.title")}</h3></PanelHeader>
     <div className={settingRow}>
@@ -314,12 +332,14 @@ export default function TeamBundlePanel({ onConfigureEnvironment }: { onConfigur
     {preview && <div className={cx(panelBody, "grid gap-2.5 border-t border-line bg-surface-2")}>
       <strong className="text-sm text-fg">{t("settingsPage.bundle.previewTitle")}</strong>
       <div className="flex flex-wrap gap-3 text-xs text-fg-2">
-        {preview.views.length > 0 && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickViews} onChange={(e) => setPickViews(e.target.checked)} />{t("settingsPage.bundle.viewsCount", { count: preview.views.length })}</label>}
+        {preview.views.length > 0 && !preview.dashboards?.length && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickViews} onChange={(e) => setPickViews(e.target.checked)} />{t("settingsPage.bundle.viewsCount", { count: preview.views.length })}</label>}
+        {!!preview.dashboards?.length && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickDashboards} onChange={(e) => setPickDashboards(e.target.checked)} />{t("settingsPage.bundle.dashboardsCount", { count: preview.dashboards.length })}</label>}
         {preview.snippets.length > 0 && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickSnippets} onChange={(e) => setPickSnippets(e.target.checked)} />{t("settingsPage.bundle.snippetsCount", { count: preview.snippets.length })}</label>}
         {preview.global_rules.length > 0 && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickRules} onChange={(e) => setPickRules(e.target.checked)} />{t("settingsPage.bundle.rulesCount", { count: preview.global_rules.length })}</label>}
         {Object.keys(preview.tag_colors).length > 0 && <label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={pickColors} onChange={(e) => setPickColors(e.target.checked)} />{t("settingsPage.bundle.colorsCount", { count: Object.keys(preview.tag_colors).length })}</label>}
         {preview.environments.length > 0 && <span className="text-fg-3">{t("settingsPage.bundle.envsCount", { count: preview.environments.length })}</span>}
       </div>
+      {artifactCount > 0 && <Banner tone="warn" compact role="alert"><Icon name="alert" />{t("settingsPage.bundle.dashboardsArtifacts", { count: artifactCount })}</Banner>}
       <div className="flex justify-end gap-2">
         <Button size="sm" disabled={busy} onClick={() => setPreview(null)}>{t("common.cancel")}</Button>
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void applyImport()}>{t("settingsPage.bundle.importAction")}</Button>

@@ -8,6 +8,10 @@ export type WidgetRunResult = { widget_id: string,
  */
 environments: Array<WidgetEnvironment>, 
 /**
+ * Ids of the dashboard parameters the widget uses: only these changing needs a re-run.
+ */
+params?: Array<string>, 
+/**
  * Environments that failed while others answered, as "name: error".
  */
 warnings?: Array<string>, data?: WidgetRunData, error?: string, duration_ms: number, at: string, };

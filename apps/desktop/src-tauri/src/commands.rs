@@ -137,12 +137,20 @@ pub async fn environment_open_url(
 /// Open a web link from dashboard content in the system browser; only plain http(s) URLs pass.
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), AppError> {
-    let lower = url.to_ascii_lowercase();
-    let web = lower.starts_with("https://") || lower.starts_with("http://");
-    if !web || url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if !external_url_ok(&url) {
         return Err(AppError::new("app.invalid_input"));
     }
     xdg_open(&url)
+}
+/// A plain http(s) URL with a host part, short, without spaces or control characters.
+fn external_url_ok(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty())
+        && url.len() <= 2048
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 /// Keeps an artifact document for its frame; the frame loads it from the `odx-artifact:` scheme.
 #[tauri::command]
@@ -394,17 +402,7 @@ pub async fn dashboard_save(
 pub async fn dashboard_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
     core.delete_dashboard(&id).await.map_err(AppError::from)
 }
-#[tauri::command]
-pub async fn dashboard_run(
-    id: String,
-    params: Option<std::collections::BTreeMap<String, serde_json::Value>>,
-    core: State<'_, Arc<Core>>,
-) -> Result<odx_core::DashboardRunResult, AppError> {
-    core.run_dashboard(&id, &params.unwrap_or_default())
-        .await
-        .map_err(AppError::from)
-}
-/// Versions of a dashboard an agent replaced, newest first.
+/// Replaced versions of a dashboard (desktop and agent edits), newest first.
 #[tauri::command]
 pub async fn dashboard_revisions(
     id: String,
@@ -447,14 +445,50 @@ pub async fn dashboard_artifact_query(
         .await
         .map_err(AppError::from)
 }
+/// Runs one widget; `offset` pages a table (load more).
 #[tauri::command]
 pub async fn dashboard_run_widget(
     id: String,
     widget_id: String,
     params: Option<std::collections::BTreeMap<String, serde_json::Value>>,
+    offset: Option<u32>,
     core: State<'_, Arc<Core>>,
 ) -> Result<odx_core::WidgetRunResult, AppError> {
-    core.run_dashboard_widget(&id, &widget_id, &params.unwrap_or_default())
+    core.run_dashboard_widget(
+        &id,
+        &widget_id,
+        &params.unwrap_or_default(),
+        offset.unwrap_or(0),
+    )
+    .await
+    .map_err(AppError::from)
+}
+/// Deleted dashboards that can still be restored (the last version of each), newest first.
+#[tauri::command]
+pub async fn dashboards_deleted(
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::DashboardRevision>, AppError> {
+    core.deleted_dashboards().await.map_err(AppError::from)
+}
+/// Models of an environment matching `query`, for the widget editor (read-only).
+#[tauri::command]
+pub async fn dashboard_models(
+    environment_id: String,
+    query: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::ModelInfo>, AppError> {
+    core.dashboard_models(&environment_id, &query)
+        .await
+        .map_err(AppError::from)
+}
+/// Fields of a model on an environment, for the widget editor (read-only).
+#[tauri::command]
+pub async fn dashboard_fields(
+    environment_id: String,
+    model: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::FieldInfo>, AppError> {
+    core.dashboard_fields(&environment_id, &model)
         .await
         .map_err(AppError::from)
 }
@@ -782,6 +816,28 @@ pub fn desktop_ready(app: tauri::AppHandle) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_web_urls_open_externally() {
+        for ok in ["https://example.com/a?b=1", "HTTP://example.com"] {
+            assert!(external_url_ok(ok), "{ok}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(2048));
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "odx-artifact://localhost/doc-1",
+            "https://",
+            " https://example.com",
+            "https://example.com/a b",
+            "https://example.com/\n",
+            "https://example.com/\u{7}",
+            "mailto:a@example.com",
+            long.as_str(),
+        ] {
+            assert!(!external_url_ok(bad), "{bad}");
+        }
+    }
 
     fn call(confirmed: bool, client_id: Option<&str>) -> odx_core::ShellCall {
         serde_json::from_value(serde_json::json!({

@@ -208,26 +208,51 @@ fn num(v: &Value) -> f64 {
     }
 }
 
-fn truthy(v: &Value) -> bool {
+/// Whether a value counts as true; a dataset (an object with `total_count`) by its count.
+pub(super) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
         Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
         Value::String(s) => !s.is_empty(),
         Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
+        Value::Object(o) => o.get("total_count").map_or(!o.is_empty(), truthy),
     }
 }
 
-fn text(v: &Value) -> String {
+/// A number as text: whole numbers without decimals, others to at most `decimals` places.
+pub(super) fn format_number(f: f64, decimals: Option<usize>) -> String {
+    if f.fract() == 0.0 && f.abs() < 1e15 {
+        return format!("{}", f as i64);
+    }
+    let Some(d) = decimals else {
+        return f.to_string();
+    };
+    let s = format!("{f:.d$}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_owned() }
+}
+
+/// A value as text; a list joins its items.
+pub(super) fn text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
-            _ => n.to_string(),
-        },
+        Value::Number(n) => n
+            .as_f64()
+            .map_or_else(|| n.to_string(), |f| format_number(f, None)),
+        Value::Array(items) => items.iter().map(text).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
+    }
+}
+
+/// A value as a number for `==`: strings only when they read as one; null and others never.
+fn strict_num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
     }
 }
 
@@ -293,7 +318,9 @@ fn eval(node: &Node, row: &Map<String, Value>, today: NaiveDate) -> Value {
                 "||" => json!(truthy(&a) || truthy(&b)),
                 "==" | "!=" => {
                     let same = if a.is_number() || b.is_number() {
-                        num(&a) == num(&b)
+                        strict_num(&a)
+                            .zip(strict_num(&b))
+                            .is_some_and(|(x, y)| x == y)
                     } else {
                         text(&a) == text(&b)
                     };
@@ -380,10 +407,23 @@ mod tests {
         assert_eq!(eval("planned - spent"), json!(-10.0));
         assert_eq!(eval("round(pct(spent, planned), 1)"), json!(125.0));
         assert_eq!(eval("if(spent > planned, 'danger', 'ok')"), json!("danger"));
-        assert_eq!(eval("concat(user_id, ' #', user_id.id)"), json!("User A #7"));
+        assert_eq!(
+            eval("concat(user_id, ' #', user_id.id)"),
+            json!("User A #7")
+        );
         assert_eq!(eval("days_since(date)"), json!(2));
         assert_eq!(eval("!done && pct(0, 0) == 0"), json!(true));
         assert_eq!(eval("missing + 1"), json!(1.0));
+        assert_eq!(eval("'abc' == 0"), json!(false));
+        assert_eq!(eval("missing == 0"), json!(false));
+        assert_eq!(eval("missing != 0"), json!(true));
+        assert_eq!(eval("'2' == 2"), json!(true));
+        assert_eq!(
+            eval("done == 0"),
+            json!(false),
+            "an unset value is not zero"
+        );
+        assert_eq!(eval("planned == 40"), json!(true));
         assert!(Expr::parse("system('x')").is_err());
         assert!(Expr::parse("1 +").is_err());
         assert!(Expr::parse(&"(".repeat(40)).is_err());

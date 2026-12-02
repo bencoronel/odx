@@ -2,5 +2,14 @@
 import type { ChartPoint } from "./ChartPoint";
 import type { KpiValue } from "./KpiValue";
 import type { PivotRow } from "./PivotRow";
+import type { TableColumn } from "./TableColumn";
 
-export type WidgetRunData = { "kind": "kpi", values: Array<KpiValue>, } | { "kind": "table", rows: Array<Record<string, unknown>>, total_count: number, } | { "kind": "chart", points: Array<ChartPoint>, total_count: number, } | { "kind": "markdown", content: string, } | { "kind": "pivot", columns: Array<string>, rows: Array<PivotRow>, column_totals: Array<number>, total: number, } | { "kind": "text", content: string, } | { "kind": "artifact", datasets: Record<string, unknown>, html: string, };
+export type WidgetRunData = { "kind": "kpi", values: Array<KpiValue>, } | { "kind": "table", rows: Array<Record<string, unknown>>, total_count: number, 
+/**
+ * Headers and types of the spec's `fields`, in order; empty when the fields could not be read.
+ */
+columns?: Array<TableColumn>, 
+/**
+ * With `totals`, on the first page: field → sum over all matching records (of every environment).
+ */
+totals?: { [key in string]: number }, } | { "kind": "chart", points: Array<ChartPoint>, total_count: number, } | { "kind": "markdown", content: string, } | { "kind": "pivot", columns: Array<string>, rows: Array<PivotRow>, column_totals: Array<number>, total: number, } | { "kind": "text", content: string, } | { "kind": "artifact", datasets: Record<string, unknown>, html: string, };

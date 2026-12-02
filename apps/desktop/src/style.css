@@ -176,6 +176,9 @@ code, pre, .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3px solid transparent; border-radius: 10px; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+/* Custom scrollbars drop the native corner and resize grip, which then paint white in the dark theme. */
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-resizer { background: linear-gradient(135deg, transparent 0 55%, var(--border-strong) 55% 62%, transparent 62% 72%, var(--border-strong) 72% 79%, transparent 79%); }
 /* Form controls; checkbox and radio draw their mark with ::after. */
 input:not([type="checkbox"], [type="radio"]), textarea {
   width: 100%; height: 28px; padding: 0 9px;
@@ -222,6 +225,31 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 .tooltip.start { left: 0; --tip-x: 0; }
 .tooltip.end { left: auto; right: 0; --tip-x: 0; }
 :is(:hover, :focus-visible) > .tooltip:not(.floating) { opacity: 1; visibility: visible; transform: translate(var(--tip-x), 0); transition-delay: .35s; }
+
+/* Markdown rendered in dashboards (markdown and text widgets); generated markup has no classes of its own. */
+.prose-odx { overflow-wrap: anywhere; }
+.prose-odx :where(h1, h2, h3, h4, h5, h6) { margin: .9em 0 .3em; color: var(--text); font-weight: 600; letter-spacing: -.01em; text-transform: none; }
+.prose-odx :where(h1) { font-size: var(--text-xl); }
+.prose-odx :where(h2) { font-size: var(--text-lg); }
+.prose-odx :where(h3, h4, h5, h6) { font-size: var(--text-base); }
+.prose-odx > :first-child { margin-top: 0; }
+.prose-odx :where(p, ul, ol, blockquote, pre, table) { margin: 0 0 .6em; }
+.prose-odx :where(ul, ol) { padding-left: 1.4em; }
+.prose-odx :where(ul) { list-style: disc; }
+.prose-odx :where(ol) { list-style: decimal; }
+.prose-odx :where(li + li) { margin-top: .2em; }
+.prose-odx :where(li > ul, li > ol) { margin: .2em 0 0; }
+.prose-odx :where(a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.prose-odx :where(strong) { color: var(--text); font-weight: 600; }
+.prose-odx :where(blockquote) { padding: 2px 0 2px 10px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
+.prose-odx :where(code) { padding: 1px 4px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: .92em; }
+.prose-odx :where(pre) { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); overflow: auto; }
+.prose-odx :where(pre code) { padding: 0; background: none; }
+.prose-odx :where(hr) { margin: .8em 0; border: 0; border-top: 1px solid var(--border); }
+.prose-odx :where(table) { border-collapse: collapse; font-size: var(--text-sm); }
+.prose-odx :where(th, td) { padding: 4px 8px; border: 1px solid var(--border); text-align: left; }
+.prose-odx :where(th) { background: var(--surface-2); color: var(--text-2); font-weight: 600; }
+.prose-odx :where(img) { max-width: 100%; }
 
 /* Terminal tables and highlighting: sticky cells, selection states and ::highlight, too many state chains for utilities. */
 /* Pinned cells need an opaque background so scrolled cells pass beneath them. */

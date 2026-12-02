@@ -149,7 +149,10 @@ export const listEmpty = "grid justify-items-center gap-1 px-4 py-7 text-fg-3 te
 export const listEmptyIcon = "grid place-items-center size-9 mb-1.5 rounded-[10px] bg-surface-2 text-fg-3 [&_.icon]:size-4";
 /** Hidden tooltips near the edge must not add a horizontal scrollbar. */
 export const detailPane = "detail-pane min-w-0 overflow-x-hidden overflow-y-auto";
-export const detail = "detail @container grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0 max-w-[760px] px-5 pt-4 pb-6 has-[.headers-table]:pb-[104px]";
+const detailBase = "detail @container grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0 px-5 pt-4 pb-6 has-[.headers-table]:pb-[104px]";
+export const detail = `${detailBase} max-w-[760px]`;
+/** A detail pane that uses the whole width (dashboards). */
+export const detailWide = detailBase;
 export const detailHeader = "detail-header flex flex-wrap items-center gap-x-3 gap-y-2 pb-1";
 
 export const filterBadge = "absolute -top-[5px] -right-[5px] grid place-items-center min-w-3.5 h-3.5 px-[3px] rounded-[7px] bg-accent text-accent-fg text-3xs font-semibold";

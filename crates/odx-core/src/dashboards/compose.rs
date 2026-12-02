@@ -1,8 +1,8 @@
 //! What native widgets add over a plain run: parameters bound into domains, KPI comparisons,
 //! computed table columns, pivots, text templates and the options of record parameters.
 use super::{
-    ArtifactDataset, DashboardWidget, ParamKind, ParamOption, PivotRow, WidgetEnvironment,
-    WidgetRunData, WidgetRunResult, WidgetSpec,
+    ArtifactDataset, DashboardWidget, KpiAggregate, KpiValue, ParamKind, ParamOption, PivotRow,
+    WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
     expr::Expr,
     params::ParamContext,
     run::{RunOutcome, aggregate_spec, extract_group_label, extract_number, group_key, read_call},
@@ -49,6 +49,8 @@ pub(super) fn with_columns(spec: &WidgetSpec, outcome: RunOutcome) -> RunOutcome
         WidgetRunData::Table {
             mut rows,
             total_count,
+            columns: headers,
+            totals,
         },
         ms,
     ) = outcome?
@@ -76,18 +78,53 @@ pub(super) fn with_columns(spec: &WidgetSpec, outcome: RunOutcome) -> RunOutcome
             }
         }
     }
-    Ok((WidgetRunData::Table { rows, total_count }, ms))
+    Ok((
+        WidgetRunData::Table {
+            rows,
+            total_count,
+            columns: headers,
+            totals,
+        },
+        ms,
+    ))
 }
 
-type Cell = (String, Value, String, f64);
-/// A pivot row while it fills: label, group key and (column, value) cells.
-type Filling = (String, Value, Vec<(usize, f64)>);
+/// Each value's `target` (a number, or an expression over `value`, `previous` and `count`) and progress.
+fn apply_target(target: &Value, values: &mut [KpiValue]) {
+    let expr = target.as_str().and_then(|s| Expr::parse(s).ok());
+    // A goal set from the period before has none when there is no period before (null reads as 0).
+    let needs_previous = target.as_str().is_some_and(|s| s.contains("previous"));
+    let today = chrono::Local::now().date_naive();
+    for v in values {
+        let goal = match (target.as_f64(), &expr) {
+            (Some(n), _) => Some(n),
+            (None, Some(_)) if needs_previous && v.previous.is_none() => None,
+            (None, Some(e)) => {
+                let mut row = Map::new();
+                row.insert("value".into(), json!(v.value));
+                row.insert("count".into(), json!(v.count));
+                row.insert("previous".into(), json!(v.previous));
+                e.eval(&row, today).as_f64()
+            }
+            (None, None) => None,
+        }
+        .filter(|g| g.is_finite());
+        v.target = goal;
+        v.progress = goal.filter(|g| *g != 0.0).map(|g| v.value / g);
+    }
+}
 
-/// A pivot from (row label, row key, column label, value) cells; the first `limit` rows stay.
-fn build_pivot(cells: Vec<Cell>, limit: usize) -> WidgetRunData {
+/// A pivot cell: row label, row key, column label, value and the records behind it.
+type Cell = (String, Value, String, f64, u64);
+/// A pivot row while it fills: label, group key and (column, value, count) cells.
+type Filling = (String, Value, Vec<(usize, f64, u64)>);
+
+/// A pivot from cells; rows are told apart by label and key, the first `limit` stay. With `avg`
+/// values are averages: cells and totals weigh them by their records instead of adding them.
+fn build_pivot(cells: Vec<Cell>, limit: usize, avg: bool) -> WidgetRunData {
     let mut columns: Vec<String> = Vec::new();
     let mut rows: Vec<Filling> = Vec::new();
-    for (label, key, column, value) in cells {
+    for (label, key, column, value, count) in cells {
         let c = match columns.iter().position(|x| *x == column) {
             Some(c) => c,
             None => {
@@ -95,35 +132,49 @@ fn build_pivot(cells: Vec<Cell>, limit: usize) -> WidgetRunData {
                 columns.len() - 1
             }
         };
-        if let Some(row) = rows.iter_mut().find(|r| r.0 == label) {
-            row.2.push((c, value));
+        if let Some(row) = rows.iter_mut().find(|r| r.0 == label && r.1 == key) {
+            row.2.push((c, value, count));
         } else if rows.len() < limit {
-            rows.push((label, key, vec![(c, value)]));
+            rows.push((label, key, vec![(c, value, count)]));
         }
     }
-    let mut column_totals = vec![0.0; columns.len()];
+    // (sum, records) per cell; an average adds value × records.
+    let add = |acc: &mut (f64, u64), v: f64, n: u64| {
+        acc.0 += if avg { v * n as f64 } else { v };
+        acc.1 += n;
+    };
+    let value = |(sum, n): (f64, u64)| match (avg, n) {
+        (false, _) => sum,
+        (true, 0) => 0.0,
+        (true, n) => sum / n as f64,
+    };
+    let mut column_acc = vec![(0.0, 0u64); columns.len()];
+    let mut total_acc = (0.0, 0u64);
     let rows: Vec<PivotRow> = rows
         .into_iter()
         .map(|(label, key, values)| {
-            let mut cells = vec![0.0; columns.len()];
-            for (c, v) in values {
-                cells[c] += v;
-                column_totals[c] += v;
+            let mut acc = vec![(0.0, 0u64); columns.len()];
+            let mut row_acc = (0.0, 0u64);
+            for (c, v, n) in values {
+                add(&mut acc[c], v, n);
+                add(&mut column_acc[c], v, n);
+                add(&mut row_acc, v, n);
+                add(&mut total_acc, v, n);
             }
             PivotRow {
                 label,
                 key,
-                total: cells.iter().sum(),
-                cells,
+                total: value(row_acc),
+                cells: acc.iter().map(|a| value(*a)).collect(),
+                counts: acc.iter().map(|a| a.1).collect(),
             }
         })
         .collect();
-    let total = column_totals.iter().sum();
     WidgetRunData::Pivot {
         columns,
         rows,
-        column_totals,
-        total,
+        column_totals: column_acc.into_iter().map(value).collect(),
+        total: value(total_acc),
     }
 }
 
@@ -135,7 +186,10 @@ pub(super) fn merge_pivots(
     runs: Vec<RunOutcome>,
 ) -> (RunOutcome, Vec<String>) {
     let WidgetSpec::Pivot {
-        columns: by, limit, ..
+        columns: by,
+        limit,
+        measure,
+        ..
     } = spec
     else {
         return (Err("unexpected pivot".into()), Vec::new());
@@ -159,7 +213,8 @@ pub(super) fn merge_pivots(
                             }
                             (false, _) => (row.label.clone(), columns[c].clone()),
                         };
-                        cells.push((label, row.key.clone(), column, *value));
+                        let count = row.counts.get(c).copied().unwrap_or(0);
+                        cells.push((label, row.key.clone(), column, *value, count));
                     }
                 }
             }
@@ -177,40 +232,61 @@ pub(super) fn merge_pivots(
         } else {
             1
         };
-    (Ok((build_pivot(cells, limit), duration_ms)), warnings)
+    let avg = matches!(measure, KpiAggregate::Avg { .. });
+    (Ok((build_pivot(cells, limit, avg), duration_ms)), warnings)
 }
 
 impl Core {
-    /// Runs a widget with the parameters bound; a KPI with `compare_param` also runs for the month before.
+    /// Runs a widget with the parameters bound; a KPI with `compare_param` also runs, at the same
+    /// time, for the period before.
     pub(crate) async fn execute_bound(
         &self,
         widget: &DashboardWidget,
         envs: &[WidgetEnvironment],
         ctx: &ParamContext,
+        offset: u32,
     ) -> WidgetRunResult {
-        let mut res = self
-            .execute_widget(&bind_widget(widget, ctx), envs, ctx)
-            .await;
+        let before = match &widget.spec {
+            WidgetSpec::Kpi {
+                compare_param: Some(param),
+                ..
+            } => ctx.previous(param),
+            _ => None,
+        };
+        let bound = bind_widget(widget, ctx);
+        let current = self.execute_widget(&bound, envs, ctx, offset);
+        let mut res = match &before {
+            None => current.await,
+            Some(before) => {
+                // The period before needs only its values.
+                let mut plain = bind_widget(widget, before);
+                if let WidgetSpec::Kpi { sparkline, .. } = &mut plain.spec {
+                    *sparkline = None;
+                }
+                let (mut res, prev) =
+                    tokio::join!(current, self.execute_widget(&plain, envs, before, 0));
+                if let (
+                    Some(WidgetRunData::Kpi { values }),
+                    Some(WidgetRunData::Kpi { values: old }),
+                ) = (res.data.as_mut(), prev.data)
+                {
+                    for v in values {
+                        v.previous = old
+                            .iter()
+                            .find(|o| o.environment == v.environment)
+                            .map(|o| o.value);
+                    }
+                }
+                res
+            }
+        };
         if let WidgetSpec::Kpi {
-            compare_param: Some(param),
+            target: Some(target),
             ..
         } = &widget.spec
-            && let Some(before) = ctx.shifted(param, -1)
-            && matches!(res.data, Some(WidgetRunData::Kpi { .. }))
+            && let Some(WidgetRunData::Kpi { values }) = res.data.as_mut()
         {
-            let prev = self
-                .execute_widget(&bind_widget(widget, &before), envs, &before)
-                .await;
-            if let (Some(WidgetRunData::Kpi { values }), Some(WidgetRunData::Kpi { values: old })) =
-                (res.data.as_mut(), prev.data)
-            {
-                for v in values {
-                    v.previous = old
-                        .iter()
-                        .find(|o| o.environment == v.environment)
-                        .map(|o| o.value);
-                }
-            }
+            apply_target(target, values);
         }
         res
     }
@@ -264,8 +340,9 @@ impl Core {
             .flatten()
             .filter_map(Value::as_object)
             .map(|obj| {
+                let count = obj.get("__count").and_then(Value::as_u64).unwrap_or(0);
                 let value = match &agg {
-                    None => obj.get("__count").and_then(Value::as_f64).unwrap_or(0.0),
+                    None => count as f64,
                     Some((_, field)) => extract_number(obj, field),
                 };
                 let column = if columns.is_empty() {
@@ -278,10 +355,12 @@ impl Core {
                     group_key(obj.get(rows)),
                     column,
                     value,
+                    count,
                 )
             })
             .collect();
-        Ok((build_pivot(cells, limit as usize), res.upstream_ms))
+        let avg = matches!(measure, KpiAggregate::Avg { .. });
+        Ok((build_pivot(cells, limit as usize, avg), res.upstream_ms))
     }
 
     pub(super) async fn run_text(
@@ -364,19 +443,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kpi_targets_take_numbers_or_expressions() {
+        let kpi = |value: f64, previous: Option<f64>| KpiValue {
+            value,
+            previous,
+            ..KpiValue::default()
+        };
+        let mut values = vec![kpi(50.0, Some(100.0)), kpi(5.0, None)];
+        apply_target(&json!("previous * 1.1"), &mut values);
+        assert!((values[0].target.unwrap() - 110.0).abs() < 1e-9);
+        assert!((values[0].progress.unwrap() - 50.0 / 110.0).abs() < 1e-9);
+        assert_eq!(values[1].target, None, "no previous: no goal");
+        apply_target(&json!(0), &mut values);
+        assert_eq!((values[1].target, values[1].progress), (Some(0.0), None));
+        apply_target(&json!(20), &mut values);
+        assert_eq!(values[1].progress, Some(0.25));
+    }
+
+    #[test]
     fn pivots_fill_missing_cells_and_total() {
         let cells = vec![
-            ("User A".into(), json!(7), "Done".into(), 2.0),
-            ("User A".into(), json!(7), "Open".into(), 1.0),
-            ("User B".into(), json!(9), "Open".into(), 4.0),
-            ("User C".into(), json!(3), "Open".into(), 5.0),
+            ("User A".into(), json!(7), "Done".into(), 2.0, 2),
+            ("User A".into(), json!(7), "Open".into(), 1.0, 1),
+            ("User B".into(), json!(9), "Open".into(), 4.0, 4),
+            ("User C".into(), json!(3), "Open".into(), 5.0, 5),
         ];
         let WidgetRunData::Pivot {
             columns,
             rows,
             column_totals,
             total,
-        } = build_pivot(cells, 2)
+        } = build_pivot(cells, 2, false)
         else {
             panic!()
         };
@@ -386,5 +483,29 @@ mod tests {
         assert_eq!(rows[0].total, 3.0);
         assert_eq!(column_totals, [2.0, 5.0]);
         assert_eq!(total, 7.0);
+    }
+
+    #[test]
+    fn pivot_averages_weigh_by_records_and_rows_keep_their_keys() {
+        // Two different users share a name; averages of 10 over 1 record and 40 over 3.
+        let cells = vec![
+            ("Ana".into(), json!(1), "Open".into(), 10.0, 1),
+            ("Ana".into(), json!(2), "Open".into(), 40.0, 3),
+            ("Ana".into(), json!(2), "Done".into(), 0.0, 0),
+        ];
+        let WidgetRunData::Pivot {
+            rows,
+            column_totals,
+            total,
+            ..
+        } = build_pivot(cells, 10, true)
+        else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 2, "same label, different key: two rows");
+        assert_eq!(rows[1].cells, [40.0, 0.0]);
+        assert_eq!(rows[1].total, 40.0);
+        assert_eq!(column_totals, [32.5, 0.0]);
+        assert_eq!(total, 32.5);
     }
 }

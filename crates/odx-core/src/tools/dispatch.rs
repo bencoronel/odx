@@ -116,7 +116,7 @@ impl Core {
             "dashboard_save" => self.tool_dashboard_save(&client, arguments).await,
             "dashboard_patch_widget" => self.tool_dashboard_patch_widget(&client, arguments).await,
             "dashboard_run" => self.tool_dashboard_run(&client, arguments).await,
-            "dashboard_delete" => self.tool_dashboard_delete(arguments).await,
+            "dashboard_delete" => self.tool_dashboard_delete(&client, arguments).await,
             "approval_status" => self.tool_approval_status(&client, arguments).await,
             "onchange" => self.tool_onchange(&client, arguments).await,
             _ => Err(ToolError::invalid(format!("unknown tool: {name}"))),

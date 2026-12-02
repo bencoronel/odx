@@ -48,3 +48,25 @@ it("exports a team bundle with zero users or API keys", async () => {
   expect(parsed.views).toHaveLength(1);
   expect(parsed.tag_colors).toEqual({ erp: "#14b8a6" });
 });
+
+it("exports dashboards without local environment ids and previews their artifacts on import", async () => {
+  vi.mocked(ipc.dashboards).mockResolvedValue([{
+    id: "d1", name: "Ops", description: "", tags: [], pages: [], created_at: "", updated_at: "",
+    params: [{ id: "who", label: "Who", kind: "record", model: "res.users", environment_id: "e1", domain: [], multiple: false }],
+    widgets: [{
+      id: "a", title: "A", description: "", col_span: 12, environment_ids: ["e1"],
+      spec: { kind: "artifact", html: "<b>x</b>", height: 200, datasets: [{ name: "p", kind: "search_count", model: "res.partner", domain: [], fields: [], groupby: [], limit: 1, environment_id: "e1" }] },
+    }],
+  }]);
+  render(<TeamBundlePanel />);
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  await waitFor(() => expect(ipc.shellExport).toHaveBeenCalledOnce());
+  const rawJson = vi.mocked(ipc.shellExport).mock.calls[0][1];
+  expect(rawJson).not.toContain("e1");
+
+  const file = new File([rawJson], "bundle.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: () => Promise.resolve(rawJson) });
+  fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
+  expect(await screen.findByLabelText("1 dashboards")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("1 widgets run custom code");
+});

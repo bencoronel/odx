@@ -4,4 +4,8 @@ import type { DashboardParam } from "./DashboardParam";
 import type { DashboardWidget } from "./DashboardWidget";
 import type { ViewScheduleDraft } from "./ViewScheduleDraft";
 
-export type DashboardDraft = { id?: string | null, name: string, description: string, tags: Array<string>, pages: Array<DashboardPage>, params: Array<DashboardParam>, widgets: Array<DashboardWidget>, schedule?: ViewScheduleDraft | null, monitor_widget_id?: string | null, };
+export type DashboardDraft = { id?: string | null, name: string, description: string, tags: Array<string>, pages: Array<DashboardPage>, params: Array<DashboardParam>, widgets: Array<DashboardWidget>, schedule?: ViewScheduleDraft | null, monitor_widget_id?: string | null, 
+/**
+ * The `updated_at` the editor loaded; a save is refused when the stored dashboard has moved on.
+ */
+expected_updated_at?: string | null, };

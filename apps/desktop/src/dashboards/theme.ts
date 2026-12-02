@@ -10,8 +10,23 @@ export const THEME_TOKENS = [
   "ok", "warn", "danger", "info",
 ] as const;
 
-/** Series colours; artifacts get them as --chart-1..--chart-8. */
-export const CHART_PALETTE = ["#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316", "#84cc16"];
+// Hue offsets from the accent, ordered so neighbouring series stay far apart.
+const HUE_STEPS = [0, 140, 200, 60, 280, 100, 320, 30];
+
+/** Series colours: the theme accent first, then hues around it at its saturation and lightness, so charts match the theme
+ * in both modes. Artifacts get them as --chart-1..--chart-8. */
+export function chartPalette(accent: string): string[] {
+  const hex = /^#([0-9a-f]{6})$/i.exec(accent.trim())?.[1];
+  const n = hex ? parseInt(hex, 16) : 0x7465ee;
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  const h = d === 0 ? 0 : max === r ? (((g - b) / d + 6) % 6) * 60 : max === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+  return HUE_STEPS.map((step) => `hsl(${Math.round((h + step) % 360)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`);
+}
 
 const SAFE_VALUE = /^[#\w\s(),.%-]+$/;
 
@@ -35,7 +50,7 @@ export function readThemeTokens(): Record<string, string> {
     const value = style.getPropertyValue(`--${name}`).trim();
     if (value && SAFE_VALUE.test(value)) out[name] = value;
   }
-  CHART_PALETTE.forEach((color, i) => { out[`chart-${i + 1}`] = color; });
+  chartPalette(out.accent ?? "").forEach((color, i) => { out[`chart-${i + 1}`] = color; });
   return out;
 }
 
