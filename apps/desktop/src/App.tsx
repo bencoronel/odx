@@ -1,9 +1,10 @@
 import { forgetHealth } from "./HealthChip";
-import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type Client, type Dashboard, type Environment, type Pending, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type Client, type Dashboard, type Environment, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { applyTheme, resolveTheme, type SavedTheme } from "./themes";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { flushShellSessions } from "./shellFlush";
 import CommandPalette from "./CommandPalette";
@@ -14,9 +15,12 @@ import { CallDetails } from "./ApprovalDetails";
 import { PageLoadBoundary } from "./PageLoadBoundary";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
-import { Icon } from "./Icon";
+import { Icon, isIconName } from "./Icon";
+import type { PluginContext, ToolResult } from "./PluginPage";
+import { PluginRecordActions, setPendingApprovals, type PluginRecordAction } from "./pluginHost";
+import { recordIds } from "./ApprovalDetails";
 import { Banner, Button, Chip, IconButton, Props, appWindow, banner, field, method, methodTone } from "./ui";
-import Sidebar, { PAGE_ORDER, pages, type Page } from "./Sidebar";
+import Sidebar, { PAGE_ORDER, pages, pluginPage, type Page } from "./Sidebar";
 import ServiceStatusBar from "./ServiceStatus";
 import DesktopNotices from "./DesktopNotices";
 import { useTranslation } from "react-i18next";
@@ -42,8 +46,13 @@ const McpLocalPage = lazyPage(() => import("./McpLocalPage"));
 const ActivityPage = lazyPage(() => import("./ActivityPage"));
 const ShellPage = lazyPage(() => import("./ShellPage"));
 const ViewsPage = lazyPage(() => import("./ViewsPage"));
+const PluginPage = lazyPage(() => import("./PluginPage"));
+/** A built-in page, or a turned-on plugin's. */
+type AppPage = Page | ReturnType<typeof pluginPage>;
 // Not Views: its chunk (dashboards) is the biggest, and most sessions never open it.
 const lazyPages = [SettingsPage, ApprovalsPage, McpLocalPage, ActivityPage, ShellPage];
+
+const BACKGROUND: PluginContext = { background: true };
 
 /** Keep the previous value when a refresh brings nothing new, so unchanged data re-renders nothing. */
 const keep = <T,>(shown: T, next: T) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next;
@@ -71,16 +80,20 @@ export default function App() {
     query.addEventListener("change", change);
     return () => query.removeEventListener("change", change);
   }, []);
-  const shown = theme === "system" ? systemLight ? "light" : "dark" : theme;
+  // Saved themes and plugins live in the vault: null until it answers (the theme then comes from the last one applied).
+  const [savedThemes, setSavedThemes] = useState<SavedTheme[] | null>(null);
+  const [plugins, setPlugins] = useState<Plugin[] | null>(null);
+  const active = resolveTheme(theme, savedThemes, systemLight);
+  const shown = active.base;
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState<ErrorState>("");
   const [envs, setEnvs] = useState<Environment[]>([]);
-  const [page, setPage] = useState<Page>(initialPage);
+  const [page, setPage] = useState<AppPage>(initialPage);
   const [shellVisited, setShellVisited] = useState(() => initialPage() === "shell" || hasWindowState("shell.tabs"));
 
   useEffect(() => { if (page === "shell") setShellVisited(true); }, [page]);
   // Pages stay mounted once visited (hidden when inactive) so their data, scroll and filters survive a switch.
-  const visited = useRef(new Set<Page>());
+  const visited = useRef(new Set<AppPage>());
   // Locking unmounts the pages, so the next unlock starts from the page on screen only.
   if (status === "unlocked") visited.current.add(page); else visited.current.clear();
   // Download and parse the page chunks when idle, so a first visit does not wait for them.
@@ -116,6 +129,7 @@ export default function App() {
   const [viewAlerts, setViewAlerts] = useState(0);
   // Loaded once per views-changed and handed to the Views page, which would otherwise fetch the same list.
   const [dashboardList, setDashboardList] = useState<Dashboard[] | null>(null);
+  const [dashboardFocus, setDashboardFocus] = useState<string | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [services, setServices] = useState<ServiceStatus | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -150,11 +164,46 @@ export default function App() {
   }, [i18n.resolvedLanguage, t]);
 
   // Keep the native OS window title aligned with the active workspace page.
+  const enabledPlugins = useMemo(() => (plugins ?? []).filter((plugin) => plugin.enabled), [plugins]);
+  const pagePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("page")), [enabledPlugins]);
+  const envPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment")), [enabledPlugins]);
+  const tabPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment_tab")), [enabledPlugins]);
+  const approvalPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("approval")), [enabledPlugins]);
+  const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
+  useEffect(() => setPendingApprovals(pending), [pending]);
+  const enabledRef = useRef(enabledPlugins);
+  enabledRef.current = enabledPlugins;
+  // Plugin tools run hidden, one frame per run, for a Terminal command or an agent's plugin_run.
+  const [toolRuns, setToolRuns] = useState<{ run: number; plugin: Plugin; name: string; input: unknown }[]>([]);
+  const toolSeq = useRef(0);
+  const toolDone = useRef(new Map<number, (result: ToolResult) => void>());
+  const finishTool = useCallback((run: number, result: ToolResult) => {
+    const done = toolDone.current.get(run);
+    toolDone.current.delete(run);
+    done?.(result);
+    setToolRuns((current) => current.filter((item) => item.run !== run));
+  }, []);
+  const startTool = useCallback((pluginId: string, name: string, input: unknown, done: (result: ToolResult) => void) => {
+    const plugin = enabledRef.current.find((item) => item.id === pluginId && item.tools?.some((tool) => tool.name === name));
+    if (!plugin) return done({ ok: false, error: "the plugin is turned off or has no such tool" });
+    const run = ++toolSeq.current;
+    toolDone.current.set(run, done);
+    setToolRuns((current) => [...current, { run, plugin, name, input }]);
+    setTimeout(() => finishTool(run, { ok: false, error: "the plugin did not answer within 170 s" }), 170_000);
+  }, [finishTool]);
+  // Plugins with a page to open: placed as one, or reached from an action.
+  const pagedPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.actions.length > 0 || plugin.placements.some((place) => place === "page" || place === "environment")), [enabledPlugins]);
+  // What each plugin page was last opened for (an environment, a table action, a command).
+  const [pluginContext, setPluginContext] = useState<Record<string, PluginContext>>({});
+  const pluginId = page.startsWith("plugin:") ? page.slice("plugin:".length) : null;
+  const currentPlugin = pluginId ? enabledPlugins.find((plugin) => plugin.id === pluginId) : undefined;
   useEffect(() => {
-    const pageTitle = status === "unlocked" ? t(pages[page].title) : "";
+    const pageTitle = status !== "unlocked" ? "" : pluginId ? currentPlugin?.name ?? "" : t(pages[page as Page].title);
     const next = pageTitle ? `Odx — ${pageTitle}` : "Odx";
     void Promise.resolve().then(() => getCurrentWindow().setTitle?.(next)).catch(() => undefined);
-  }, [page, status, i18n.resolvedLanguage, t]);
+  }, [page, status, i18n.resolvedLanguage, t, pluginId, currentPlugin?.name]);
+  // A plugin turned off or deleted takes its page with it.
+  useEffect(() => { if (pluginId && plugins !== null && !currentPlugin) setPage("environments"); }, [pluginId, plugins, currentPlugin]);
 
   // A clicked approval notification opens that request, also when it recreated the window.
   useEffect(() => {
@@ -172,6 +221,7 @@ export default function App() {
   useEffect(() => {
     const apply = (target: string | null | undefined) => {
       if (target && (PAGE_ORDER as readonly string[]).includes(target)) setPage(target as Page);
+      else if (target?.startsWith("plugin:")) setPage(pluginPage(target.slice("plugin:".length)));
     };
     const take = () => void invoke<string | null>("desktop_take_page").then(apply).catch(() => undefined);
     take();
@@ -194,7 +244,11 @@ export default function App() {
   const [agentRequests, setAgentRequests] = useState<AgentRequest[]>([]);
   useEffect(() => {
     if (status !== "unlocked") return;
-    const take = () => void Promise.resolve().then(() => ipc.agentTake()).then((requests) => {
+    const take = () => void Promise.resolve().then(() => ipc.agentTake()).then((all) => {
+      for (const request of all) if (request.kind === "plugintool") {
+        startTool(request.plugin, request.tool, request.input, (result) => void ipc.agentReply(request.id, result.ok ? result.value : undefined, result.ok ? undefined : result.error).catch(() => undefined));
+      }
+      const requests = all.filter((request) => request.kind !== "plugintool");
       if (!requests.length) return;
       setShellVisited(true);
       if (requests.some((request) => request.kind === "show" || request.kind === "table")) setPage("shell");
@@ -223,11 +277,28 @@ export default function App() {
   useWindowLifecycle((error) => setError(normalizeAppError(error)));
   usePreventUnload(status === "loading" || busy || deciding.size > 0 || creatingEnvironment || decision !== null || modeDecision !== null);
 
-  // Before paint, so the first frame already uses the stored theme.
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = shown;
-    document.documentElement.style.colorScheme = shown;
-  }, [shown]);
+  // Before paint, so the first frame already uses the stored theme. Built-in themes are constants; saved ones change with rev.
+  // active is rebuilt each render: its id, rev and base say when it really changed.
+  useLayoutEffect(() => applyTheme(active), [active.id, active.rev, active.base]);
+  const loadExtensions = useStable(() => void Promise.resolve().then(() => Promise.all([ipc.themes(), ipc.plugins()])).then(([themes, list]) => {
+    if (Array.isArray(themes)) setSavedThemes(themes);
+    if (Array.isArray(list)) setPlugins(list);
+  }).catch(() => undefined));
+  useEffect(() => {
+    if (status !== "unlocked") { setPlugins(null); return; }
+    loadExtensions();
+    const stop = listen("extensions-changed", loadExtensions);
+    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
+  }, [status, loadExtensions]);
+  // An agent's theme_apply; the theme may have been saved a moment ago, so the list is read again.
+  useEffect(() => {
+    const stop = listen<string>("theme-apply", (event) => {
+      if (typeof event.payload !== "string") return;
+      setTheme(event.payload);
+      loadExtensions();
+    });
+    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
+  }, [loadExtensions]);
   useEffect(() => { try { localStorage.setItem("odx.theme", theme); } catch { /* Preferencia opcional. */ } }, [theme]);
 
   // Refreshes overlap (poll, actions, deadlines); only the latest may apply, or an old "unlocked" result could undo a lock.
@@ -253,6 +324,7 @@ export default function App() {
       setPaletteOpen(false);
       setCreatingEnvironment(false);
       setModeDecision(null);
+      setDashboardFocus(null);
       // MCP listens while locked and rejects requests until unlock.
       const serviceStatus = await ipc.serviceStatus().catch(() => null);
       if (current !== refreshes.current) return;
@@ -361,6 +433,8 @@ export default function App() {
   const onShellHandled = useCallback(() => setShellTarget(null), []);
   const onSaveAsView = useCallback((draft: SavedViewDraft) => { setViewDraft(draft); setPage("views"); }, []);
   const onDraftConsumed = useCallback(() => setViewDraft(null), []);
+  const onDashboardFocusConsumed = useCallback(() => setDashboardFocus(null), []);
+  const openDashboard = useCallback((id: string) => { setDashboardFocus(id); setPage("views"); }, []);
   const onHeadersSaved = useStable(async () => { envs.forEach((e) => forgetHealth(e.id)); await refresh(); });
   const onConfigureEnvironment = useStable((draft: FormDraft) => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); });
   const changePassword = useStable(async (current: string, next: string) => { setBusy(true); setError(""); try { await ipc.changePassword(current, next); } finally { setBusy(false); } });
@@ -393,22 +467,65 @@ export default function App() {
   const openApprovalInShell: ApprovalProps["openInShell"] = useStable((approval, command) => openShellFor(approval.environment_name, command));
   const openEnvironment = useStable((id: string) => { setEnvironmentFocus(id); setPage("environments"); });
 
-  const pane = (id: Page, node: () => ReactNode) => visited.current.has(id) && <div key={id} className="flex flex-col flex-1 min-h-0 min-w-0" hidden={page !== id}>
+  const openPlugin = useCallback((id: string, context?: PluginContext) => {
+    setPluginContext(({ [id]: _, ...rest }) => context ? { ...rest, [id]: context } : rest);
+    setPage(pluginPage(id));
+  }, []);
+  const openPluginFor = useCallback((id: string, env: Environment) => openPlugin(id, { environment: { id: env.id, name: env.name } }), [openPlugin]);
+  const renderTabPlugin = useCallback((plugin: Plugin, env: Environment) =>
+    <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} /></PageLoadBoundary>, [envs, openShellFor]);
+  const shellActions = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => action.model).map((action): PluginRecordAction => ({
+    key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!,
+    run: ({ environment, model, ids }) => openPlugin(plugin.id, { action: action.id, model, ids, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }),
+  }))), [enabledPlugins, openPlugin]);
+  const paletteCommands = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => !action.model).map((action) => ({
+    id: `${plugin.id}:${action.id}`, label: action.label, keywords: plugin.name, icon: isIconName(plugin.icon) ? plugin.icon : "code" as const,
+    run: () => openPlugin(plugin.id, { action: action.id }),
+  }))), [enabledPlugins, openPlugin]);
+  const pluginCommands = useMemo(() => {
+    const seen = new Set<string>();
+    return enabledPlugins.flatMap((plugin) => (plugin.tools ?? []).filter((tool) => !seen.has(tool.name) && seen.add(tool.name)).map((tool) => ({
+      name: tool.name, description: tool.description || plugin.name,
+      run: (args: string, environment: { id: string; name: string } | null) => new Promise<ToolResult>((resolve) => startTool(plugin.id, tool.name, { args, environment }, resolve)),
+    })));
+  }, [enabledPlugins, startTool]);
+  // Only plugins allowed on the request's environment; the call's arguments only to one that may read that model.
+  const renderApprovalPlugins = useCallback((item: Pending) => approvalPlugins.filter((plugin) => (!plugin.models.length || plugin.models.includes(item.model))
+    && (!plugin.environments?.length || plugin.environments.includes(item.environment_id))).map((plugin) =>
+    <section key={`${plugin.id}:${item.id}`} className="grid gap-1.5" aria-label={plugin.name}>
+      <h3 className="flex items-center gap-1.5 text-fg-3 text-xs font-semibold uppercase tracking-[.06em]"><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{plugin.name}</h3>
+      <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} embedded openShell={openShellFor} context={{
+        approval: { id: item.id, model: item.model, method: item.method, client: item.client_label,
+          ...(plugin.permissions.includes("odoo:read") && plugin.models.includes(item.model) ? { ids: recordIds(item), args: item.args, kwargs: item.kwargs } : {}) },
+        environment: { id: item.environment_id, name: item.environment_name },
+      }} /></PageLoadBoundary>
+    </section>), [approvalPlugins, envs, openShellFor]);
+  const envsRef = useRef(envs);
+  envsRef.current = envs;
+  // A record action clicked in a table window.
+  useEffect(() => {
+    const stop = listen<{ id: string; context: { action: string; model: string; ids: number[]; environment_id?: string | null } }>("desktop-open-plugin", ({ payload }) => {
+      const env = envsRef.current.find((item) => item.id === payload.context.environment_id);
+      openPlugin(payload.id, { action: payload.context.action, model: payload.context.model, ids: payload.context.ids, ...(env ? { environment: { id: env.id, name: env.name } } : {}) });
+    });
+    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
+  }, [openPlugin]);
+  const pane = (id: AppPage, node: () => ReactNode) => visited.current.has(id) && <div key={id} className="flex flex-col flex-1 min-h-0 min-w-0" hidden={page !== id}>
     <PageVisibleProvider value={page === id}><PageLoadBoundary>{node()}</PageLoadBoundary></PageVisibleProvider>
   </div>;
 
   const themeToggle = <IconButton aria-label={shown === "dark" ? t("app.theme.useLight") : t("app.theme.useDark")} data-tip={shown === "dark" ? t("app.theme.light") : t("app.theme.dark")} onClick={() => setTheme(shown === "dark" ? "light" : "dark")}><Icon name={shown === "dark" ? "sun" : "moon"} /></IconButton>;
 
   if (status !== "unlocked") {
-    return <div className={appWindow}><TooltipLayer /><WindowTitleBar>{themeToggle}</WindowTitleBar><DesktopNotices />
+    return <div className={appWindow}><div className="odx-theme-bg" aria-hidden="true" /><TooltipLayer /><WindowTitleBar>{themeToggle}</WindowTitleBar><DesktopNotices />
       <UnlockScreen status={status} busy={busy} error={error} retry={() => void run()} submit={(password) => run(() => status === "absent" ? ipc.create(password) : ipc.unlock(password))} reset={() => run(ipc.reset)} />
       <ServiceStatusBar vault={status} services={services} />
     </div>;
   }
 
 
-  return <div className={appWindow}><TooltipLayer /><WindowTitleBar>{themeToggle}</WindowTitleBar><DesktopNotices /><div className="flex flex-1 min-h-0 overflow-clip">
-    <Sidebar page={page} setPage={setPage} busy={busy} lock={lock} openPalette={() => setPaletteOpen(true)}
+  return <div className={appWindow}><div className="odx-theme-bg" aria-hidden="true" /><TooltipLayer /><WindowTitleBar>{themeToggle}</WindowTitleBar><DesktopNotices /><div className="flex flex-1 min-h-0 overflow-clip">
+    <Sidebar page={page} setPage={setPage} plugins={pagePlugins} openPlugin={openPlugin} busy={busy} lock={lock} openPalette={() => setPaletteOpen(true)}
       counts={{ environments: envs.length, approvals: pending.length, viewAlerts }} />
     <main className="flex-1 min-w-0 min-h-0 flex flex-col" id="main-content" aria-busy={busy}>
       {error && <div className={banner({ tone: "danger", page: true })} role="alert"><Icon name="alert" /><span className="grow">{formatAppError(error)}</span><IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton></div>}
@@ -416,32 +533,42 @@ export default function App() {
         {shellVisited && <PageVisibleProvider value={page === "shell"}><PageLoadBoundary>
           <ShellPage envs={envs} visible={page === "shell"} connectTo={shellTarget?.env} command={shellTarget?.command} onConnectHandled={onShellHandled}
             agentRequests={agentRequests} onAgentHandled={agentHandled}
-            onSaveAsView={onSaveAsView} />
+            onSaveAsView={onSaveAsView} recordActions={shellActions} pluginCommands={pluginCommands} />
         </PageLoadBoundary></PageVisibleProvider>}
       </div>
-      {pane("settings", () => <SettingsPage theme={theme} setTheme={setTheme} busy={busy} pendingCount={pending.length}
+      {pane("settings", () => <SettingsPage theme={theme} setTheme={setTheme} savedThemes={savedThemes} plugins={plugins} reloadExtensions={loadExtensions} busy={busy} pendingCount={pending.length}
         onContextSaved={refreshPage} onHeadersSaved={onHeadersSaved} onConfigureEnvironment={onConfigureEnvironment}
+        onEnvironmentSaved={refreshPage}
         lock={lock} changePassword={changePassword} />)}
       {pane("environments", () => <EnvironmentsPage
         envs={envs} pending={pending} focusId={environmentFocus} openWritesSignal={openWritesSignal} refresh={refreshPage} busy={busy}
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
+        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin}
       />)}
-      {pane("views", () => <ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} openInShell={openShellFor} />)}
+      {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
       {pane("mcp", () => <McpLocalPage clients={clients} services={services} envs={envs} busy={busy} update={updateClient} />)}
       {pane("approvals", () => <ApprovalsPage pending={pending} envs={envs} deciding={deciding} focusId={approvalFocus}
         decide={decide} decideMany={decideMany} openInShell={openApprovalInShell} openEnvironment={openEnvironment}
-        filter={approvalFilter} setFilter={setApprovalFilter} />)}
+        filter={approvalFilter} setFilter={setApprovalFilter} renderPlugins={approvalPlugins.length ? renderApprovalPlugins : undefined} />)}
+      {pagedPlugins.map((plugin) => pane(pluginPage(plugin.id), () =>
+        <PluginPage plugin={plugin} envs={envs} context={pluginContext[plugin.id]} openShell={openShellFor} />))}
+      {/* Plugins that run without being seen: status bar items, and tool runs. */}
+      <div hidden>
+        {statusPlugins.map((plugin) => <PageLoadBoundary key={`status:${plugin.id}`}><PluginPage plugin={plugin} envs={envs} embedded openShell={openShellFor} context={BACKGROUND} /></PageLoadBoundary>)}
+        {toolRuns.map((run) => <PageLoadBoundary key={`run:${run.run}`}><PluginPage plugin={run.plugin} envs={envs} embedded openShell={openShellFor}
+          context={{ tool: { run: run.run, name: run.name, input: run.input } }} onToolResult={(result) => finishTool(run.run, result)} /></PageLoadBoundary>)}
+      </div>
     </main>
   </div>
     <ServiceStatusBar vault={status} services={services} pending={pending.length}
       openWrites={envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").length}
       openWriteNames={envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").map((e) => e.name)}
       openOpenWrites={() => { setOpenWritesSignal((n) => n + 1); setPage("environments"); }}
-      openMcp={() => setPage("mcp")} openApprovals={() => setPage("approvals")} />
-    <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} setPage={setPage} lock={lock}
+      openMcp={() => setPage("mcp")} openApprovals={() => setPage("approvals")} plugins={enabledPlugins} openPlugin={openPlugin} />
+    <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} dashboards={dashboardList} onOpenDashboard={openDashboard} plugins={pagePlugins} openPlugin={openPlugin} pluginCommands={paletteCommands} setPage={setPage} lock={lock}
       showEnvironment={(env) => { setEnvironmentFocus(env.id); setPage("environments"); }}
       openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
       newEnvironment={() => { setPage("environments"); setCreatingEnvironment(true); }}

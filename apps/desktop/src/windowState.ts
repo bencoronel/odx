@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { flushShellSessions } from "./shellFlush";
 
-export type Theme = "light" | "dark" | "system";
+/** "system", a built-in theme id (themes.ts) or a saved theme's id. */
+export type Theme = string;
 
 let restored: Record<string, unknown> = {};
 const providers = new Map<string, () => unknown>();
@@ -104,7 +105,7 @@ export function useWindowLifecycle(onError: (error: unknown) => void) {
 export function storedTheme(): Theme {
   try {
     const stored = localStorage.getItem("odx.theme");
-    if (stored === "light" || stored === "dark" || stored === "system") return stored;
+    if (stored && /^[\w-]{1,64}$/.test(stored)) return stored;
   } catch { /* Preferences are optional when storage is unavailable. */ }
   return "system";
 }

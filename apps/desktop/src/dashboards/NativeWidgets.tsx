@@ -1,11 +1,11 @@
-import { Suspense, lazy, memo, useMemo, useState, type KeyboardEvent } from "react";
+import { Suspense, lazy, memo, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChartPoint, ComputedColumn, PivotRow, TableColumn } from "../ipc";
 import { Icon } from "../Icon";
 import CopyButton from "../CopyButton";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { useFillIn } from "../fillIn";
-import { cellText, isM2o } from "../table";
+import { cellText, isM2o, type Table } from "../table";
 import { Button, cx, valuesTable, valuesTables } from "../ui";
 
 type Row = Record<string, unknown>;
@@ -72,12 +72,22 @@ export function clickValue(value: unknown): unknown {
 
 const TONE: Record<string, string> = { ok: "text-ok", warn: "text-warn", danger: "text-danger" };
 
-function sortKey(value: unknown): number | string {
+export function sortKey(value: unknown): number | string {
+  if (isM2o(value)) return value[1].toLowerCase();
   const v = clickValue(value);
   if (typeof v === "number") return v;
   if (Array.isArray(value)) return formatCell(value).toLowerCase();
   if (v === null || v === undefined || v === false) return "";
   return String(v).toLowerCase();
+}
+
+export function sortTableRows(rows: Row[], col: string, desc: boolean): Row[] {
+  return [...rows].sort((a, b) => {
+    const x = sortKey(a[col]);
+    const y = sortKey(b[col]);
+    const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+    return desc ? -order : order;
+  });
 }
 
 function ComputedCell({ column, value, tone }: { column: ComputedColumn; value: unknown; tone: unknown }) {
@@ -146,24 +156,29 @@ export const DataTable = memo(function DataTable({
   const compare = rows.some((r) => typeof r._environment === "string");
   const cols = [...(compare ? ["_environment"] : []), ...fields.filter((f) => !computed.has(f)), ...columns.map((c) => c.name)];
 
+  const info = useMemo(() => new Map((fieldInfo ?? []).map((c) => [c.name, c])), [fieldInfo]);
+  const typeOf = (col: string) => info.get(col)?.type;
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const found = q ? rows.filter((r) => cols.some((c) => formatCell(r[c]).toLowerCase().includes(q))) : rows;
+    const found = q
+      ? rows.filter((r) =>
+          cols.some((c) => {
+            const raw = formatCell(r[c]).toLowerCase();
+            if (raw.includes(q)) return true;
+            const typed = formatTyped(r[c], info.get(c)?.type).toLowerCase();
+            return typed !== raw && typed.includes(q);
+          }),
+        )
+      : rows;
     if (!sort) return found;
-    return [...found].sort((a, b) => {
-      const x = sortKey(a[sort.col]);
-      const y = sortKey(b[sort.col]);
-      const order = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
-      return sort.desc ? -order : order;
-    });
+    return sortTableRows(found, sort.col, sort.desc);
     // cols derives from fields and columns
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, query, sort, fields, columns]);
+  }, [rows, query, sort, fields, columns, info]);
 
   const [drawn] = useFillIn(shown.length, FIRST_ROWS, ROWS_STEP);
 
-  const info = useMemo(() => new Map((fieldInfo ?? []).map((c) => [c.name, c])), [fieldInfo]);
-  const typeOf = (col: string) => info.get(col)?.type;
   const numeric = (col: string) => NUMERIC.has(typeOf(col) ?? "");
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -277,6 +292,54 @@ function num(n: number): string {
 const PIVOT_LABEL = "sticky left-0 z-1 bg-surface text-xs";
 const pivotLabel = (text: string) => <span className="block max-w-[180px] truncate" title={text}>{text}</span>;
 
+/** Largest absolute cell value across pivot rows (at least 1 so division is safe). */
+export function pivotMaxAbs(rows: PivotRow[]): number {
+  let maxAbs = 1;
+  for (const row of rows) {
+    for (const v of row.cells) {
+      const abs = Math.abs(v);
+      if (Number.isFinite(abs) && abs > maxAbs) maxAbs = abs;
+    }
+  }
+  return maxAbs;
+}
+
+/** Heat-tint style for a pivot cell, using magnitude so negative values never yield negative percentages. */
+export function pivotHeatStyle(value: number, maxAbs: number): CSSProperties | undefined {
+  if (!value || !Number.isFinite(value) || maxAbs <= 0) return undefined;
+  const pct = Math.min(28, Math.round((Math.abs(value) / maxAbs) * 28));
+  if (pct <= 0) return undefined;
+  const color = value < 0 ? "var(--danger)" : "var(--accent)";
+  return { background: `color-mix(in srgb, ${color} ${pct}%, transparent)` };
+}
+
+/** Converts a pivot result into a Table suitable for CSV/JSON export. */
+export function pivotRowsTable({
+  columns,
+  rows,
+  columnTotals,
+  total,
+  rowHeader = "Row",
+  totalLabel = "Total",
+  model,
+}: {
+  columns: string[];
+  rows: PivotRow[];
+  columnTotals: number[];
+  total: number;
+  rowHeader?: string;
+  totalLabel?: string;
+  model?: string;
+}): Table {
+  const single = columns.length === 1 && columns[0] === "";
+  const header = single ? [rowHeader, totalLabel] : [rowHeader, ...columns.map((c) => c || "—"), totalLabel];
+  const body = rows.map((row) => (single ? [row.label || "—", row.total] : [row.label || "—", ...row.cells, row.total]));
+  if (rows.length > 1) {
+    body.push(single ? [totalLabel, total] : [totalLabel, ...columnTotals, total]);
+  }
+  return { columns: header, rows: body, model };
+}
+
 /** Rows by columns with totals; a click on a row label hands its group value to the widget's action. */
 export function PivotTable({
   columns,
@@ -296,7 +359,7 @@ export function PivotTable({
   const { t } = useTranslation();
   // One unnamed column: a plain grouped list.
   const single = columns.length === 1 && columns[0] === "";
-  const max = Math.max(1, ...rows.flatMap((r) => r.cells));
+  const maxAbs = useMemo(() => pivotMaxAbs(rows), [rows]);
   return (
     <div className={cx(valuesTables, scroller(fill))}>
       <table className={valuesTable}>
@@ -318,8 +381,7 @@ export function PivotTable({
                 <td
                   key={i}
                   className="mono text-xs text-right"
-                  // A heat tint shows where the values gather.
-                  style={v ? { background: `color-mix(in srgb, var(--accent) ${Math.round((v / max) * 28)}%, transparent)` } : undefined}
+                  style={pivotHeatStyle(v, maxAbs)}
                 >
                   {v ? num(v) : "·"}
                 </td>
@@ -358,17 +420,31 @@ export function TextBlock({ content, fill = false }: { content: string; fill?: b
 }
 
 /** The change against the period before; with `lowerIsBetter` a drop is the good news. */
-export function KpiDelta({ value, previous, lowerIsBetter = false }: { value: number; previous: number; lowerIsBetter?: boolean }) {
+export function KpiDelta({
+  value,
+  previous,
+  lowerIsBetter = false,
+  periodLabel,
+  previousTitle,
+}: {
+  value: number;
+  previous: number;
+  lowerIsBetter?: boolean;
+  /** Optional comparison period label (defaults to "vs previous period"). */
+  periodLabel?: string;
+  /** Optional tooltip title for the previous value. */
+  previousTitle?: string;
+}) {
   const { t } = useTranslation();
   const diff = value - previous;
   const pct = previous ? (diff / Math.abs(previous)) * 100 : null;
   const good = lowerIsBetter ? diff < 0 : diff > 0;
   const tone = diff === 0 ? "text-fg-3" : good ? "text-ok" : "text-danger";
   return (
-    <span className={cx("text-2xs mono", tone)} title={t("dashboards.previousValue", { value: num(previous) })}>
+    <span className={cx("text-2xs mono", tone)} title={previousTitle ?? t("dashboards.previousValue", { value: num(previous) })}>
       {diff > 0 ? "▲" : diff < 0 ? "▼" : "＝"} {num(Math.abs(diff))}
       {pct !== null && ` (${pct > 0 ? "+" : ""}${formatNumber(pct, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%)`}
-      <span className="text-fg-3"> {t("dashboards.vsPreviousMonth")}</span>
+      <span className="text-fg-3"> {periodLabel ?? t("dashboards.vsPreviousMonth")}</span>
     </span>
   );
 }

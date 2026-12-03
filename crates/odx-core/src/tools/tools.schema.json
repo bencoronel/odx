@@ -104,6 +104,124 @@
       ],
       "additionalProperties": false
     },
+    "batch_write": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "description": "1–50 heterogeneous write operations (create, write, unlink, call) to validate and queue or execute in order.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "op": {
+                "enum": [
+                  "create",
+                  "write",
+                  "unlink",
+                  "call"
+                ],
+                "description": "Write operation kind."
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Technical model name, e.g. res.partner. Find it with models."
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "minItems": 1,
+                "maxItems": 1000,
+                "uniqueItems": true,
+                "description": "1–1000 unique positive record IDs (required for write/unlink, optional for call)."
+              },
+              "values": {
+                "type": "object",
+                "minProperties": 1,
+                "description": "Field values object by technical field name (for write or single-record create)."
+              },
+              "vals_list": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "minProperties": 1
+                },
+                "minItems": 1,
+                "maxItems": 1000,
+                "description": "List of 1–1000 non-empty field value objects (for multi-record create)."
+              },
+              "method": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Public Odoo write method name (required for op=call)."
+              },
+              "args": {
+                "type": "array",
+                "default": [],
+                "description": "Positional arguments for op=call on XML-RPC or legacy JSON-RPC; JSON-2 requires empty args."
+              },
+              "kwargs": {
+                "type": "object",
+                "default": {},
+                "description": "Named arguments for op=call."
+              },
+              "context": {
+                "type": "object",
+                "default": {},
+                "description": "Per-operation Odoo context merged over the global and environment context."
+              }
+            },
+            "required": [
+              "op",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": false,
+          "description": "false (default): queue all operations that need a human decision at once and return their approval_id values in pending_ids; true: wait up to wait_seconds for queued approvals to settle, just like approval_status."
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300,
+          "default": 0,
+          "description": "When wait_approval=true, wait up to this many seconds until all queued approvals settle; 0 answers at once."
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "env",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
     "call": {
       "type": "object",
       "properties": {
@@ -1972,6 +2090,13 @@
           "minLength": 1,
           "description": "Optional single widget id to run instead of the whole dashboard."
         },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 0,
+          "description": "Optional row offset for paginating a single Table widget (requires widget_id)."
+        },
         "params": {
           "type": "object",
           "description": "Optional parameter values by param id (month 'YYYY-MM', date 'YYYY-MM-DD', date_range preset name or {from, to} as 'YYYY-MM-DD', select value or list, record id or list, text); omitted params take their default."
@@ -2043,7 +2168,7 @@
           "items": {
             "type": "object"
           },
-          "description": "Ordered list of DashboardWidget objects: {id, title, description?, col_span (1..12), hide_header? (true hides the card's title bar outside edit mode), environment_ids: [environment names or ids from envs], page? (a pages id), action?, spec}. action is what clicking a row, bar or pivot row does: {kind:'set_param', param, field? (table row field; a many2one gives its id), page?} | {kind:'open_page', page} | {kind:'open_record'}. A dashboard has no environment of its own: each widget reads the environments it lists, and with several it compares them (kpi shows one value per environment, table rows carry _environment, chart draws one series per environment, or one bar per environment when groupby is empty). spec.kind: kpi {model, domain, aggregate: {kind:'count'}|{kind:'sum'|'avg', field}, format: number|currency|percent, suffix?, warn_above?, err_above?, compare_param? (a month or date_range param: also shows the change against the period before: the month before, or a range's same number of whole months or days before it), lower_is_better? (a drop is good: deltas colour the other way), target? (a number, or an expression over value, previous and count such as 'previous * 1.1'; the run returns target and progress = value/target), sparkline? {field (a date field), granularity?: day|week|month|quarter|year (default day)}: the run returns the last 30 groups oldest first}; table {model, domain, fields, order?, limit<=500, totals? (true adds a totals row: the sum of each stored integer/float/monetary field over every matching record, not just the page; runs also return column labels and types), columns?: [{name, label?, expr, format?: text|number|percent|currency|progress, tone? (expression giving 'ok'|'warn'|'danger')}] computed per row with a safe expression language: fields by name (field.id for a many2one id), + - * / % == != < <= > >= && || !, if(c,a,b), round(x,n?), pct(a,b), min, max, abs, coalesce, concat, days_since(date), days_until(date), today(), len}; chart {chart_type: bar|horizontal_bar|stacked_bar|line|area|stacked_area|donut|funnel, series_groupby? (second groupby: one series per value, stacked with stacked_bar and stacked_area), model, domain, groupby ('field', 'date_field:month', or '' for one bar per environment), measure (as aggregate), limit<=100, order?}; markdown {content, section? (true: a frameless full-width section header)} (reads no environment); pivot {model, domain, rows (groupby), columns? (groupby; with several environments and no columns, the environments are the columns), measure (as aggregate), limit<=100 rows}; text {template, datasets (as artifact datasets)}: rendered text with a copy button, e.g. a status update; template syntax {{dataset}} (a count), {{#each dataset}}{{name}} {{user_id}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expression}}; artifact {html, height (120..1200, initial; the frame then fits its content), datasets: [{name, kind: search_read|read_group|search_count, model, domain, fields, groupby, order?, limit<=500, environment? (one of the widget's environment_ids; the first by default)}], allowed_models?: [model names odx.query may read besides the datasets' models]}. Domains accept date placeholders such as {{today}} and {{days_ago:N}}. Artifact contract: html is body markup with inline <style>/<script> (max 512 KB) run in a sandboxed iframe whose CSP is default-src 'none': no network, no external scripts, fonts or CDNs, images only as data: URIs; draw charts with inline SVG or canvas. Bridge: window.odx.onData(cb) calls cb({datasets, environments}) now and on every refresh (environments: [{id, name}] of the widget, also in window.odx.environments), where datasets[name] is {rows, total_count} for search_read, the group rows for read_group and a number for search_count; window.odx.query({kind, model, domain, fields?, groupby?, order?, limit<=500, offset?, environment? (name or id of one of the widget's environments; the first by default)}) returns a Promise of the same shape, read-only, for chained or paged reads (allowed models only, at most 8 at once); window.odx.copy(text) copies to the clipboard; window.odx.openUrl(url) and plain <a href='https://...'> links open the system browser; window.odx.openRecord(model, id) opens a record in Odoo; window.odx.onTheme(cb) gets {theme: 'light'|'dark'}; window.odx.resize(px) fixes the height and stops auto-fit. Do not use localStorage or embed data snapshots: read live with datasets or odx.query. Style only with the host CSS variables so both themes work: --bg --surface --surface-2 --border --border-strong --text --text-2 --text-3 --accent --accent-fg --accent-soft --ok --warn --danger --info and --chart-1..--chart-8. Avoid 100vh or height:100%, which defeat auto-fit; the user can open the artifact full screen."
+          "description": "Ordered list of DashboardWidget objects: {id, title, description?, col_span (1..12), hide_header? (true hides the card's title bar outside edit mode), css? (the card's own CSS, up to 256 KB, with the rules of theme_save widget_css but scoped to this card only; it wins over the theme's), environment_ids: [environment names or ids from envs], page? (a pages id), action?, spec}. action is what clicking a row, bar or pivot row does: {kind:'set_param', param, field? (table row field; a many2one gives its id), page?} | {kind:'open_page', page} | {kind:'open_record'}. A dashboard has no environment of its own: each widget reads the environments it lists, and with several it compares them (kpi shows one value per environment, table rows carry _environment, chart draws one series per environment, or one bar per environment when groupby is empty). spec.kind: kpi {model, domain, aggregate: {kind:'count'}|{kind:'sum'|'avg', field}, format: number|currency|percent, suffix?, warn_above?, err_above?, compare_param? (a month or date_range param: also shows the change against the period before: the month before, or a range's same number of whole months or days before it), lower_is_better? (a drop is good: deltas colour the other way), target? (a number, or an expression over value, previous and count such as 'previous * 1.1'; the run returns target and progress = value/target), sparkline? {field (a date field), granularity?: day|week|month|quarter|year (default day)}: the run returns the last 30 groups oldest first}; table {model, domain, fields, order?, limit<=500, totals? (true adds a totals row: the sum of each stored integer/float/monetary field over every matching record, not just the page; runs also return column labels and types), columns?: [{name, label?, expr, format?: text|number|percent|currency|progress, tone? (expression giving 'ok'|'warn'|'danger')}] computed per row with a safe expression language: fields by name (field.id for a many2one id), + - * / % == != < <= > >= && || !, if(c,a,b), round(x,n?), pct(a,b), min, max, abs, coalesce, concat, days_since(date), days_until(date), today(), len}; chart {chart_type: bar|horizontal_bar|stacked_bar|line|area|stacked_area|donut|funnel, series_groupby? (second groupby: one series per value, stacked with stacked_bar and stacked_area), model, domain, groupby ('field', 'date_field:month', or '' for one bar per environment), measure (as aggregate), limit<=100, order?}; markdown {content, section? (true: a frameless full-width section header)} (reads no environment); pivot {model, domain, rows (groupby), columns? (groupby; with several environments and no columns, the environments are the columns), measure (as aggregate), limit<=100 rows}; text {template, datasets (as artifact datasets)}: rendered text with a copy button, e.g. a status update; template syntax {{dataset}} (a count), {{#each dataset}}{{name}} {{user_id}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expression}}; artifact {html, height (120..1200, initial; the frame then fits its content), datasets: [{name, kind: search_read|read_group|search_count, model, domain, fields, groupby, order?, limit<=500, environment? (one of the widget's environment_ids; the first by default)}], allowed_models?: [model names odx.query may read besides the datasets' models], plugin? (id of a turned-on plugin placed in widgets, from plugins: its html runs instead of html, which may then be empty, so many dashboards share one copy)}. Domains accept date placeholders such as {{today}} and {{days_ago:N}}. Artifact contract: html is body markup with inline <style>/<script> (max 512 KB) run in a sandboxed iframe whose CSP is default-src 'none': no network, no external scripts, fonts or CDNs, images only as data: URIs; draw charts with inline SVG or canvas. Bridge: window.odx.onData(cb) calls cb({datasets, environments}) now and on every refresh (environments: [{id, name}] of the widget, also in window.odx.environments), where datasets[name] is {rows, total_count} for search_read, the group rows for read_group and a number for search_count; window.odx.query({kind, model, domain, fields?, groupby?, order?, limit<=500, offset?, environment? (name or id of one of the widget's environments; the first by default)}) returns a Promise of the same shape, read-only, for chained or paged reads (allowed models only, at most 8 at once); window.odx.copy(text) copies to the clipboard; window.odx.openUrl(url) and plain <a href='https://...'> links open the system browser; window.odx.openRecord(model, id) opens a record in Odoo; window.odx.onTheme(cb) gets {theme: 'light'|'dark'}; window.odx.resize(px) fixes the height and stops auto-fit. Do not use localStorage or embed data snapshots: read live with datasets or odx.query. Unstyled buttons (class primary, danger or ghost for the variants), inputs, selects, textareas, checkboxes, radios, links and tables already take Odx's look; any CSS of the html wins over it. Style only with the host CSS variables so every theme works: --bg --surface --surface-2 --hover --border --border-strong --text --text-2 --text-3 --accent --accent-fg --accent-text --accent-soft --ok --warn --danger --info (and their -soft tints) --chart-1..--chart-8 --font-sans --font-mono --radius-sm --radius-md --radius-lg and the card's --widget-bg --widget-border --widget-radius --widget-title. Avoid 100vh or height:100%, which defeat auto-fit; the user can open the artifact full screen."
         },
         "pages": {
           "type": "array",
@@ -2435,6 +2560,385 @@
         "ids",
         "values"
       ],
+      "additionalProperties": false
+    },
+    "plugin_delete": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of the plugin, from plugins."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "plugin_save": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of a plugin to replace, from plugins; omit to create one."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Name in the sidebar."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "What it does, shown when the user reviews it."
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Odx icon name for the sidebar: code (default), table, activity, database, globe, calendar, clock, user, server, shield, eye, terminal, key, plug, rows, monitor."
+        },
+        "html": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One self-contained HTML document or fragment, up to 1500000 bytes: inline <style> and <script>, no network, no external files. It fills the page; unstyled buttons (class primary, danger or ghost), inputs, selects, textareas, checkboxes, radios, links and tables already look like Odx, and any CSS of the page wins over that; CSS variables --bg, --surface, --surface-2, --hover, --border, --text, --text-2, --text-3, --accent, --accent-fg, --accent-soft, --ok, --warn, --danger, --info, --chart-1..8, --font-sans, --font-mono, --radius-sm/md/lg and --widget-* follow the theme (body is transparent). Bridge window.odx: onData(cb) gives {environments: [{id, name}], context} (context: what opened it, else null: {environment: {id, name}} from an environment's button or tab, {action, environment, model, ids} from a table action, {action} from a Ctrl+K command; also window.odx.context); query({environment, model, kind: \"search_read\"|\"read_group\"|\"search_count\", domain, fields, groupby, order, limit, offset}) resolves the rows (search_read: {rows, total_count}); write({environment, model, method, args, kwargs}) resolves the result once the user confirms; fetch({url, method?, headers?, body?}) (net only; https to its hosts, no redirects; header values may hold {{secret:NAME}}, which Odx fills with a secret the user stored for the plugin) resolves {status, ok, content_type, body (text, up to 4 MB), truncated}; writeBatch([calls as in write]) runs 1 to 100 writes after one confirmation, in order, stopping at the first failure (the error says how many were applied), and resolves their results; fields({environment, model}) (odoo:read, its models) resolves [{name, label, type, relation?, stored, required?, selection?: [[value, label]]}]; storage.get() and storage.set(value); copy(text); saveFile(name, text) saves a .csv, .json, .html, .txt or .md file to the user's Downloads folder and resolves its path; notify(message) shows a desktop notification titled with the plugin's name that opens its page (one every 10 s); badge(count) shows a count on its sidebar entry (null or 0 clears it); openRecord(model, id, environment); openUrl(url); openTerminal(environment, command); onTheme(cb); call({environment, model, method, args?, kwargs?}) (odoo:read, its models) calls a read method (read, search, search_read, search_count, read_group, name_search, fields_get, get_views, get_external_id, check_access_rights) and resolves its result, e.g. read([id], ['datas']) of an ir.attachment for a file's base64; saveFile(name, base64, {base64: true}) saves bytes (.pdf, .png, .jpg, .xlsx, .docx, .zip, .xml and the text types); on(event, cb) is told of app changes: 'approvals' gives [{id, environment: {id, name}, model, method}] of pending approvals of its models in its environments (or {count} without models), 'environments' gives [{id, name, stage, write_mode}] in its scope, each when it changes and once at start; onTool(cb) answers its tools; status(text, tone?) shows an item in the status bar (tone ok, warn, danger, info or neutral; null clears it) that opens its page. environment is an environment id or name. Uncaught errors show on the page; they, console output and refused calls are kept for plugin_logs."
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "odoo:read",
+              "odoo:write",
+              "storage",
+              "net"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 50,
+          "description": "Technical model names its reads and writes may touch; required with odoo:read or odoo:write."
+        },
+        "placements": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "page",
+              "environment",
+              "environment_tab",
+              "widget",
+              "approval",
+              "status"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "Where it shows (default [\"page\"]): approval: a panel in the detail of each pending approval of one of its models (every model when it lists none), with odx.context = {approval: {id, model, method, ids (or null), args, kwargs, client}, environment: {id, name}}, e.g. to check a write's impact before approving; status: runs hidden while Odx is unlocked, with odx.context = {background: true}, to keep an item in the status bar (odx.status) and its badge current, e.g. by polling an API; page: its own page in the sidebar and Ctrl+K; environment: a button on each environment's detail that opens its page with odx.context.environment = {id, name}; environment_tab: a tab of its own on each environment's detail, with the same context; widget: Artifact dashboard widgets can name it with spec.plugin and run its html instead of their own (the widget's datasets, allowed_models and onData({datasets, environments}) apply there, not the plugin's permissions)."
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Entry points. With model: a button under tables of that model (Terminal tables, dashboard table widgets and table windows); it opens the plugin page with odx.context = {action: id, environment: {id, name}, model, ids} (the selected rows' ids, or all shown). Without model: a Ctrl+K command opening the page with odx.context = {action: id}."
+        },
+        "hosts": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "With net: the hosts odx.fetch may call, as api.example.com, *.example.com or api.example.com:8443 (no scheme or path; without a port only 443). Changing them turns the plugin off."
+        },
+        "environments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Environment names or ids it may use (reads, writes, odx.environments); empty or absent: all. Changing them turns the plugin off. plugin_run and plugin_logs then need a client allowed on just these."
+        },
+        "tools": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "What it does and what input it takes; agents read it in plugins."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "description": "What the plugin does without its page, run hidden: each is a Terminal command (typing 'name rest of line' gives input {args: 'rest of line', environment: {id, name}} and prints the answer: text, a list of objects as a table, or JSON) and, through plugin_run, a tool for MCP agents (input as the agent sends it). The html answers with window.odx.onTool(function (name, input) { return value or a Promise }). Changing them turns the plugin off."
+        }
+      },
+      "required": [
+        "name",
+        "html"
+      ],
+      "additionalProperties": false
+    },
+    "plugin_logs": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plugin's id, from plugins."
+        },
+        "clear": {
+          "type": "boolean",
+          "default": false,
+          "description": "Return the lines and forget them, so the next call shows only what is new."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "plugin_restore": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plugin's id, from plugins."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A revision from plugins with id (the time that version was saved)."
+        }
+      },
+      "required": [
+        "id",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "plugin_run": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plugin's id, from plugins."
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "description": "One of the plugin's tools, by name."
+        },
+        "input": {
+          "description": "Any JSON value the tool expects; the plugin's description says what."
+        }
+      },
+      "required": [
+        "id",
+        "tool"
+      ],
+      "additionalProperties": false
+    },
+    "plugins": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Return this plugin in full, html included."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "theme_apply": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A builtin id (system, dark, light, ocean, forest, paper, contrast) or the id of a saved theme from themes."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "theme_delete": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of a saved theme, from themes."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "theme_save": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Id of a saved theme to replace, from themes; omit to create one."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Name shown in Settings."
+        },
+        "base": {
+          "enum": [
+            "dark",
+            "light"
+          ],
+          "default": "dark",
+          "description": "Scrollbars, form controls and chart contrast follow it; tokens left out keep that builtin theme's values."
+        },
+        "tokens": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "description": "CSS values by token name (themes.tokens), e.g. {\"bg\": \"#10141c\", \"surface\": \"#161b26\", \"text\": \"#e8ecf4\", \"accent\": \"#ff7a59\", \"font-sans\": \"\\\"IBM Plex Sans\\\", system-ui\", \"radius-md\": \"10px\"}. Plain values only: no ; { } < > \\ @ ! or url(). Fonts must be installed (Inter and JetBrains Mono ship with Odx). The *-soft tokens are translucent tints of their color. Translucent bg, bg-chrome and surface colors (#10141ccc) let the background show through. Dashboard cards read widget-bg (a color or a gradient), widget-header, widget-border, widget-radius, widget-shadow and widget-title, which default to surface, surface-2, border, radius-md, a faint shadow and text; icon-stroke is the icons' line width (default 1.75). chart-1..chart-8 are the chart series colors (by default hues around accent); code-number colors numbers in the terminal and JSON views; sidebar-bg, titlebar-bg and statusbar-bg default to bg-chrome. Artifacts and plugins get the color, font, radius and widget tokens as CSS variables."
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "A CSS background-image value: gradients and url(data:image/...) only (png, jpeg, gif, webp or svg+xml; animated SVG runs), up to 1500000 characters. Several layers separated by commas."
+            },
+            "size": {
+              "type": "string",
+              "description": "background-size, e.g. cover or 320px 320px."
+            },
+            "position": {
+              "type": "string",
+              "description": "background-position, e.g. center or right bottom."
+            },
+            "repeat": {
+              "type": "string",
+              "description": "background-repeat, e.g. no-repeat or repeat."
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 1,
+              "description": "Opacity of the layer."
+            },
+            "blur": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 40,
+              "default": 0,
+              "description": "Blur in px."
+            },
+            "animation": {
+              "enum": [
+                "none",
+                "drift",
+                "pulse",
+                "hue",
+                "float"
+              ],
+              "default": "none",
+              "description": "drift pans the picture, pulse fades it in and out, hue cycles its colors, float sways it. Stopped when the OS asks for reduced motion."
+            },
+            "duration": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 600,
+              "default": 30,
+              "description": "Seconds per animation cycle."
+            }
+          },
+          "required": [
+            "image"
+          ],
+          "additionalProperties": false,
+          "description": "A layer drawn behind the whole window, under the panels."
+        },
+        "icons": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "description": "Icons the theme draws its own way: icon name to SVG path data (only M L H V C S Q T A Z commands and numbers) on a 24x24 grid, drawn as a 1.75 stroke (token icon-stroke changes the width) with round caps, no fill. Up to 100. Names: server, check, clients, activity, settings, lock, unlock, sun, moon, refresh, arrow, shield, plus, search, x, clock, database, user, globe, key, plug, alert, eye, eyeOff, pencil, infinity, code, trash, copy, terminal, chevron, external, table, rows, caretUp, caretDown, filter, monitor, pin, spinner, calendar."
+        },
+        "widget_css": {
+          "type": "string",
+          "description": "CSS for every dashboard widget card while this theme is on. Each rule is scoped to the cards: a plain selector matches inside a card, and :scope (or a leading &) is the card itself, e.g. \":scope { border: 2px solid var(--accent) } :scope::before { content: ''; position: absolute; inset: 0 0 auto auto; width: 48px; height: 48px; background: url(data:image/svg+xml;base64,...) } [data-part=header] { background: linear-gradient(90deg, #7a1020, #b3122e) }\". Hooks: [data-part=header], [data-part=title] and [data-part=body] inside a card; :scope[data-kind=kpi|table|chart|markdown|pivot|text|artifact] by kind; the host CSS variables (--accent, --widget-bg...). Kept: style rules, @media, @supports and @keyframes (renamed per sheet; animation names follow). Dropped: nested rules, other at-rules, selectors with :scope or & anywhere but at the start, and + or ~ right after it. url() only with data:image/ pictures; no backslashes or <. Cards are clipped to the dashboard area, so nothing paints outside it. Artifact iframes are not reached: they get the tokens as CSS variables instead. Up to 1500000 characters; empty removes it."
+        },
+        "zone_css": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "CSS for a window area while this theme is on: {sidebar?, titlebar?, statusbar?}, each with the rules of widget_css but scoped to that area (:scope is the area itself, e.g. {\"sidebar\": \":scope { background: linear-gradient(#7a1020, #3b0710) } a[aria-current] { color: #fff7e6 }\"}). Up to 262144 characters each; an empty value removes it. For plain colors the sidebar-bg, titlebar-bg and statusbar-bg tokens are enough."
+        },
+        "apply": {
+          "type": "boolean",
+          "default": false,
+          "description": "Switch the window to the theme once saved."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "themes": {
+      "type": "object",
+      "properties": {},
+      "required": [],
       "additionalProperties": false
     }
   }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Environment, Pending } from "./ipc";
 import { EnvIcon } from "./EnvIcon";
 import { StageBadge } from "./StageBadge";
@@ -8,15 +8,15 @@ import SearchField from "./SearchField";
 import { formatRemaining, relativeTime, useNow } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
-import { CallDetails, ValuesTable, recordIds, writtenValues } from "./ApprovalDetails";
+import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, writtenValues } from "./ApprovalDetails";
 import { shellCommand } from "./shell/commands";
 import CopyButton from "./CopyButton";
 import { RuleDialog, fromApproval } from "./RulesPanel";
 import { modalOpen } from "./modal";
 import { usePageVisible } from "./pageVisibility";
-import { Banner, Button, Props, button, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodTone, panel, searchIcon, searchInput, split, tones, valuesTable } from "./ui";
+import { Banner, Button, Props, button, chip, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodTone, panel, searchIcon, searchInput, split, tones, valuesTable } from "./ui";
 
-function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId }: {
+function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId, renderPlugins }: {
   pending: Pending[];
   envs: Environment[];
   /** Ids whose decision is in flight; only those are locked. */
@@ -32,8 +32,11 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   setFilter: (filter: string) => void;
   /** Request to select on arrival, such as a clicked notification. */
   focusId?: string | null;
+  /** Panels of turned-on plugins placed in approvals, for the selected request. */
+  renderPlugins?: (approval: Pending) => ReactNode;
 }) {
   const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
   const now = useNow(pending.length > 0);
   const [selectedId, setSelectedId] = useState<string | null>(focusId ?? null);
   useEffect(() => { if (focusId) setSelectedId(focusId); }, [focusId]);
@@ -82,7 +85,13 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   };
   const list = useRef<HTMLUListElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const [listWidth, setListWidth] = useListWidth("odx.approvals.listWidth");
+  const showBatchBar = visible.length > 1;
+  const allSelected = visible.length > 0 && batch.length === visible.length;
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = batch.length > 0 && !allSelected;
+  }, [batch.length, allSelected, showBatchBar]);
   // Animate only requests that arrive after the page opened.
   const fresh = useRef(new Map<string, boolean>());
   const mounted = useRef(false);
@@ -164,6 +173,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   const env = item && envs.find((e) => e.id === item.environment_id);
   const ids = item && recordIds(item);
   const values = item && writtenValues(item);
+  const batchTargets = (batch.length > 0 ? batch : visible).filter((p) => !deciding.has(p.id));
+  const batchApprovable = batchTargets.filter((p) => remainingOf(p) > 0);
   if (pending.length === 0) return <div className={empty}>
     <span className={emptyIcon("ok")}><Icon name="check" /></span>
     <h2>{t("approvals.emptyTitle")}</h2>
@@ -172,6 +183,23 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
     <aside className={listPane} aria-label={t("approvals.listLabel")}>
       <ListResizer width={listWidth} setWidth={setListWidth} label={t("approvals.resizeList")} />
       {toolbar}
+      {showBatchBar && <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-line bg-surface-2/60 text-xs">
+        <label className="inline-flex items-center gap-1.5 cursor-pointer text-fg-2 hover:text-fg select-none min-w-0">
+          <input ref={selectAllRef} type="checkbox" checked={allSelected}
+            aria-label={batch.length > 0 ? tr("approvals.clear", "Clear") : tr("approvals.selectAll", "Select all")}
+            onChange={() => setPicked(batch.length > 0 ? new Set() : new Set(visible.map((p) => p.id)))} />
+          <span className="truncate">{batch.length > 0 ? tr("approvals.clear", "Clear") : tr("approvals.selectAll", "Select all")}</span>
+          {batch.length > 0 && <span className={count()}>{batch.length}</span>}
+        </label>
+        <span className="flex items-center gap-1 ml-auto">
+          <Button variant="dangerGhost" size="sm" disabled={!batchTargets.length} onClick={() => decideMany(batchTargets, false)}>
+            {batch.length > 0 ? tr("approvals.rejectChecked", "Reject ({{count}})", { count: batchTargets.length }) : tr("approvals.rejectAllVisible", "Reject all ({{count}})", { count: batchTargets.length })}
+          </Button>
+          <Button variant="primary" size="sm" disabled={!batchApprovable.length} onClick={() => decideMany(batchApprovable, true)}>
+            {batch.length > 0 ? tr("approvals.approveChecked", "Approve ({{count}})", { count: batchApprovable.length }) : tr("approvals.approveAllVisible", "Approve all ({{count}})", { count: batchApprovable.length })}
+          </Button>
+        </span>
+      </div>}
       {!item ? <ul className={envList}><li className={listEmpty}><span className={listEmptyIcon}><Icon name="search" /></span><strong>{t("approvals.noMatches")}</strong><Button size="sm" className="mt-2" onClick={() => setFilter("")}><Icon name="x" />{t("approvals.clearFilter")}</Button></li></ul>
       : <ul className={envList} role="listbox" aria-multiselectable="true" aria-label={t("approvals.listLabel")} ref={list}>
         {visible.map((p) => {
@@ -185,6 +213,11 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             className={`cv-row relative pl-3 before:absolute before:left-[3px] before:top-2 before:bottom-2 before:w-[3px] before:rounded-xs before:bg-tone before:content-[''] tone-${methodTone(p.method)}${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
             // WebKit also clicks a focused option on Space (detail 0); the key handler already marked it.
             onClick={(event) => { if (event.detail) choose(p.id, event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "single"); }}>
+            {showBatchBar && <input type="checkbox" tabIndex={-1} checked={picked.has(p.id)}
+              className="opacity-75 hover:opacity-100 checked:opacity-100"
+              aria-label={tr("approvals.selectRequest", "Select {{method}} on {{model}}", { method: p.method, model: p.model })}
+              onClick={(event) => event.stopPropagation()}
+              onChange={() => choose(p.id, "mark")} />}
             <code className={method(methodTone(p.method))}>{p.method}</code>
             <span className={envListText}>
               <span className="flex items-center gap-1.5 min-w-0"><StageBadge stage={envs.find((e) => e.id === p.environment_id)?.stage} compact /><strong className="mono">{p.model}</strong></span>
@@ -247,8 +280,9 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             <div><dt>{t("approvals.requestedBy")}</dt><dd className="flex items-center gap-2" data-tip={item.client_label ? t("approvals.clientRequest") : t("approvals.localRequest")}><Icon name="clients" />{item.client_label ?? t("approvals.local")}</dd></div>
             <div><dt>{t("approvals.requestedAt")}</dt><dd><time dateTime={item.created_at} data-tip={formatDateTime(new Date(item.created_at), { hour: "2-digit", minute: "2-digit", second: "2-digit" })}>{relativeTime(item.created_at, now)}</time></dd></div>
             <div><dt>{t("approvals.expires")}</dt><dd>{countdownOf(item)}</dd></div>
-            {ids && <div><dt>{t("approvals.records", { count: ids.length })}</dt><dd className="flex flex-wrap items-center gap-1">
-              <strong className={cx(count(ids.length > 1 && methodTone(item.method) === "warn" ? "warn" : undefined), "mr-1")}>{ids.length}</strong>
+            {ids && <div><dt>{t("approvals.records", { count: ids.length })}</dt><dd className="flex flex-wrap items-center gap-1.5">
+              <strong className={cx(count(ids.length > 1 && methodTone(item.method) === "warn" ? "warn" : undefined))}>{ids.length}</strong>
+              <RecordIds ids={ids} />
               <Button size="sm" onClick={() => openInShell(item, readCommand(item, ids, values))} aria-keyshortcuts="V" data-tip={`${t("approvals.viewRecordsHint")} · V`}><Icon name="terminal" />{t("approvals.viewRecords", { count: ids.length })}</Button>
             </dd></div>}
           </Props>
@@ -266,6 +300,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             <CopyButton text={() => shellCommand(item)} label={t("approvals.copyCommand")} className={button({ variant: "ghost", size: "sm" })} />
           </div>
         </div>
+        {renderPlugins?.(item)}
       </div>}
     </section>
     {ruleFor && <RuleDialog key={ruleFor.id} initial={fromApproval(ruleFor)} open onOpenChange={(open) => { if (!open) setRuleFor(null); }} approve={() => decide(ruleFor, true)} />}
@@ -292,6 +327,13 @@ function BatchDetail({ batch, deciding, now, decideMany, clear }: {
   decideMany: (approvals: Pending[], approve: boolean) => void; clear: () => void;
 }) {
   const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
+  const toggleExpand = (id: string) => setExpandedIds((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const ready = batch.filter((p) => !deciding.has(p.id));
   const approvable = ready.filter((p) => Date.parse(p.expires_at) > now);
   return <div className={detail}>
@@ -306,13 +348,35 @@ function BatchDetail({ batch, deciding, now, decideMany, clear }: {
     {approvable.length < ready.length && <Banner tone="warn" compact role="status"><Icon name="clock" />{t("approvals.expiredSkipped", { count: ready.length - approvable.length })}</Banner>}
     <div className={panel}>
       <table className={cx(valuesTable, "[&_tbody_td]:align-middle")}>
-        <thead><tr><th scope="col">{t("approvals.method")}</th><th scope="col">{t("approvals.model")}</th><th scope="col">{t("common.environment")}</th><th scope="col">{t("approvals.recordsColumn")}</th></tr></thead>
-        <tbody>{batch.map((p) => <tr key={p.id}>
-          <td><code className={method(methodTone(p.method))}>{p.method}</code></td>
-          <td className="mono">{p.model}</td>
-          <td>{p.environment_name}</td>
-          <td>{deciding.has(p.id) ? <Icon name="refresh" className="animate-spin" /> : recordIds(p)?.length ?? "—"}</td>
-        </tr>)}</tbody>
+        <thead><tr><th scope="col">{t("approvals.method")}</th><th scope="col">{t("approvals.model")}</th><th scope="col">{t("common.environment")}</th><th scope="col">{t("approvals.recordsColumn")}</th><th scope="col">{tr("approvals.changesColumn", "Changes")}</th></tr></thead>
+        <tbody>{batch.map((p) => {
+          const rowIds = recordIds(p);
+          const rowValues = writtenValues(p);
+          const entries = rowValues ? Object.entries(rowValues[0]) : [];
+          const previewEntries = entries.slice(0, 4);
+          const hasMore = !!rowValues && (entries.length > 4 || rowValues.length > 1);
+          const isExpanded = expandedIds.has(p.id);
+          return <Fragment key={p.id}>
+            <tr>
+              <td><code className={method(methodTone(p.method))}>{p.method}</code></td>
+              <td className="mono">{p.model}</td>
+              <td>{p.environment_name}</td>
+              <td>{deciding.has(p.id) ? <Icon name="refresh" className="animate-spin" />
+                : rowIds ? <span className="inline-flex flex-wrap items-center gap-1.5"><span>{rowIds.length}</span><RecordIds ids={rowIds} limit={5} /></span>
+                : rowValues && rowValues.length > 1 ? rowValues.length : "—"}</td>
+              <td>{rowValues ? <div className="flex flex-wrap items-center gap-1">
+                {previewEntries.map(([field, val]) => <span key={field} className={cx(chip(), "max-w-[210px]")} title={`${field} = ${JSON.stringify(val)}`}>
+                  <span className="mono text-fg-3">{field}</span><span>=</span><span className="mono truncate">{formatCompactValue(val)}</span>
+                </span>)}
+                {rowValues.length > 1 && <span className={count()}>{tr("approvals.recordsBadge", "{{count}} rec", { count: rowValues.length })}</span>}
+                {hasMore && <button type="button" className="inline-flex items-center gap-0.5 text-xs text-accent-text hover:underline cursor-pointer bg-transparent border-0 px-1" aria-expanded={isExpanded} onClick={() => toggleExpand(p.id)}>
+                  {isExpanded ? tr("approvals.hideDetails", "Hide") : entries.length > 4 ? `+${entries.length - 4}` : tr("approvals.showDetails", "Details")}
+                </button>}
+              </div> : "—"}</td>
+            </tr>
+            {isExpanded && rowValues && <tr><td colSpan={5} className="p-0! bg-surface-2/40"><ValuesTable values={rowValues} /></td></tr>}
+          </Fragment>;
+        })}</tbody>
       </table>
     </div>
   </div>;

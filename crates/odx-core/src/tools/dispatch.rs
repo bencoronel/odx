@@ -86,6 +86,36 @@ impl Core {
                 }
             }
         }
+        if name == "batch_write"
+            && let Some(environment) = arguments.get("env").and_then(Value::as_str)
+            && let Some(operations) = arguments.get("operations").and_then(Value::as_array)
+        {
+            for op_val in operations {
+                let Some(model) = op_val.get("model").and_then(Value::as_str) else {
+                    continue;
+                };
+                let op = op_val.get("op").and_then(Value::as_str).unwrap_or("");
+                let method = if op == "call" {
+                    op_val.get("method").and_then(Value::as_str).unwrap_or("")
+                } else {
+                    op
+                };
+                if policy::is_credential_call(model, method) {
+                    let target = self
+                        .configured_target(&client, environment, Capability::OdooWriteRequest)
+                        .await?;
+                    self.reject_credential_call(
+                        Some(&client.client_id),
+                        &target.env,
+                        model,
+                        method,
+                        op_val.get("args").unwrap_or(&json!([])),
+                        op_val.get("kwargs").unwrap_or(&json!({})),
+                    )
+                    .await?;
+                }
+            }
+        }
         match name {
             "envs" => self.tool_envs(&client, arguments).await,
             "whoami" | "search_read" | "read" | "search" | "search_count" | "fields" | "models"
@@ -93,6 +123,7 @@ impl Core {
             "create" | "write" | "unlink" | "call" => {
                 self.tool_mutation(&client, name, arguments).await
             }
+            "batch_write" => self.tool_batch_write(&client, arguments).await,
             "wait" => self.tool_wait(&client, arguments).await,
             "read_group" => self.tool_read_group(&client, arguments).await,
             "ref" => self.tool_ref(&client, arguments).await,
@@ -119,6 +150,16 @@ impl Core {
             "dashboard_delete" => self.tool_dashboard_delete(&client, arguments).await,
             "approval_status" => self.tool_approval_status(&client, arguments).await,
             "onchange" => self.tool_onchange(&client, arguments).await,
+            "themes" => self.tool_themes(arguments).await,
+            "theme_save" => self.tool_theme_save(&client, arguments).await,
+            "theme_apply" => self.tool_theme_apply(arguments).await,
+            "theme_delete" => self.tool_theme_delete(arguments).await,
+            "plugins" => self.tool_plugins(arguments).await,
+            "plugin_save" => self.tool_plugin_save(&client, arguments).await,
+            "plugin_logs" => self.tool_plugin_logs(&client, arguments).await,
+            "plugin_run" => self.tool_plugin_run(&client, arguments).await,
+            "plugin_restore" => self.tool_plugin_restore(&client, arguments).await,
+            "plugin_delete" => self.tool_plugin_delete(arguments).await,
             _ => Err(ToolError::invalid(format!("unknown tool: {name}"))),
         }
     }

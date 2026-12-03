@@ -16,6 +16,7 @@ pub struct Vault {
     pub(crate) database: Arc<Database>,
     pub(crate) data: VaultData,
     pub(crate) clock: crate::config::Clock,
+    pub(crate) generation: u64,
 }
 impl Vault {
     pub(crate) fn exists(path: &Path) -> bool {
@@ -81,6 +82,7 @@ impl Vault {
             database: Arc::new(database),
             data,
             clock: crate::config::Clock::new(None),
+            generation: 0,
         })
     }
     /// Synchronous I/O and KDF; call outside Tokio worker threads.
@@ -100,6 +102,7 @@ impl Vault {
             database,
             data,
             clock: crate::config::Clock::new(floor),
+            generation: 0,
         };
         // Add the reserved local profile once to older vaults without changing existing grants, and keep its label.
         let stdio = |g: &crate::clients::ClientGrant| g.id == crate::clients::STDIO_CLIENT_ID;
@@ -142,6 +145,24 @@ impl Vault {
         }
         result
     }
+    /// Dashboard and revision mutation path: copy, apply, and sync dedicated SQLite tables without rewriting `config`.
+    pub(crate) fn update_dashboards<T>(
+        &mut self,
+        apply: impl FnOnce(&mut VaultData) -> Result<T>,
+    ) -> Result<T> {
+        let before = self.data.clone();
+        let result = apply(&mut self.data).and_then(|value| {
+            let dashboards = &self.data.dashboards;
+            let revisions = &self.data.dashboard_revisions;
+            crate::database::blocking(|| self.database.sync_dashboards(dashboards, revisions))?;
+            self.generation = self.generation.wrapping_add(1);
+            Ok(value)
+        });
+        if result.is_err() {
+            self.data = before;
+        }
+        result
+    }
     /// Nondecreasing expiry clock for temporary modes and rules.
     pub(crate) fn now(&self) -> chrono::DateTime<chrono::Utc> {
         self.clock.now()
@@ -149,13 +170,18 @@ impl Vault {
     pub(crate) fn save(&mut self) -> Result<()> {
         self.data.clock_floor = Some(self.clock.now());
         let clear = crate::database::encode_config(&self.data)?;
+        let dashboards = &self.data.dashboards;
+        let revisions = &self.data.dashboard_revisions;
         // Async callers retain their state guard but yield the worker thread.
         crate::database::blocking(|| {
             self.database.transaction(|tx| {
                 tx.execute("UPDATE config SET data=?1 WHERE id=1", [clear.as_slice()])?;
+                crate::database::sync_dashboards_tx(tx, dashboards, revisions)?;
                 Ok(())
             })
-        })
+        })?;
+        self.generation = self.generation.wrapping_add(1);
+        Ok(())
     }
 }
 
@@ -308,5 +334,117 @@ mod tests {
         drop(Vault::create(&path, "another password").unwrap());
         let vault = Vault::unlock(&path, "another password").unwrap();
         assert_eq!(vault.data().global_context, serde_json::json!({}));
+    }
+
+    #[test]
+    fn v4_databases_migrate_dashboards_and_revisions_to_dedicated_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.sqlite3");
+        drop(Vault::create(&path, "fictional password").unwrap());
+        {
+            let database = crate::database::Database::open(&path, "fictional password").unwrap();
+            let v4_config = serde_json::json!({
+                "environments": [],
+                "global_context": {},
+                "dashboards": [{
+                    "id": "dash-1",
+                    "name": "Ops",
+                    "default_environment_id": "env-1",
+                    "widgets": [{
+                        "id": "w-1",
+                        "title": "Orders",
+                        "spec": {"kind": "kpi", "model": "sale.order"}
+                    }],
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-02T00:00:00Z"
+                }],
+                "dashboard_revisions": [{
+                    "dashboard_id": "dash-1",
+                    "replaced_at": "2026-01-02T00:00:00Z",
+                    "replaced_by": "user",
+                    "dashboard": {
+                        "id": "dash-1",
+                        "name": "Ops v0",
+                        "widgets": [],
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-01-01T00:00:00Z"
+                    }
+                }],
+                "views": [{
+                    "id": "view-1",
+                    "name": "Legacy View",
+                    "model": "res.partner",
+                    "domain": [],
+                    "fields": ["name"],
+                    "limit": 20,
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "updated_at": "2026-01-01T00:00:00Z"
+                }]
+            });
+            let encoded = serde_json::to_vec(&v4_config).unwrap();
+            let conn = database.lock().unwrap();
+            conn.execute_batch(
+                "DROP TABLE dashboards; DROP TABLE dashboard_revisions; PRAGMA user_version=4;",
+            )
+            .unwrap();
+            conn.execute("UPDATE config SET data=?1 WHERE id=1", [encoded.as_slice()])
+                .unwrap();
+        }
+
+        let mut vault = Vault::unlock(&path, "fictional password").unwrap();
+        assert_eq!(vault.data().dashboards.len(), 2);
+        assert_eq!(vault.data().dashboards[0].id, "dash-1");
+        assert_eq!(vault.data().dashboards[0].widgets[0].environment_ids, ["env-1"]);
+        assert_eq!(vault.data().dashboards[1].id, "view-1");
+        assert_eq!(vault.data().dashboard_revisions.len(), 1);
+        assert_eq!(vault.data().dashboard_revisions[0].dashboard.name, "Ops v0");
+
+        {
+            let conn = vault.database.lock().unwrap();
+            let version: i64 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 5);
+            let dash_rows: i64 = conn
+                .query_row("SELECT count(*) FROM dashboards", [], |r| r.get(0))
+                .unwrap();
+            let rev_rows: i64 = conn
+                .query_row("SELECT count(*) FROM dashboard_revisions", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!((dash_rows, rev_rows), (2, 1));
+            let raw_config: Vec<u8> = conn
+                .query_row("SELECT data FROM config WHERE id=1", [], |r| r.get(0))
+                .unwrap();
+            let stored_json: serde_json::Value = serde_json::from_slice(&raw_config).unwrap();
+            assert_eq!(stored_json["dashboards"], serde_json::json!([]));
+            assert!(stored_json.get("dashboard_revisions").is_none());
+            assert!(stored_json.get("views").is_none());
+        }
+
+        // Dashboards can exceed the 16 MiB config blob limit without failing save().
+        let big_html = "x".repeat(500_000);
+        for i in 0..36 {
+            let dash: crate::dashboards::Dashboard = serde_json::from_value(serde_json::json!({
+                "id": format!("big-{i}"),
+                "name": format!("Big {i}"),
+                "widgets": [{
+                    "id": "art",
+                    "title": "Art",
+                    "environment_ids": ["env-1"],
+                    "spec": { "kind": "artifact", "html": big_html, "datasets": [] }
+                }],
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap();
+            vault.data_mut().dashboards.push(dash);
+        }
+        vault.save().unwrap();
+        vault.database.sync_dashboards(&vault.data().dashboards, &vault.data().dashboard_revisions).unwrap();
+        drop(vault);
+
+        let reopened = Vault::unlock(&path, "fictional password").unwrap();
+        assert_eq!(reopened.data().dashboards.len(), 38);
+        assert_eq!(reopened.data().dashboard_revisions.len(), 1);
     }
 }

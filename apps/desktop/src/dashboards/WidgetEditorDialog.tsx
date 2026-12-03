@@ -6,10 +6,11 @@ import { Icon } from "../Icon";
 import Select from "../Select";
 import { dialogContent, dialogOverlay } from "../ConfirmDialog";
 import { formatAppError, normalizeAppError, type ErrorState } from "../appError";
-import { Banner, Button, IconButton, field } from "../ui";
+import { Banner, Button, IconButton, cx, field } from "../ui";
 import {
   ArtifactFields,
   DEFAULT_MARKDOWN,
+  MAX_ARTIFACT_HTML_BYTES,
   MarkdownFields,
   PlacementFields,
   QueryFields,
@@ -26,6 +27,7 @@ import {
   isQueryKind,
   querySpec,
   textSpec,
+  utf8ByteLength,
   type ActionState,
   type ArtifactState,
   type QueryState,
@@ -57,7 +59,9 @@ export function WidgetEditorDialog({
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [colSpan, setColSpan] = useState<number>(initial?.col_span ?? 4);
+  const [colStart, setColStart] = useState<number | undefined>(initial?.col_start);
   const [hideHeader, setHideHeader] = useState(initial?.hide_header ?? false);
+  const [css, setCss] = useState(initial?.css ?? "");
   const [envIds, setEnvIds] = useState<string[]>(initial?.environment_ids ?? (envs[0] ? [envs[0].id] : []));
   const toggleEnv = (id: string) =>
     setEnvIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -68,6 +72,7 @@ export function WidgetEditorDialog({
   const [query, setQuery] = useState<QueryState>(() => initQuery(spec, nextFilterId));
   const [columnsError, setColumnsError] = useState("");
   const [datasets, setDatasets] = useState(() => initDatasets(spec));
+  const [datasetsValid, setDatasetsValid] = useState(true);
   const [template, setTemplate] = useState(() => initTemplate(spec));
   const [markdown, setMarkdown] = useState(spec?.kind === "markdown" ? spec.content : "");
   const [section, setSection] = useState(spec?.kind === "markdown" && Boolean(spec.section));
@@ -91,6 +96,14 @@ export function WidgetEditorDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if ((kind === "text" || kind === "artifact") && !datasetsValid) {
+      setError(t("views.invalidDatasetDomain", "Fix invalid dataset domain JSON before saving."));
+      return;
+    }
+    if (kind === "artifact" && utf8ByteLength(artifact.html) > MAX_ARTIFACT_HTML_BYTES) {
+      setError(t("views.artifactHtmlTooLarge", "Artifact HTML exceeds the 512 KB (512,000 bytes) limit."));
+      return;
+    }
     let built: WidgetSpec | null;
     if (isQueryKind(kind)) built = querySpec(kind, query);
     else if (kind === "text") built = textSpec(template, datasets, envIds);
@@ -109,10 +122,11 @@ export function WidgetEditorDialog({
       description: description.trim(),
       // A section header spans the row (the backend enforces it too).
       col_span: span,
-      // Position and height come from resizing on the grid; the editor keeps them.
-      col_start: span === 12 || !initial?.col_start ? undefined : Math.min(initial.col_start, 13 - span),
+      // Position can be resized on the grid or cleared to auto-flow in the editor.
+      col_start: span === 12 || !colStart ? undefined : Math.min(colStart, 13 - span),
       height: initial?.height,
       hide_header: hideHeader || undefined,
+      css: css.trim() || undefined,
       // Kept in the environments list's order, so results read in a stable order.
       environment_ids: envs.filter((e) => envIds.includes(e.id)).map((e) => e.id),
       page: page || undefined,
@@ -121,7 +135,7 @@ export function WidgetEditorDialog({
     }).catch((reason: unknown) => setError(normalizeAppError(reason))).finally(() => setSaving(false));
   };
 
-  const datasetProps = { datasets, setDatasets, envs, envIds };
+  const datasetProps = { datasets, setDatasets, onValidityChange: setDatasetsValid, envs, envIds };
 
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -184,6 +198,16 @@ export function WidgetEditorDialog({
                 )}
               </div>
 
+              <details className="grid gap-1" open={Boolean(css)}>
+                <summary className="text-xs font-medium text-fg-2 cursor-pointer">{t("dashboards.widgetCss")}</summary>
+                <label className={cx(field, "mt-1.5")}>
+                  <span className="sr-only">{t("dashboards.widgetCss")}</span>
+                  <textarea className="mono text-xs min-h-[96px]" spellCheck={false} value={css} onChange={(e) => setCss(e.target.value)}
+                    placeholder={":scope { border-color: var(--accent) }\n[data-part=header] { background: var(--accent-soft) }"} />
+                </label>
+                <p className="m-0 text-2xs text-fg-3">{t("dashboards.widgetCssHint")}</p>
+              </details>
+
               {kind !== "markdown" && (
                 <fieldset className="grid gap-1 border-0 p-0 m-0">
                   <legend className="text-xs font-medium text-fg-2 mb-1">{t("dashboards.widgetEnvironments")}</legend>
@@ -204,20 +228,22 @@ export function WidgetEditorDialog({
               )}
               {kind === "markdown" && <MarkdownFields markdown={markdown} setMarkdown={setMarkdown} section={section} setSection={setSection} />}
               {kind === "text" && <TextFields {...datasetProps} template={template} setTemplate={setTemplate} />}
-              {kind !== "markdown" && kind !== "artifact" && (
-                <PlacementFields
-                  kind={kind}
-                  page={page}
-                  setPage={setPage}
-                  action={action}
-                  onAction={(patch) => setAction((prev) => ({ ...prev, ...patch }))}
-                  pages={pages}
-                  params={params}
-                />
-              )}
               {kind === "artifact" && (
                 <ArtifactFields {...datasetProps} value={artifact} onChange={(patch) => setArtifact((prev) => ({ ...prev, ...patch }))} />
               )}
+              <PlacementFields
+                kind={kind}
+                page={page}
+                setPage={setPage}
+                colSpan={colSpan}
+                colStart={colStart}
+                setColStart={setColStart}
+                section={kind === "markdown" && section}
+                action={action}
+                onAction={(patch) => setAction((prev) => ({ ...prev, ...patch }))}
+                pages={pages}
+                params={params}
+              />
             </div>
             <div className="flex justify-end gap-2 px-4 py-3 border-t border-line">
               <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>

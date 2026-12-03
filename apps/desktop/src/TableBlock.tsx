@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import CopyButton from "./CopyButton";
 import { highlight } from "./shell/highlight";
 import type { Field } from "./shell/complete";
@@ -25,7 +25,11 @@ export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolea
   /** Open the table in a window of its own. */
   popOut?: (table: Table, footer?: string) => void;
   /** Alias names, so commands in table cells highlight like typed ones. */
-  aliases?: string[] } | null>(null);
+  aliases?: string[];
+  /** Plugin actions for tables of their model; each gets the ids of the selected rows, or of every row. */
+  recordActions?: RecordAction[] } | null>(null);
+
+export type RecordAction = { key: string; label: string; icon: IconName; model: string; run: (ids: number[]) => void };
 
 /** `pos` ("row:column") and `active` support keyboard navigation; `pin` keeps the column visible when scrolling sideways. */
 /** How a value reads once its field is known: selection labels, datetimes in local time, booleans as marks.
@@ -317,11 +321,23 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
       <span className="inline-flex flex-none items-center gap-1.5 select-none">
         <button type="button" className="term-copy" aria-label={t(expanded ? "shell.collapseTable" : "shell.expandTable")} data-tip={t(expanded ? "shell.collapseTable" : "shell.expandTable")}
           aria-pressed={expanded} onClick={onToggle}><Icon name={expanded ? "table" : "rows"} /></button>
+        {table.model && <RecordActionButtons model={table.model} ids={() => {
+          const at = table.columns.indexOf("id");
+          const picked = selectedRows.size ? [...selectedRows].sort((a, b) => a - b).map((r) => rows[r]).filter(Boolean) : rows;
+          return at < 0 ? [] : picked.map((row) => row[at]).filter((id): id is number => Number.isInteger(id));
+        }} hasIds={table.columns.includes("id")} />}
         {actions?.popOut && <button type="button" className="term-copy" aria-label={t("shell.openInWindow")} data-tip={t("shell.openInWindow")} onClick={() => actions.popOut?.(table, footer)}><Icon name="external" /></button>}
         <CopyTable table={{ ...table, rows }} />
       </span>
     </div>}
   </div>;
+}
+
+function RecordActionButtons({ model, ids, hasIds }: { model: string; ids: () => number[]; hasIds: boolean }) {
+  const actions = useContext(CellActions);
+  const mine = hasIds ? actions?.recordActions?.filter((action) => action.model === model) ?? [] : [];
+  return <>{mine.map((action) => <button key={action.key} type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
+    data-tip={action.label} onClick={() => { const list = ids(); if (list.length) action.run(list); }}><Icon name={action.icon} />{action.label}</button>)}</>;
 }
 
 const menuItem = "h-6 px-2 rounded-sm text-fg font-sans text-xs text-left cursor-pointer hover:bg-accent-soft focus-visible:bg-accent-soft";

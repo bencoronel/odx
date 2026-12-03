@@ -3,7 +3,7 @@ import type { Pending } from "./ipc";
 import { useTranslation } from "react-i18next";
 import { Json } from "./json";
 import { isRecord } from "./shell/commands";
-import { valuesTable, valuesTables } from "./ui";
+import { chip, cx, valuesTable, valuesTables } from "./ui";
 
 const isEmpty = (value: unknown) => value == null || (typeof value === "object" && Object.keys(value).length === 0);
 
@@ -52,6 +52,67 @@ function RelationSteps({ steps }: { steps: NonNullable<ReturnType<typeof relatio
   </li>)}</ul>;
 }
 
+export function isMany2OneTuple(value: unknown): value is [number, string] {
+  return Array.isArray(value) && value.length === 2 && Number.isInteger(value[0]) && typeof value[1] === "string";
+}
+
+export function formatCompactValue(value: unknown): string {
+  const steps = relationSteps(value);
+  if (steps) return `[${steps.length} rel]`;
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (value === null) return "null";
+  if (isMany2OneTuple(value)) return `${value[1]} (#${value[0]})`;
+  if (typeof value === "string") return value.length > 28 ? `${value.slice(0, 27)}…` : value;
+  const raw = JSON.stringify(value) ?? String(value);
+  return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
+}
+
+export function RecordIds({ ids, limit = 10, className }: { ids: number[]; limit?: number; className?: string }) {
+  if (ids.length === 0 || ids.length > limit) return null;
+  return <span className={cx("mono text-xs text-fg-2", className)}>{ids.map((id) => `#${id}`).join(", ")}</span>;
+}
+
+function CellValue({ value }: { value: unknown }) {
+  const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
+  const steps = relationSteps(value);
+  if (steps) return <RelationSteps steps={steps} />;
+  if (value === true) {
+    return <span className="inline-flex items-center gap-1.5">
+      <span className={chip({ tone: "ok" })}>{tr("approvals.yes", "Yes")}</span>
+      <code className="text-fg-3! text-xs">true</code>
+    </span>;
+  }
+  if (value === false) {
+    return <span className="inline-flex items-center gap-1.5">
+      <span className={chip({ tone: "neutral" })}>{tr("approvals.no", "No")}</span>
+      <code className="text-fg-3! text-xs">false · {tr("approvals.unset", "unset")}</code>
+    </span>;
+  }
+  if (value === null) {
+    return <span className="inline-flex items-center gap-1.5">
+      <span className={chip({ tone: "neutral" })}>{tr("approvals.unset", "unset")}</span>
+      <code className="text-fg-3! text-xs">null</code>
+    </span>;
+  }
+  if (isMany2OneTuple(value)) {
+    return <span className="inline-flex items-center gap-1.5 flex-wrap">
+      <span>{value[1]}</span>
+      <code className="text-fg-3! text-xs">#{value[0]}</code>
+    </span>;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return <code className="text-fg-3!">[]</code>;
+    if (value.length <= 12 && value.every((v) => v === null || ["string", "number", "boolean"].includes(typeof v))) {
+      return <span className="inline-flex flex-wrap items-center gap-1">
+        {value.map((item, idx) => <span key={idx} className={chip()}>{item === null ? "null" : String(item)}</span>)}
+      </span>;
+    }
+  }
+  return <code>{typeof value === "string" ? value : <Json value={value} />}</code>;
+}
+
 export function ValuesTable({ values }: { values: Record<string, unknown>[] }) {
   const { t } = useTranslation();
   return <div className={valuesTables}>
@@ -60,7 +121,7 @@ export function ValuesTable({ values }: { values: Record<string, unknown>[] }) {
       <thead><tr><th scope="col">{t("approvals.field")}</th><th scope="col">{t("approvals.value")}</th></tr></thead>
       <tbody>{Object.entries(record).map(([field, value]) => <tr key={field}>
         <th scope="row" className="mono">{field}</th>
-        <td>{relationSteps(value) ? <RelationSteps steps={relationSteps(value)!} /> : <code>{typeof value === "string" ? value : <Json value={value} />}</code>}</td>
+        <td><CellValue value={value} /></td>
       </tr>)}</tbody>
     </table>)}
     {values.length > SHOWN_RECORDS && <p className="text-fg-3 text-sm">{t("approvals.moreRecords", { count: values.length - SHOWN_RECORDS })}</p>}

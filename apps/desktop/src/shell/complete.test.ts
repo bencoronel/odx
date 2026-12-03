@@ -15,6 +15,9 @@ describe("completion", () => {
     expect(values("\\his")).toEqual(["\\history"]);
     expect(values("\\d")).toEqual(["\\d", "\\dm"]);
   });
+  it("offers plugin tools as commands", () => {
+    expect(values("stock", { ...ctx, plugins: [{ name: "stock-check", description: "Stock in Mirakl" }] })).toEqual(["stock-check"]);
+  });
   it("suggests models, options and fields by position", () => {
     expect(values("search sale")).toEqual(["sale.order", "sale.order.line"]);
     expect(values("search order")).toEqual(["sale.order", "sale.order.line"]);

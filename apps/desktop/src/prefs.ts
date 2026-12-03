@@ -26,3 +26,17 @@ export const readSnippets = () => readPref(SNIPPETS_KEY, (raw): ShellSnippet[] |
   return Array.isArray(list) ? list.filter((s): s is ShellSnippet => typeof s?.id === "string" && typeof s?.name === "string" && typeof s?.command === "string") : undefined;
 }, []);
 export const writeSnippets = (snippets: ShellSnippet[]) => writePref(SNIPPETS_KEY, JSON.stringify(snippets));
+
+const PENDING_BUNDLE_ENVS_KEY = "odx.bundle.pendingEnvs";
+export const readPendingBundleEnvsRaw = () => readPref(PENDING_BUNDLE_ENVS_KEY, (raw): unknown[] | undefined => {
+  const list: unknown = JSON.parse(raw);
+  return Array.isArray(list) ? list : undefined;
+}, []);
+export const writePendingBundleEnvsRaw = (envs: unknown[]) => writePref(PENDING_BUNDLE_ENVS_KEY, JSON.stringify(envs));
+
+const PENDING_BUNDLE_RELINKS_KEY = "odx.bundle.pendingRelinks";
+export const readPendingBundleRelinksRaw = () => readPref(PENDING_BUNDLE_RELINKS_KEY, (raw): unknown[] | undefined => {
+  const list: unknown = JSON.parse(raw);
+  return Array.isArray(list) ? list : undefined;
+}, []);
+export const writePendingBundleRelinksRaw = (items: unknown[]) => writePref(PENDING_BUNDLE_RELINKS_KEY, JSON.stringify(items));

@@ -10,6 +10,8 @@ export type CompletionContext = {
   connected: boolean;
   /** Saved aliases (name → command), offered as commands. */
   aliases?: Record<string, string>;
+  /** Plugin tools, offered as commands. */
+  plugins?: { name: string; description: string }[];
 };
 export type Completion = {
   /** Start position of text replaced on acceptance. */
@@ -188,7 +190,8 @@ export function completions(input: string, ctx: CompletionContext): Completion |
   const before = input.slice(0, from).trim().split(/\s+/).filter(Boolean);
   if (!before.length) {
     const aliases = Object.entries(ctx.aliases ?? {}).map(([name, command]) => ({ name, detail: command, translateDetail: false }));
-    const items = rank([...COMMANDS, ...aliases], (c) => c.name, partial).map((c) => ({ value: c.name, detail: c.detail, translateDetail: c.translateDetail, kind: "command" as const }));
+    const plugins = (ctx.plugins ?? []).map(({ name, description }) => ({ name, detail: description, translateDetail: false }));
+    const items = rank([...COMMANDS, ...aliases, ...plugins], (c) => c.name, partial).map((c) => ({ value: c.name, detail: c.detail, translateDetail: c.translateDetail, kind: "command" as const }));
     return { from, items, suffix: " " };
   }
   const [verb] = before;

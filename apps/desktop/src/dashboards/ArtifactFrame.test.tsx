@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { artifactExportHtml } from "./ArtifactFrame";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { ArtifactFrame, artifactExportHtml } from "./ArtifactFrame";
+
+afterEach(cleanup);
 
 describe("artifactExportHtml", () => {
   it("embeds data inertly and keeps the no-network CSP", () => {
@@ -26,5 +29,15 @@ describe("artifactExportHtml", () => {
     const bootstrap = html.split("<script>")[1].split("</script>")[0];
     expect(() => new Function(bootstrap)).not.toThrow();
     expect(bootstrap).toContain("odx:query");
+  });
+});
+
+describe("ArtifactFrame", () => {
+  it("uses the passed title on the iframe and falls back to Odx Artifact", () => {
+    const { rerender } = render(<ArtifactFrame html="<p>hi</p>" datasets={{}} height={200} environments={[]} title="Sales Breakdown" />);
+    expect(screen.getByTestId("dashboard-artifact-frame").getAttribute("title")).toBe("Sales Breakdown");
+
+    rerender(<ArtifactFrame html="<p>hi</p>" datasets={{}} height={200} environments={[]} />);
+    expect(screen.getByTestId("dashboard-artifact-frame").getAttribute("title")).toBe("Odx Artifact");
   });
 });

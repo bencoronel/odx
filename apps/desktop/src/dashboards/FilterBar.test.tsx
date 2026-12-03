@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -5,7 +6,7 @@ vi.mock("../ipc", () => ({
   ipc: { dashboardParamOptions: vi.fn(async () => [{ value: "1", label: "Ana" }, { value: "2", label: "Luis" }]) },
 }));
 
-import { FilterBar } from "./FilterBar";
+import { FilterBar, type ParamValues } from "./FilterBar";
 
 afterEach(cleanup);
 
@@ -23,4 +24,32 @@ it("picks a record from the keyboard", async () => {
   fireEvent.focus(input);
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("listbox")).toBeNull();
+});
+
+it("clears a date_range with default_preset to All and resets back to default_preset", () => {
+  function Harness() {
+    const [values, setValues] = useState<ParamValues>({});
+    return (
+      <FilterBar
+        dashboardId="d"
+        params={[{ id: "period", label: "Period", kind: "date_range", default_preset: "this_month" }]}
+        values={values}
+        onChange={setValues}
+      />
+    );
+  }
+  render(<Harness />);
+  const trigger = screen.getByRole("button", { name: "Period" });
+  expect(trigger.textContent).toContain("This month");
+  expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull();
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(trigger.textContent).toContain("All");
+  const reset = screen.getByRole("button", { name: "Reset filters" });
+  expect(reset).toBeTruthy();
+
+  fireEvent.click(reset);
+  expect(trigger.textContent).toContain("This month");
+  expect(screen.queryByRole("button", { name: "Reset filters" })).toBeNull();
 });

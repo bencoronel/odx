@@ -1,11 +1,11 @@
 //! Text widget templates: Markdown with `{{dataset}}`, `{{dataset.field}}`, `{{param:id}}`,
 //! `{{= expression}}`, `{{#each dataset}}…{{/each}}` and `{{#if x}}…{{else}}…{{/if}}`.
 use super::{
-    expr::{Expr, format_number, truthy},
+    expr::{Expr, field_opt, format_number, truthy},
     params::ParamContext,
 };
 use chrono::NaiveDate;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 const MAX_OUTPUT: usize = 100_000;
 const MAX_NESTING: usize = 8;
@@ -221,9 +221,20 @@ fn render(nodes: &[Node], scopes: &mut Vec<&Value>, ctx: &mut Ctx<'_>) {
                 ctx.out.push_str(&text);
             }
             Node::Expr(e) => {
-                let empty = Map::new();
-                let row = scopes.last().and_then(|s| s.as_object()).unwrap_or(&empty);
-                ctx.out.push_str(&display(&e.eval(row, ctx.today)));
+                let value = e.eval_with(
+                    &|name| {
+                        for &scope in scopes.iter().rev() {
+                            if let Some(map) = scope.as_object()
+                                && let Some(v) = field_opt(map, name)
+                            {
+                                return v;
+                            }
+                        }
+                        ctx.params.value(name).unwrap_or(Value::Null)
+                    },
+                    ctx.today,
+                );
+                ctx.out.push_str(&display(&value));
             }
             Node::Each(path, body) => {
                 for item in items(resolve(scopes, path)) {
@@ -237,11 +248,14 @@ fn render(nodes: &[Node], scopes: &mut Vec<&Value>, ctx: &mut Ctx<'_>) {
                 }
             }
             Node::If(path, then, otherwise) => {
-                let branch = if truthy(resolve(scopes, path)) {
-                    then
+                let cond = if let Some(reference) = path.strip_prefix("param:") {
+                    ctx.params
+                        .value(reference.trim())
+                        .is_some_and(|v| truthy(&v))
                 } else {
-                    otherwise
+                    truthy(resolve(scopes, path))
                 };
+                let branch = if cond { then } else { otherwise };
                 render(branch, scopes, ctx);
             }
         }
@@ -299,5 +313,33 @@ mod tests {
         let out = tpl.render(&data, &ParamContext::default(), today);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(out.ends_with('…') && out.len() < MAX_STEPS, "{}", out.len());
+    }
+
+    #[test]
+    fn if_resolves_params_and_expr_resolves_outer_scopes_and_params() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let defs = serde_json::from_value::<Vec<super::super::params::DashboardParam>>(json!([
+            {"id": "month", "label": "Month", "kind": "month"},
+            {"id": "q", "label": "Query", "kind": "text"},
+            {"id": "mult", "label": "Multiplier", "kind": "text"}
+        ]))
+        .unwrap();
+        let given = BTreeMap::from([("mult".into(), json!(10))]);
+        let params = ParamContext::new(&defs, &given, today);
+        let data = json!({
+            "base": 5,
+            "items": {
+                "rows": [
+                    {"name": "A", "v": 2},
+                    {"name": "B", "v": 3, "base": 100}
+                ],
+                "total_count": 2
+            }
+        });
+        let tpl = Template::parse(
+            "{{#if param:month}}Y{{else}}N{{/if}}|{{#if param:q}}Q{{else}}noq{{/if}}|{{#each items}}{{name}}:{{= v * mult + base}},{{/each}}|{{= items.total_count}}",
+        )
+        .unwrap();
+        assert_eq!(tpl.render(&data, &params, today), "Y|noq|A:25,B:130,|2");
     }
 }

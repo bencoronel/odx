@@ -45,6 +45,7 @@ pub(super) fn clean_widget(mut w: DashboardWidget) -> DashboardWidget {
     trim(&mut w.description);
     trim_list(&mut w.environment_ids, true);
     trim_opt(&mut w.page);
+    trim_opt(&mut w.css);
     match &mut w.action {
         Some(WidgetAction::SetParam { param, field, page }) => {
             trim(param);
@@ -117,9 +118,13 @@ pub(super) fn clean_widget(mut w: DashboardWidget) -> DashboardWidget {
         WidgetSpec::Artifact {
             datasets,
             allowed_models,
+            plugin,
             ..
         } => {
             trim_list(allowed_models, true);
+            if let Some(id) = plugin {
+                *id = id.trim().to_owned();
+            }
             datasets.iter_mut().for_each(clean_dataset);
         }
     }

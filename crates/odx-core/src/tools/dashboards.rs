@@ -559,6 +559,15 @@ impl Core {
         let (format, trunc) = common(&mut args)?;
         let reference = args.str("dashboard")?;
         let widget_id = args.str_opt("widget_id")?;
+        let offset = args.int(
+            "offset",
+            0,
+            0,
+            i64::from(crate::dashboards::MAX_ARTIFACT_QUERY_OFFSET),
+        )? as u32;
+        if offset > 0 && widget_id.is_none() {
+            return Err(ToolError::invalid("offset requires widget_id"));
+        }
         let params: std::collections::BTreeMap<String, Value> = match args.raw("params") {
             Some(v) => serde_json::from_value(v)
                 .map_err(|e| ToolError::invalid(format!("params must be an object: {e}")))?,
@@ -578,14 +587,14 @@ impl Core {
 
         let data = if let Some(wid) = widget_id {
             let res = self
-                .run_dashboard_widget(&found.id, &wid, &params, 0)
+                .run_dashboard_widget_as(&found.id, &wid, &params, offset, Some(client))
                 .await
                 .map_err(ToolError::from)?;
             serde_json::to_value(res)
                 .map_err(|e| ToolError::invalid(format!("serialize widget result: {e}")))?
         } else {
             let res = self
-                .run_dashboard(&found.id, &params)
+                .run_dashboard_as(&found.id, &params, Some(client))
                 .await
                 .map_err(ToolError::from)?;
             serde_json::to_value(res)

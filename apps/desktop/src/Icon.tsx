@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 
 export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "arrow" | "shield"
   | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner" | "calendar";
@@ -47,6 +47,20 @@ const paths: Record<IconName, string> = {
   calendar: "M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4",
 };
 
+/** A name from a plugin or another outside source that this set can draw. */
+export const isIconName = (name: string): name is IconName => Object.hasOwn(paths, name);
+
+// The applied theme's own drawings, by icon name (validated as path data by the core).
+let themed: Record<string, string> = {};
+const listeners = new Set<() => void>();
+export function setThemeIcons(icons: Record<string, string> | undefined) {
+  themed = icons ?? {};
+  for (const listener of listeners) listener();
+}
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const themedIcons = () => themed;
+
 export function Icon({ name, className, style }: { name: IconName; className?: string; style?: CSSProperties }) {
-  return <svg className={className ? `icon ${className}` : "icon"} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+  const icons = useSyncExternalStore(subscribe, themedIcons);
+  return <svg className={className ? `icon ${className}` : "icon"} style={{ strokeWidth: "var(--icon-stroke, 1.75)", ...style }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name] ?? paths[name]} /></svg>;
 }

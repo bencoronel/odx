@@ -95,7 +95,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
         <p className="mt-px mb-0.5 flex flex-wrap items-center gap-1.5 text-fg-3 text-sm">
           {event.environment_name
             ? <button type="button" className={cx(CELL_LINK, "inline-flex items-center gap-1.5")} data-tip={t("activity.filterBy", { name: event.environment_name })} onClick={() => filterBy({ environment_id: event.environment_id })}><StageBadge stage={stage} compact /><span>{event.environment_name}</span></button>
-            : t("activity.deleted")}
+            : t(event.environment_id ? "activity.deleted" : "activity.plugin")}
           <span>·</span>
           {event.client_id
             ? <button type="button" className={CELL_LINK} data-tip={t("activity.filterBy", { name: event.client_label ?? t("activity.thisClient") })} onClick={() => filterBy({ client_id: event.client_id! }, event.client_label)}>{event.client_label ?? t("activity.revoked")}</button>
@@ -197,7 +197,7 @@ const ActivityRow = memo(function ActivityRow({ event, index, day, selected, sta
       <code className={cx(method(methodTone(name, event.write)), methodColumn)} data-tip={name}><span>{name}</span></code>
       <span className={envListText}>
         <strong className="mono">{model}</strong>
-        <small className="flex items-center gap-1"><StageBadge stage={stage} compact /><span className="truncate">{event.environment_name ?? t("activity.deleted")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>
+        <small className="flex items-center gap-1"><StageBadge stage={stage} compact /><span className="truncate">{event.environment_name ?? t(event.environment_id ? "activity.deleted" : "activity.plugin")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>
       </span>
       <span className="inline-flex flex-none items-center gap-1.5 ml-auto text-fg-3 text-xs tabular-nums">
         <StatusDot tone={outcome.tone} data-tip={outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label} />

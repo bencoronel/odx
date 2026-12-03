@@ -61,6 +61,7 @@ impl Database {
                 "INSERT INTO config(id,data) VALUES(1,?1)",
                 [clear.as_slice()],
             )?;
+            sync_dashboards_tx(&tx, &data.dashboards, &data.dashboard_revisions)?;
             tx.commit()?;
             Ok(Self {
                 path: path.to_owned(),
@@ -76,22 +77,26 @@ impl Database {
         let mut connection = Self::connection(path, password)?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         // v3 shipped in 0.1.0-alpha.1; older storage never left development.
-        if !(3..=4).contains(&version) {
+        if !(3..=5).contains(&version) {
             return Err(OdxError::validation(
                 "validation.vault.version_unsupported",
                 "unsupported storage version",
             ));
         }
-        if version == 3 {
+        if version <= 4 {
             // Failure preserves the original database.
             let tx = connection.transaction()?;
-            migrate_v4(&tx)?;
+            if version == 3 {
+                migrate_v4(&tx)?;
+            }
+            migrate_v5(&tx)?;
             tx.commit()?;
         }
-        // Not a version bump: older binaries ignore extra indexes. Built once on databases that predate them.
+        // Not a version bump: older binaries ignore extra indexes and tables. Built once on databases that predate them.
         connection.execute_batch(
             "CREATE INDEX IF NOT EXISTS activity_environment_date ON activity(environment_id,at DESC,activity_key DESC);
-            CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);",
+            CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);
+            CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);",
         )?;
         Ok(Self {
             path: path.to_owned(),
@@ -162,7 +167,8 @@ impl Database {
         Ok(result)
     }
     pub fn load(&self) -> Result<VaultData> {
-        let clear = Zeroizing::new(self.lock()?.query_row(
+        let conn = self.lock()?;
+        let clear = Zeroizing::new(conn.query_row(
             "SELECT data FROM config WHERE id=1",
             [],
             |r| r.get::<_, Vec<u8>>(0),
@@ -170,7 +176,51 @@ impl Database {
         if clear.len() > MAX_CONFIG_BYTES {
             return Err(OdxError::Persistence);
         }
-        serde_json::from_slice(&clear).map_err(crate::security::decode_error)
+        let mut data: VaultData =
+            serde_json::from_slice(&clear).map_err(crate::security::decode_error)?;
+        let config_dashboards = std::mem::take(&mut data.dashboards);
+        let config_revisions = std::mem::take(&mut data.dashboard_revisions);
+
+        let mut dash_stmt = conn.prepare("SELECT data FROM dashboards ORDER BY rowid ASC")?;
+        let dash_rows = dash_stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        for row in dash_rows {
+            let blob = row?;
+            let mut dash: crate::dashboards::Dashboard =
+                serde_json::from_slice(&blob).map_err(crate::security::decode_error)?;
+            dash.move_default_environment_into_widgets();
+            data.dashboards.push(dash);
+        }
+        for dash in config_dashboards {
+            if !data.dashboards.iter().any(|existing| existing.id == dash.id) {
+                data.dashboards.push(dash);
+            }
+        }
+
+        let mut rev_stmt =
+            conn.prepare("SELECT data FROM dashboard_revisions ORDER BY id ASC")?;
+        let rev_rows = rev_stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+        for row in rev_rows {
+            let blob = row?;
+            let rev: crate::dashboards::DashboardRevision =
+                serde_json::from_slice(&blob).map_err(crate::security::decode_error)?;
+            data.dashboard_revisions.push(rev);
+        }
+        for rev in config_revisions {
+            if !data.dashboard_revisions.iter().any(|existing| {
+                existing.dashboard_id == rev.dashboard_id && existing.replaced_at == rev.replaced_at
+            }) {
+                data.dashboard_revisions.push(rev);
+            }
+        }
+
+        Ok(data)
+    }
+    pub fn sync_dashboards(
+        &self,
+        dashboards: &[crate::dashboards::Dashboard],
+        revisions: &[crate::dashboards::DashboardRevision],
+    ) -> Result<()> {
+        self.transaction(|tx| sync_dashboards_tx(tx, dashboards, revisions))
     }
     pub fn rekey(&self, current: &str, new: &str) -> Result<()> {
         if new.is_empty() {
@@ -213,12 +263,94 @@ impl Database {
     }
 }
 
+/// Insert dashboards and revisions into their dedicated tables within `tx`.
+fn insert_dashboards_tx(
+    tx: &Transaction<'_>,
+    dashboards: &[crate::dashboards::Dashboard],
+    revisions: &[crate::dashboards::DashboardRevision],
+) -> Result<()> {
+    if !dashboards.is_empty() {
+        let mut stmt = tx.prepare(
+            "INSERT OR REPLACE INTO dashboards(id, updated_at, data) VALUES(?1, ?2, ?3)",
+        )?;
+        for dash in dashboards {
+            let data = serde_json::to_vec(dash)?;
+            stmt.execute(rusqlite::params![
+                dash.id,
+                dash.updated_at.to_rfc3339(),
+                data.as_slice()
+            ])?;
+        }
+    }
+    if !revisions.is_empty() {
+        let mut stmt = tx.prepare(
+            "INSERT INTO dashboard_revisions(dashboard_id, replaced_at, replaced_by, bytes, data) VALUES(?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for rev in revisions {
+            let data = serde_json::to_vec(rev)?;
+            let bytes = i64::try_from(data.len()).map_err(|_| OdxError::Persistence)?;
+            stmt.execute(rusqlite::params![
+                rev.dashboard_id,
+                rev.replaced_at.to_rfc3339(),
+                rev.replaced_by,
+                bytes,
+                data.as_slice()
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+/// Persist all dashboards and revisions in their dedicated tables within `tx`.
+pub(crate) fn sync_dashboards_tx(
+    tx: &Transaction<'_>,
+    dashboards: &[crate::dashboards::Dashboard],
+    revisions: &[crate::dashboards::DashboardRevision],
+) -> Result<()> {
+    tx.execute("DELETE FROM dashboards", [])?;
+    tx.execute("DELETE FROM dashboard_revisions", [])?;
+    insert_dashboards_tx(tx, dashboards, revisions)
+}
+
 /// v3→v4: persisted Shell sessions.
 fn migrate_v4(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE shell_sessions (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL);
         PRAGMA user_version=4;",
     )?;
+    Ok(())
+}
+
+/// v4→v5: dedicated tables for dashboards and dashboard revisions.
+fn migrate_v5(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dashboards (
+            id TEXT PRIMARY KEY,
+            updated_at TEXT NOT NULL,
+            data BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dashboard_revisions (
+            id INTEGER PRIMARY KEY,
+            dashboard_id TEXT NOT NULL,
+            replaced_at TEXT NOT NULL,
+            replaced_by TEXT NOT NULL,
+            bytes INTEGER NOT NULL,
+            data BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS dashboard_revisions_dash ON dashboard_revisions(dashboard_id, replaced_at DESC);
+        CREATE INDEX IF NOT EXISTS dashboard_revisions_time ON dashboard_revisions(replaced_at ASC);",
+    )?;
+    let clear = Zeroizing::new(tx.query_row("SELECT data FROM config WHERE id=1", [], |r| {
+        r.get::<_, Vec<u8>>(0)
+    })?);
+    if clear.len() > MAX_CONFIG_BYTES {
+        return Err(OdxError::Persistence);
+    }
+    let data: VaultData = serde_json::from_slice(&clear).map_err(crate::security::decode_error)?;
+    insert_dashboards_tx(tx, &data.dashboards, &data.dashboard_revisions)?;
+    let stripped = encode_config(&data)?;
+    tx.execute("UPDATE config SET data=?1 WHERE id=1", [stripped.as_slice()])?;
+    tx.execute_batch("PRAGMA user_version=5;")?;
     Ok(())
 }
 

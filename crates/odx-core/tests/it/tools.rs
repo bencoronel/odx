@@ -992,9 +992,12 @@ async fn every_published_tool_is_routed_and_enforces_its_access() {
     let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
     let write_only = [
         "approval_status",
+        "batch_write",
         "create",
         "dashboard_delete",
         "dashboard_patch_widget",
+        "plugin_delete",
+        "theme_delete",
         "unlink",
         "write",
     ];
@@ -1732,7 +1735,7 @@ async fn dashboard_tools_hide_and_refuse_ungranted_environments() {
     let f = fixture().await;
     let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
     let pinned = json!({"id": "t", "title": "Orders", "environment_id": f._b,
-                        "spec": {"kind": "table", "model": "nest.order"}});
+                        "spec": {"kind": "table", "model": "nest.order", "fields": ["name"]}});
     let saved = f
         .core
         .save_dashboard(odx_core::DashboardDraft {
@@ -1876,10 +1879,10 @@ async fn agents_change_only_what_their_environments_cover() {
         expected_updated_at: None,
     };
     let on_a = json!({"id": "a", "title": "A", "environment_ids": [f.a],
-                      "spec": {"kind": "table", "model": "nest.order",
+                      "spec": {"kind": "table", "model": "nest.order", "fields": ["id"],
                                "columns": [{"name": "x", "expr": "1"}]}});
     let on_b = json!({"id": "b", "title": "B", "environment_ids": [f._b],
-                      "spec": {"kind": "table", "model": "nest.order"}});
+                      "spec": {"kind": "table", "model": "nest.order", "fields": ["id"]}});
     let who_b = json!([{"id": "who", "label": "Who", "kind": "record", "model": "res.users",
                         "environment_id": f._b}]);
     let mixed = f
@@ -1927,7 +1930,7 @@ async fn agents_change_only_what_their_environments_cover() {
 
     // Writing: B's widget keeps its spec, survives being left out and cannot be removed or deleted.
     let changed_b = json!({"id": "b", "title": "B", "environment_ids": [f._b],
-                           "spec": {"kind": "table", "model": "res.partner"}});
+                           "spec": {"kind": "table", "model": "res.partner", "fields": ["name"]}});
     let err = run(
         "dashboard_save",
         json!({"id": mixed.id, "name": "Mixed", "widgets": [changed_b]}),
@@ -2365,4 +2368,984 @@ async fn native_widgets_bind_params_and_compute() {
     broken[1]["spec"]["columns"][0]["expr"] = json!("id *");
     let err = f.core.save_dashboard(draft(broken)).await.unwrap_err();
     assert!(err.to_string().contains("double"), "{err}");
+}
+
+#[tokio::test]
+async fn sum_kpi_monitor_alerts_evaluate_metric_value() {
+    let f = fixture().await;
+    // res.partner read_group returns __count=15, amount_total=150.
+    // Threshold 50 is above count (15) but below sum (150), proving value is used instead of count.
+    let widget = json!({
+        "id": "sum-kpi",
+        "title": "Total Amount",
+        "environment_ids": [f.a],
+        "spec": {
+            "kind": "kpi",
+            "model": "res.partner",
+            "aggregate": {"kind": "sum", "field": "amount_total"}
+        }
+    });
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Sum Alert".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![serde_json::from_value(widget).unwrap()],
+            schedule: Some(odx_core::ViewScheduleDraft {
+                enabled: true,
+                environment_ids: vec![f.a.clone()],
+                interval_minutes: 60,
+                alert_on: odx_core::AlertCondition::CountAbove { threshold: 50 },
+            }),
+            monitor_widget_id: Some("sum-kpi".into()),
+            expected_updated_at: None,
+        })
+        .await
+        .unwrap();
+
+    let alerts = f.core.run_due_views().await.unwrap();
+    assert_eq!(alerts.len(), 1, "Sum KPI (150 > 50) must alert: {alerts:?}");
+    assert_eq!(alerts[0].view_id, dash.id);
+    assert_eq!(alerts[0].count, 150);
+    assert!(alerts[0].error.is_none());
+}
+
+#[tokio::test]
+async fn mcp_dashboard_run_audits_client_enforces_revision_and_supports_offset() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Paged".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![serde_json::from_value(json!({
+                "id": "tbl",
+                "title": "Pages",
+                "environment_ids": [f.a],
+                "spec": {"kind": "table", "model": "pages.many", "fields": ["display_name"], "limit": 2}
+            }))
+            .unwrap()],
+            schedule: None,
+            monitor_widget_id: None,
+            expected_updated_at: None,
+        })
+        .await
+        .unwrap();
+
+    // offset without widget_id is rejected.
+    let err = f
+        .core
+        .run_tool(&reader, "dashboard_run", json!({"dashboard": dash.id, "offset": 2}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code.as_str(), "invalid_arguments");
+
+    // offset with widget_id paginates Table rows.
+    let page2 = f
+        .core
+        .run_tool(
+            &reader,
+            "dashboard_run",
+            json!({"dashboard": dash.id, "widget_id": "tbl", "offset": 2, "format": "json"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page2.data["data"]["rows"][0]["id"], 3, "{}", page2.data);
+
+    // Activity audit records the MCP client actor (not desktop).
+    let activity = f
+        .core
+        .activity(None, odx_core::ActivityFilter::default())
+        .await
+        .unwrap();
+    assert!(
+        activity.events.iter().any(|e| {
+            e.client_id.as_deref() == Some(reader.client_id.as_str())
+                && e.operation.contains("pages.many")
+        }),
+        "expected MCP client actor {} in activity: {:?}",
+        reader.client_id,
+        activity.events
+    );
+
+    // A stale ClientIdentity after token rotation is rejected.
+    f.core
+        .replace_client_token(&reader.client_id)
+        .await
+        .unwrap();
+    let rotated_err = f
+        .core
+        .run_tool(
+            &reader,
+            "dashboard_run",
+            json!({"dashboard": dash.id, "widget_id": "tbl", "format": "json"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(rotated_err.code.as_str(), "unauthenticated");
+}
+
+#[tokio::test]
+async fn artifact_and_text_widgets_tolerate_partial_dataset_failures() {
+    let f = fixture().await;
+    f.core
+        .save_rule(read_rule("blocked.model", None))
+        .await
+        .unwrap();
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Partial".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![
+                serde_json::from_value(json!({
+                    "id": "art",
+                    "title": "Artifact",
+                    "environment_ids": [f.a],
+                    "spec": {
+                        "kind": "artifact",
+                        "html": "<div/>",
+                        "datasets": [
+                            {"name": "good", "kind": "search_count", "model": "pages.many"},
+                            {"name": "bad", "kind": "search_count", "model": "blocked.model"}
+                        ]
+                    }
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({
+                    "id": "txt",
+                    "title": "Text",
+                    "environment_ids": [f.a],
+                    "spec": {
+                        "kind": "text",
+                        "template": "{{good}}|{{bad}}|{{#each bad}}x{{/each}}",
+                        "datasets": [
+                            {"name": "good", "kind": "search_count", "model": "pages.many"},
+                            {"name": "bad", "kind": "search_read", "model": "blocked.model", "fields": ["name"]}
+                        ]
+                    }
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({
+                    "id": "all_bad",
+                    "title": "All Bad",
+                    "environment_ids": [f.a],
+                    "spec": {
+                        "kind": "artifact",
+                        "html": "<div/>",
+                        "datasets": [
+                            {"name": "bad", "kind": "search_count", "model": "blocked.model"}
+                        ]
+                    }
+                }))
+                .unwrap(),
+            ],
+            schedule: None,
+            monitor_widget_id: None,
+            expected_updated_at: None,
+        })
+        .await
+        .unwrap();
+
+    let run = f
+        .core
+        .run_dashboard(&dash.id, &Default::default())
+        .await
+        .unwrap();
+    let w = |id: &str| run.widgets.iter().find(|w| w.widget_id == id).unwrap();
+
+    let art = w("art");
+    assert!(art.error.is_none(), "{art:?}");
+    assert_eq!(art.warnings.len(), 1);
+    let Some(odx_core::WidgetRunData::Artifact { datasets, .. }) = &art.data else {
+        panic!("{art:?}");
+    };
+    assert_eq!(datasets["good"], 2500);
+    assert_eq!(datasets["bad"], 0);
+
+    let txt = w("txt");
+    assert!(txt.error.is_none(), "{txt:?}");
+    assert_eq!(txt.warnings.len(), 1);
+    let Some(odx_core::WidgetRunData::Text { content }) = &txt.data else {
+        panic!("{txt:?}");
+    };
+    assert_eq!(content, "2500|0|");
+
+    let all_bad = w("all_bad");
+    assert!(all_bad.data.is_none());
+    assert!(all_bad.error.is_some());
+}
+
+#[tokio::test]
+async fn artifact_widgets_run_the_code_of_a_widget_plugin() {
+    let f = fixture().await;
+    let draft = |placements: Value| -> odx_core::PluginDraft {
+        serde_json::from_value(json!({
+            "name": "Counter", "html": "<p>shared</p>", "placements": placements
+        }))
+        .unwrap()
+    };
+    let page = f.core.save_plugin(draft(json!([]))).await.unwrap();
+    let shared = f
+        .core
+        .save_plugin(draft(json!(["widget", "page"])))
+        .await
+        .unwrap();
+    assert_eq!(
+        shared.placements,
+        [
+            odx_core::PluginPlacement::Page,
+            odx_core::PluginPlacement::Widget
+        ]
+    );
+    let widget = |id: &str, plugin: &str| -> odx_core::DashboardWidget {
+        serde_json::from_value(json!({
+            "id": id, "title": id, "environment_ids": [f.a],
+            "spec": {"kind": "artifact", "html": "", "plugin": plugin,
+                "datasets": [{"name": "n", "kind": "search_count", "model": "pages.many"}]}
+        }))
+        .unwrap()
+    };
+    let dash = f
+        .core
+        .save_dashboard(odx_core::DashboardDraft {
+            pages: vec![],
+            params: vec![],
+            id: None,
+            name: "Shared".into(),
+            description: String::new(),
+            tags: vec![],
+            widgets: vec![widget("shared", &shared.id), widget("page", &page.id)],
+            schedule: None,
+            monitor_widget_id: None,
+            expected_updated_at: None,
+        })
+        .await
+        .unwrap();
+    let html = |run: &odx_core::DashboardRunResult, id: &str| {
+        let w = run.widgets.iter().find(|w| w.widget_id == id).unwrap();
+        match &w.data {
+            Some(odx_core::WidgetRunData::Artifact { html, .. }) => Ok(html.clone()),
+            _ => Err(w.error.clone().unwrap_or_default()),
+        }
+    };
+    let run = f
+        .core
+        .run_dashboard(&dash.id, &Default::default())
+        .await
+        .unwrap();
+    assert!(
+        html(&run, "shared").is_err(),
+        "off until the user turns it on"
+    );
+    f.core.set_plugin_enabled(&shared.id, true).await.unwrap();
+    f.core.set_plugin_enabled(&page.id, true).await.unwrap();
+    let run = f
+        .core
+        .run_dashboard(&dash.id, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(html(&run, "shared").unwrap(), "<p>shared</p>");
+    assert!(
+        html(&run, "page")
+            .unwrap_err()
+            .contains("not placed in widgets"),
+        "a page-only plugin does not run in widgets"
+    );
+}
+
+#[tokio::test]
+async fn plugin_calls_go_through_odx_to_listed_hosts_only() {
+    let f = fixture().await;
+    let draft = |hosts: Value| -> odx_core::PluginDraft {
+        serde_json::from_value(json!({
+            "name": "Carrier", "html": "<p/>", "permissions": ["net"], "hosts": hosts,
+            "actions": [{"id": "track", "label": "Track", "model": "stock.picking"}, {"id": "sync", "label": "Sync"}]
+        }))
+        .unwrap()
+    };
+    let plugin = f
+        .core
+        .save_plugin(draft(json!(["odx-test.invalid"])))
+        .await
+        .unwrap();
+    assert_eq!(plugin.actions.len(), 2);
+    let call = |url: &str| -> odx_core::PluginFetch {
+        serde_json::from_value(json!({
+            "url": url, "headers": {"Authorization": "Bearer {{secret:TOKEN}}"}
+        }))
+        .unwrap()
+    };
+    assert!(
+        f.core
+            .plugin_fetch(&plugin.id, call("https://odx-test.invalid/x"))
+            .await
+            .is_err(),
+        "off until the user turns it on"
+    );
+    f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    for url in [
+        "http://odx-test.invalid/x",
+        "https://other.invalid/x",
+        "https://odx-test.invalid:8443/x",
+        "https://user:pw@odx-test.invalid/x",
+    ] {
+        let err = f
+            .core
+            .plugin_fetch(&plugin.id, call(url))
+            .await
+            .unwrap_err();
+        assert!(!err.to_string().is_empty(), "{url}");
+    }
+    let err = f
+        .core
+        .plugin_fetch(&plugin.id, call("https://odx-test.invalid/x"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("TOKEN"), "{err}");
+    let names = f
+        .core
+        .set_plugin_secrets(
+            &plugin.id,
+            std::collections::BTreeMap::from([(
+                "TOKEN".to_owned(),
+                Some("fixture-token".to_owned()),
+            )]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(names, ["TOKEN"]);
+    // The name does not resolve: the call is made, fails, and is recorded without the secret.
+    assert!(
+        f.core
+            .plugin_fetch(&plugin.id, call("https://odx-test.invalid/x"))
+            .await
+            .is_err()
+    );
+    let events = f
+        .core
+        .activity(None, odx_core::ActivityFilter::default())
+        .await
+        .unwrap()
+        .events;
+    let recorded: Vec<_> = events
+        .iter()
+        .filter(|e| e.operation == "fetch:odx-test.invalid")
+        .collect();
+    assert_eq!(recorded.len(), 1, "only the call that was made: {events:?}");
+    assert_eq!(recorded[0].outcome, "failed");
+    assert!(!format!("{events:?}").contains("fixture-token"));
+    // New hosts turn it off; deleting it drops its secrets.
+    let moved = f
+        .core
+        .save_plugin(odx_core::PluginDraft {
+            id: Some(plugin.id.clone()),
+            ..draft(json!(["odx-test.invalid", "other.invalid"]))
+        })
+        .await
+        .unwrap();
+    assert!(!moved.enabled);
+    f.core.delete_plugin(&plugin.id).await.unwrap();
+    assert!(
+        f.core
+            .plugin_secret_names(&plugin.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn batch_write_queues_heterogeneous_ops_and_executes_in_parallel() {
+    let f = fixture().await;
+    let (writer, _) = client(&f, &[&f.a], &[Capability::OdooWriteRequest]).await;
+    f.core
+        .set_write_mode(&f.a, WriteMode::Approval, None)
+        .await
+        .unwrap();
+
+    // Queue write + create + call + unlink in a single batch_write call (defaults to wait_approval=false).
+    let queued = f
+        .core
+        .run_tool(
+            &writer,
+            "batch_write",
+            json!({
+                "env": "A",
+                "format": "json",
+                "operations": [
+                    {"op": "write", "model": "res.partner", "ids": [1], "values": {"name": "Ada"}},
+                    {"op": "create", "model": "res.partner", "values": {"name": "Grace"}},
+                    {"op": "call", "model": "sale.order", "method": "action_confirm", "ids": [3, 5]},
+                    {"op": "unlink", "model": "res.partner", "ids": [9]}
+                ]
+            }),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        queued.data["summary"],
+        json!({"executed": 0, "pending": 4, "failed": 0})
+    );
+    let pending_ids: Vec<String> = queued.data["pending_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(pending_ids.len(), 4);
+    assert!(queued.data["hint"].as_str().is_some());
+    assert_eq!(f.sim.counts.writes(), 0);
+
+    // All 4 approvals appear in core.approvals().
+    let approvals = f.core.approvals().await.unwrap();
+    assert_eq!(approvals.len(), 4);
+
+    // Approve all 4 in parallel and check approval_status reports all executed.
+    let handles: Vec<_> = pending_ids
+        .iter()
+        .map(|id| {
+            let core = f.core.clone();
+            let id = id.clone();
+            tokio::spawn(async move { core.decide(&id, true).await })
+        })
+        .collect();
+    for h in handles {
+        h.await.unwrap().unwrap();
+    }
+
+    let settled = f
+        .core
+        .run_tool(
+            &writer,
+            "approval_status",
+            json!({"ids": pending_ids, "wait_seconds": 5}),
+        )
+        .await
+        .unwrap();
+    let rows = settled.data.as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row["status"], "executed", "{row:?}");
+    }
+    assert_eq!(f.sim.counts.writes(), 4);
+
+    // Mixed batch: invalid operation or blocked rule fails per-operation without aborting valid ops.
+    f.core
+        .save_rule(
+            serde_json::from_value(json!({
+                "environment_id": f.a,
+                "model": "x.blocked",
+                "method": "all",
+                "kind": "method",
+                "action": "block",
+                "scope": {"kind": "environment", "environment_id": f.a},
+                "operations": ["write"],
+                "model_selector": {"kind": "exact", "value": "x.blocked"},
+                "context": {},
+                "max_records": 0
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let mixed = f
+        .core
+        .run_tool(
+            &writer,
+            "batch_write",
+            json!({
+                "env": "A",
+                "operations": [
+                    {"op": "create", "model": "res.partner", "vals_list": [{"name": "A"}, {"name": "B"}]},
+                    {"op": "write", "model": "res.partner", "ids": [0], "values": {"name": "BadId"}},
+                    {"op": "write", "model": "x.blocked", "ids": [1], "values": {"name": "Blocked"}},
+                    {"op": "call", "model": "res.partner", "method": "search_read"}
+                ]
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        mixed.data["summary"],
+        json!({"executed": 0, "pending": 1, "failed": 3})
+    );
+    assert_eq!(mixed.data["results"][0]["status"], "pending");
+    assert_eq!(mixed.data["results"][1]["status"], "error");
+    assert_eq!(mixed.data["results"][1]["error"]["code"], "invalid_arguments");
+    assert_eq!(mixed.data["results"][2]["status"], "error");
+    assert_eq!(mixed.data["results"][2]["error"]["code"], "forbidden");
+    assert_eq!(mixed.data["results"][3]["status"], "error");
+    assert_eq!(mixed.data["results"][3]["error"]["code"], "invalid_arguments");
+    let mixed_id = mixed.data["pending_ids"][0].as_str().unwrap().to_owned();
+    f.core.cancel_approval(&mixed_id).await.unwrap();
+
+    // Free-write mode executes create/write/call immediately while still requiring approval for unlink;
+    // wait_approval=true waits for the pending unlink to settle.
+    f.core
+        .set_write_mode(&f.a, WriteMode::Permanent, None)
+        .await
+        .unwrap();
+    let core = f.core.clone();
+    let w = writer.clone();
+    let task = tokio::spawn(async move {
+        core.run_tool(
+            &w,
+            "batch_write",
+            json!({
+                "env": "A",
+                "wait_approval": true,
+                "wait_seconds": 5,
+                "operations": [
+                    {"op": "create", "model": "res.partner", "values": {"name": "Auto"}},
+                    {"op": "unlink", "model": "res.partner", "ids": [2]}
+                ]
+            }),
+        )
+        .await
+    });
+    let approval = wait_pending(&f.core).await;
+    assert_eq!(approval["method"], "unlink");
+    f.core
+        .decide(approval["id"].as_str().unwrap(), true)
+        .await
+        .unwrap();
+    let waited = task.await.unwrap().unwrap();
+    assert_eq!(
+        waited.data["summary"],
+        json!({"executed": 2, "pending": 0, "failed": 0})
+    );
+    assert_eq!(waited.data["pending_ids"], json!([]));
+    assert!(waited.data.get("hint").is_none());
+    assert_eq!(waited.data["results"][0]["status"], "executed");
+    assert_eq!(waited.data["results"][0]["result"], json!([7]));
+    assert_eq!(waited.data["results"][1]["status"], "executed");
+    assert_eq!(waited.data["results"][1]["result"], json!(true));
+
+    // Credential calls inside batch_write remain forbidden even in free-write mode.
+    let cred_err = f
+        .core
+        .run_tool(
+            &writer,
+            "batch_write",
+            json!({
+                "env": "A",
+                "operations": [
+                    {"op": "create", "model": "res.users.apikeys.description", "values": {"name": "k"}}
+                ]
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(cred_err.code, "forbidden");
+}
+
+#[tokio::test]
+async fn plugins_keep_versions_scopes_and_code_updates() {
+    let f = fixture().await;
+    let draft = |html: &str, models: &[&str]| -> odx_core::PluginDraft {
+        serde_json::from_value(json!({
+            "name": "Scoped", "html": html, "permissions": ["odoo:read"], "models": models, "environments": ["A"]
+        }))
+        .unwrap()
+    };
+    let plugin = f
+        .core
+        .save_plugin(draft("<p>1</p>", &["res.partner"]))
+        .await
+        .unwrap();
+    assert_eq!(plugin.environments, std::slice::from_ref(&f.a));
+    f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    let query = |env: &str| -> odx_core::ArtifactQuery {
+        serde_json::from_value(
+            json!({"model": "res.partner", "environment": env, "fields": ["name"], "limit": 2}),
+        )
+        .unwrap()
+    };
+    assert!(f.core.plugin_query(&plugin.id, query("A")).await.is_ok());
+    let err = f
+        .core
+        .plugin_query(&plugin.id, query("B"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("outside"), "{err}");
+    // Reads by method: only the ones Odx treats as reads.
+    let call = |method: &str| -> odx_core::ShellCall {
+        serde_json::from_value(
+            json!({"environment_id": f.a, "model": "res.partner", "method": method, "args": [[]]}),
+        )
+        .unwrap()
+    };
+    assert!(
+        f.core
+            .plugin_call(&plugin.id, call("search_count"))
+            .await
+            .is_ok()
+    );
+    let err = f
+        .core
+        .plugin_call(&plugin.id, call("action_archive"))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("not a read method"), "{}", err.message);
+    // New code turns it off, unless the user lets it take code updates; a wider reach always does.
+    let saved = f
+        .core
+        .save_plugin(odx_core::PluginDraft {
+            id: Some(plugin.id.clone()),
+            ..draft("<p>2</p>", &["res.partner"])
+        })
+        .await
+        .unwrap();
+    assert!(!saved.enabled);
+    f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    f.core
+        .set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+    let saved = f
+        .core
+        .save_plugin(odx_core::PluginDraft {
+            id: Some(plugin.id.clone()),
+            ..draft("<p>3</p>", &["res.partner"])
+        })
+        .await
+        .unwrap();
+    assert!(saved.enabled && saved.code_updates);
+    let saved = f
+        .core
+        .save_plugin(odx_core::PluginDraft {
+            id: Some(plugin.id.clone()),
+            ..draft("<p>4</p>", &["res.partner", "res.users"])
+        })
+        .await
+        .unwrap();
+    assert!(!saved.enabled && !saved.code_updates);
+    // Each save kept the version it replaced; restoring the first is a new save.
+    let revisions = f.core.plugin_revisions(&plugin.id).await.unwrap();
+    assert_eq!(
+        revisions
+            .iter()
+            .map(|p| p.html.as_str())
+            .collect::<Vec<_>>(),
+        ["<p>3</p>", "<p>2</p>", "<p>1</p>"]
+    );
+    let first = revisions[2].updated_at.to_rfc3339();
+    let restored = f
+        .core
+        .restore_plugin_revision(&plugin.id, &first, "user")
+        .await
+        .unwrap();
+    assert_eq!(restored.html, "<p>1</p>");
+    assert_eq!(restored.models, ["res.partner"]);
+    assert!(f.core.plugin_revisions("%").await.unwrap().is_empty());
+    // A client on the plugin's environments alone may read its logs.
+    let (on_a, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    f.core.plugin_log(&plugin.id, "info", "hello");
+    let logs = f
+        .core
+        .run_tool(&on_a, "plugin_logs", json!({"id": plugin.id}))
+        .await
+        .unwrap();
+    assert_eq!(logs.data["logs"][0]["message"], "hello");
+    // A wider reach forgets what it logged under the old one.
+    f.core
+        .save_plugin(odx_core::PluginDraft {
+            id: Some(plugin.id.clone()),
+            ..serde_json::from_value(json!({
+                "name": "Scoped", "html": "<p>1</p>", "permissions": ["odoo:read"], "models": ["res.partner"]
+            }))
+            .unwrap()
+        })
+        .await
+        .unwrap();
+    let err = f
+        .core
+        .run_tool(&on_a, "plugin_logs", json!({"id": plugin.id}))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("every environment"), "{}", err.message);
+    let (everywhere, _) = client(&f, &[&f.a, &f._b], &[Capability::OdooRead]).await;
+    let logs = f
+        .core
+        .run_tool(&everywhere, "plugin_logs", json!({"id": plugin.id}))
+        .await
+        .unwrap();
+    assert_eq!(logs.data["logs"], json!([]));
+    // Now on every environment: a client on A alone may not change its code.
+    let err = f
+        .core
+        .run_tool(
+            &on_a,
+            "plugin_save",
+            json!({"id": plugin.id, "name": "Scoped", "html": "<p>x</p>", "permissions": ["odoo:read"], "models": ["res.partner"]}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("every environment"), "{}", err.message);
+    // Turning on takes the reviewed version only.
+    let current = f
+        .core
+        .plugins()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == plugin.id)
+        .unwrap();
+    assert!(
+        f.core
+            .enable_reviewed_plugin(&plugin.id, "2020-01-01T00:00:00Z")
+            .await
+            .is_err()
+    );
+    let reviewed = serde_json::to_value(current.updated_at).unwrap();
+    assert!(
+        f.core
+            .enable_reviewed_plugin(&plugin.id, reviewed.as_str().unwrap())
+            .await
+            .unwrap()
+            .enabled
+    );
+}
+
+#[tokio::test]
+async fn themes_save_for_agents_and_plugins_wait_for_the_user() {
+    let f = fixture().await;
+    let (reader, _) = client(&f, &[&f.a], &[Capability::OdooRead]).await;
+    let (writer, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    let run = |client: &ClientIdentity, name: &'static str, args: Value| {
+        let core = f.core.clone();
+        let client = client.clone();
+        async move { core.run_tool(&client, name, args).await }
+    };
+
+    let saved = run(
+        &reader,
+        "theme_save",
+        json!({
+            "name": "Sunset", "base": "light", "tokens": {"accent": "#ff7a59", "widget-radius": "14px"},
+            "background": {"image": "linear-gradient(#fff, #fec)", "animation": "drift"},
+            "widget_css": ":scope { border-color: gold }",
+            "icons": {"server": "M4 10h16v10H4z"},
+            "zone_css": {"sidebar": ":scope { background: #300 }", "statusbar": " "}
+        }),
+    )
+    .await
+    .unwrap();
+    let theme = saved.data["id"].as_str().unwrap().to_owned();
+    assert_eq!(saved.data["applied"], false);
+    let listed = run(&reader, "themes", json!({})).await.unwrap();
+    assert_eq!(listed.data["themes"][0]["tokens"]["accent"], "#ff7a59");
+    assert_eq!(
+        listed.data["themes"][0]["widget_css"],
+        ":scope { border-color: gold }"
+    );
+    assert_eq!(
+        listed.data["themes"][0]["icons"]["server"],
+        "M4 10h16v10H4z"
+    );
+    assert_eq!(
+        listed.data["themes"][0]["zone_css"],
+        json!({"sidebar": ":scope { background: #300 }"})
+    );
+    assert!(
+        listed.data["builtin"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("dark"))
+    );
+    // No window in this fixture: applying reports it instead of pretending.
+    let err = run(&reader, "theme_apply", json!({"id": theme}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "unavailable", "{err:?}");
+    let err = run(&reader, "theme_apply", json!({"id": "nope"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_arguments", "{err:?}");
+    for bad in [
+        json!({"name": "X", "tokens": {"bg": "url(https://example.com/x.png)"}}),
+        json!({"name": "X", "tokens": {"nope": "#fff"}}),
+        json!({"name": "X", "background": {"image": "url(https://example.com/x.png)"}}),
+        json!({"name": "X", "id": "not-a-theme"}),
+        json!({"name": "X", "widget_css": "a { background: url(https://example.com/x.png) }"}),
+        json!({"name": "X", "icons": {"server": "<path/>"}}),
+        json!({"name": "X", "zone_css": {"main": "a { color: red }"}}),
+    ] {
+        assert!(
+            run(&reader, "theme_save", bad.clone()).await.is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        run(&reader, "theme_delete", json!({"id": theme}))
+            .await
+            .is_err()
+    );
+    run(&writer, "theme_delete", json!({"id": theme}))
+        .await
+        .unwrap();
+    assert!(f.core.themes().await.unwrap().is_empty());
+
+    let html = "<script>odx.query({environment: 'A', model: 'res.partner'})</script>";
+    let saved = run(&reader, "plugin_save", json!({
+        "name": "Partners", "html": html, "permissions": ["odoo:read"], "models": ["res.partner"]
+    }))
+    .await
+    .unwrap();
+    let plugin = saved.data["id"].as_str().unwrap().to_owned();
+    assert_eq!(saved.data["enabled"], false);
+    assert!(saved.data["note"].is_string());
+    // The agent learns why a save is refused.
+    let refused = run(
+        &reader,
+        "plugin_save",
+        json!({"name": "Net", "html": html, "permissions": ["net"]}),
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.message.contains("hosts"), "{}", refused.message);
+    let query = |model: &str| -> odx_core::ArtifactQuery {
+        serde_json::from_value(
+            json!({"model": model, "environment": "A", "fields": ["name"], "limit": 2}),
+        )
+        .unwrap()
+    };
+    assert!(
+        f.core
+            .plugin_query(&plugin, query("res.partner"))
+            .await
+            .is_err(),
+        "off until the user turns it on"
+    );
+    assert!(
+        f.core
+            .set_plugin_enabled(&plugin, true)
+            .await
+            .unwrap()
+            .enabled
+    );
+    let rows = f
+        .core
+        .plugin_query(&plugin, query("res.partner"))
+        .await
+        .unwrap();
+    assert!(rows["rows"].is_array(), "{rows}");
+    let fields = f
+        .core
+        .plugin_fields(&plugin, "A", "res.partner")
+        .await
+        .unwrap();
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.name == "name" && field.required),
+        "{fields:?}"
+    );
+    assert!(
+        f.core
+            .plugin_fields(&plugin, "A", "res.users")
+            .await
+            .is_err(),
+        "not among its models"
+    );
+    // Logs: only a client allowed on every environment reads them; clear forgets them.
+    f.core.plugin_log(&plugin, "error", "boom");
+    let refused = run(&reader, "plugin_logs", json!({"id": plugin}))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("every environment"),
+        "{}",
+        refused.message
+    );
+    let (everywhere, _) = client(&f, &[&f.a, &f._b], &[Capability::OdooRead]).await;
+    let logs = run(
+        &everywhere,
+        "plugin_logs",
+        json!({"id": plugin, "clear": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(logs.data["logs"][0]["message"], "boom");
+    assert_eq!(logs.data["logs"][0]["level"], "error");
+    let logs = run(&everywhere, "plugin_logs", json!({"id": plugin}))
+        .await
+        .unwrap();
+    assert_eq!(logs.data["logs"], json!([]));
+    let err = run(
+        &everywhere,
+        "plugin_run",
+        json!({"id": plugin, "tool": "nope"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.message.contains("no tool"), "{}", err.message);
+    assert!(
+        f.core
+            .plugin_query(&plugin, query("res.users"))
+            .await
+            .is_err(),
+        "not among its models"
+    );
+    assert!(
+        f.core.plugin_storage(&plugin).await.is_err(),
+        "no storage permission"
+    );
+    // A rename keeps it on; new code turns it off. Changing it takes a client allowed on its environments.
+    let refused = run(&reader, "plugin_save", json!({
+        "id": plugin, "name": "Partners 2", "html": html, "permissions": ["odoo:read"], "models": ["res.partner"]
+    }))
+    .await
+    .unwrap_err();
+    assert!(
+        refused.message.contains("every environment"),
+        "{}",
+        refused.message
+    );
+    let renamed = run(&everywhere, "plugin_save", json!({
+        "id": plugin, "name": "Partners 2", "html": html, "permissions": ["odoo:read"], "models": ["res.partner"]
+    }))
+    .await
+    .unwrap();
+    assert_eq!(renamed.data["enabled"], true);
+    let changed = run(&everywhere, "plugin_save", json!({
+        "id": plugin, "name": "Partners 2", "html": "<p>new</p>", "permissions": ["odoo:read"], "models": ["res.partner"]
+    }))
+    .await
+    .unwrap();
+    assert_eq!(changed.data["enabled"], false);
+    let full = run(&reader, "plugins", json!({"id": plugin}))
+        .await
+        .unwrap();
+    assert_eq!(full.data["html"], "<p>new</p>");
+    assert!(
+        run(&reader, "plugin_delete", json!({"id": plugin}))
+            .await
+            .is_err()
+    );
+    run(&writer, "plugin_delete", json!({"id": plugin}))
+        .await
+        .unwrap();
+    assert!(f.core.plugins().await.unwrap().is_empty());
 }

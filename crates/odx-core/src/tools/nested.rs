@@ -316,11 +316,13 @@ impl Reader for ClientReader<'_> {
     }
 }
 
-/// Saved views run as the desktop does, through the Terminal's call path.
+/// Saved views and dashboards run through the Terminal's call path, forwarding an MCP client
+/// identity when invoked via MCP.
 pub(crate) struct ShellReader<'a> {
     pub(crate) core: &'a Core,
     pub(crate) environment_id: &'a str,
     pub(crate) upstream_ms: u64,
+    pub(crate) client: Option<&'a ClientIdentity>,
 }
 impl ShellReader<'_> {
     async fn call(
@@ -341,8 +343,8 @@ impl ShellReader<'_> {
                 kwargs,
                 context,
                 confirmed: false,
-                client_id: None,
-                client_revision: None,
+                client_id: self.client.map(|c| c.client_id.clone()),
+                client_revision: self.client.map(|c| c.revision),
             })
             .await?;
         self.upstream_ms = self.upstream_ms.saturating_add(result.upstream_ms);

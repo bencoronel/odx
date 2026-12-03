@@ -72,8 +72,17 @@ import type { FieldInfo } from "./bindings/FieldInfo";
 import type { ModelInfo } from "./bindings/ModelInfo";
 import type { TableColumn } from "./bindings/TableColumn";
 import type { KpiSparkline } from "./bindings/KpiSparkline";
+import type { Theme } from "./bindings/Theme";
+import type { ThemeDraft } from "./bindings/ThemeDraft";
+import type { Plugin } from "./bindings/Plugin";
+import type { PluginDraft } from "./bindings/PluginDraft";
+import type { PluginPlacement } from "./bindings/PluginPlacement";
+import type { PluginAction } from "./bindings/PluginAction";
+import type { PluginFetch } from "./bindings/PluginFetch";
+import type { PluginPermission } from "./bindings/PluginPermission";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline };
+export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -131,5 +140,20 @@ export const ipc = {
  approvals:()=>invoke<Pending[]>("approvals_list"), decide:(id:string,approve:boolean,reason?:string)=>invoke<unknown>("approval_decide",{id,approve,reason:reason || null}),
  rules:(environmentId?:string)=>invoke<Rule[]>("rules_list",{environmentId:environmentId ?? null}), saveRule:(draft:RuleDraft)=>invoke<Rule>("rule_save",{draft}), deleteRule:(id:string)=>invoke<void>("rule_delete",{id}),
  views:()=>invoke<SavedView[]>("views_list"), saveView:(draft:SavedViewDraft)=>invoke<SavedView>("view_save",{draft}), deleteView:(id:string)=>invoke<void>("view_delete",{id}), runView:(id:string,environmentId:string)=>invoke<ViewRunResult>("view_run",{id,environmentId}),
- dashboards:()=>invoke<Dashboard[]>("dashboards_list"), saveDashboard:(draft:DashboardDraft)=>invoke<Dashboard>("dashboard_save",{draft}), deleteDashboard:(id:string)=>invoke<void>("dashboard_delete",{id}), runDashboardWidget:(id:string,widgetId:string,params?:Record<string,unknown>,offset?:number)=>invoke<WidgetRunResult>("dashboard_run_widget",{id,widgetId,params,offset}), dashboardsDeleted:()=>invoke<DashboardRevision[]>("dashboards_deleted"), dashboardModels:(environmentId:string,query:string)=>invoke<ModelInfo[]>("dashboard_models",{environmentId,query}), dashboardFields:(environmentId:string,model:string)=>invoke<FieldInfo[]>("dashboard_fields",{environmentId,model}), dashboardParamOptions:(id:string,paramId:string,query:string)=>invoke<ParamOption[]>("dashboard_param_options",{id,paramId,query}), dashboardRevisions:(id:string)=>invoke<DashboardRevision[]>("dashboard_revisions",{id}), restoreDashboardRevision:(id:string,replacedAt:string)=>invoke<Dashboard>("dashboard_restore_revision",{id,replacedAt}), openExternal:(url:string)=>invoke<void>("open_external",{url}), artifactDocumentUrl:(html:string)=>invoke<string>("artifact_document",{html}).then((id)=>convertFileSrc(id,"odx-artifact")), artifactQuery:(id:string,widgetId:string,query:unknown)=>invoke<unknown>("dashboard_artifact_query",{id,widgetId,query})
+ dashboards:()=>invoke<Dashboard[]>("dashboards_list"), saveDashboard:(draft:DashboardDraft)=>invoke<Dashboard>("dashboard_save",{draft}), deleteDashboard:(id:string)=>invoke<void>("dashboard_delete",{id}), runDashboardWidget:(id:string,widgetId:string,params?:Record<string,unknown>,offset?:number)=>invoke<WidgetRunResult>("dashboard_run_widget",{id,widgetId,params,offset}), dashboardsDeleted:()=>invoke<DashboardRevision[]>("dashboards_deleted"), dashboardModels:(environmentId:string,query:string)=>invoke<ModelInfo[]>("dashboard_models",{environmentId,query}), dashboardFields:(environmentId:string,model:string)=>invoke<FieldInfo[]>("dashboard_fields",{environmentId,model}), dashboardParamOptions:(id:string,paramId:string,query:string,params?:Record<string,unknown>)=>invoke<ParamOption[]>("dashboard_param_options",{id,paramId,query,params:params ?? null}), dashboardRevisions:(id:string)=>invoke<DashboardRevision[]>("dashboard_revisions",{id}), restoreDashboardRevision:(id:string,replacedAt:string)=>invoke<Dashboard>("dashboard_restore_revision",{id,replacedAt}), openExternal:(url:string)=>invoke<void>("open_external",{url}), artifactDocumentUrl:(html:string)=>invoke<string>("artifact_document",{html}).then((id)=>convertFileSrc(id,"odx-artifact")), artifactQuery:(id:string,widgetId:string,query:unknown)=>invoke<unknown>("dashboard_artifact_query",{id,widgetId,query}),
+ themes:()=>invoke<Theme[]>("themes_list"), saveTheme:(draft:ThemeDraft)=>invoke<Theme>("theme_save",{draft}), deleteTheme:(id:string)=>invoke<void>("theme_delete",{id}),
+ plugins:()=>invoke<Plugin[]>("plugins_list"), savePlugin:(draft:PluginDraft)=>invoke<Plugin>("plugin_save",{draft}), deletePlugin:(id:string)=>invoke<void>("plugin_delete",{id}), enablePlugin:(id:string,enabled:boolean,reviewed?:string)=>invoke<Plugin>("plugin_enable",{id,enabled,reviewed:reviewed ?? null}),
+  pluginFetch:(id:string,request:PluginFetch)=>invoke<unknown>("plugin_fetch",{id,request}),
+  pluginSecretNames:(id:string)=>invoke<string[]>("plugin_secret_names",{id}),
+  setPluginSecrets:(id:string,secrets:Record<string,string|null>)=>invoke<string[]>("plugin_secrets_set",{id,secrets}),
+ pluginQuery:(id:string,query:unknown)=>invoke<unknown>("plugin_query",{id,query}), pluginWrite:(id:string,call:ShellCall)=>invoke<ShellResult>("plugin_write",{id,call:{...call,confirmed:true}}),
+ pluginStorage:(id:string)=>invoke<unknown>("plugin_storage_get",{id}), setPluginStorage:(id:string,value:unknown)=>invoke<void>("plugin_storage_set",{id,value}),
+  pluginLog:(id:string,level:string,message:string)=>invoke<void>("plugin_log",{id,level,message}),
+  pluginFields:(id:string,environment:string,model:string)=>invoke<FieldInfo[]>("plugin_fields",{id,environment,model}),
+  pluginNotify:(id:string,message:string)=>invoke<void>("plugin_notify",{id,message}),
+  pluginCall:(id:string,call:ShellCall)=>invoke<ShellResult>("plugin_call",{id,call}),
+  pluginCodeUpdates:(id:string,on:boolean)=>invoke<Plugin>("plugin_code_updates",{id,on}),
+  pluginRevisions:(id:string)=>invoke<Plugin[]>("plugin_revisions",{id}),
+  pluginRestore:(id:string,revision:string)=>invoke<Plugin>("plugin_restore",{id,revision}),
+  pluginSaveFile:(name:string,base64:string)=>invoke<string>("plugin_save_file",{name,base64})
 };

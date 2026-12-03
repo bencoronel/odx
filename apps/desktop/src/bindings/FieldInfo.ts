@@ -15,4 +15,8 @@ relation?: string,
 /**
  * Stored fields can be grouped, sorted and summed; computed ones only read.
  */
-stored: boolean, };
+stored: boolean, required?: boolean, 
+/**
+ * A selection field's choices: (value, label).
+ */
+selection?: Array<[string, string]>, };

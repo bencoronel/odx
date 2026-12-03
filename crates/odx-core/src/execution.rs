@@ -139,6 +139,8 @@ pub struct Core {
         Option<tokio::sync::mpsc::UnboundedSender<crate::tools::terminal::DesktopRequest>>,
     >,
     pub(crate) field_cache: crate::tools::nested::FieldCache,
+    pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
+    pub(crate) plugin_logs: crate::extensions::PluginLogs,
 }
 impl Core {
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>> {
@@ -160,6 +162,8 @@ impl Core {
             limits: Limits::default(),
             desktop: std::sync::Mutex::new(None),
             field_cache: Default::default(),
+            dashboard_rpc_cache: Default::default(),
+            plugin_logs: Default::default(),
         }))
     }
     /// Managed `download`/`to_file` directory beside the vault.
@@ -186,6 +190,7 @@ impl Core {
     }
     pub async fn create(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
+        self.dashboard_rpc_cache.clear();
         let session = {
             let s = self.inner.lock().await;
             if s.vault.is_some() {
@@ -212,6 +217,7 @@ impl Core {
     }
     /// Set a locked vault aside (see `Vault::reset`) so the user can start over after forgetting the password.
     pub async fn reset(&self) -> Result<()> {
+        self.dashboard_rpc_cache.clear();
         let mut s = self.inner.lock().await;
         if s.vault.is_some() {
             return Err(OdxError::validation(
@@ -228,6 +234,7 @@ impl Core {
     }
     pub async fn unlock(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
+        self.dashboard_rpc_cache.clear();
         let session = self.inner.lock().await.session;
         // Run KDF, migration and pruning off worker threads without holding shared state.
         let (path, password) = (
@@ -301,6 +308,7 @@ impl Core {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+        self.dashboard_rpc_cache.clear();
         let mut s = self.inner.lock().await;
         let ids = revoke_all(&mut s.pending);
         let ended = s.end(ids, AuditOutcome::Revoked);

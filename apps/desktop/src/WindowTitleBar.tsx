@@ -194,8 +194,9 @@ export function WindowTitleBar({ children, title }: { children?: ReactNode; titl
   const toggleKeepAbove = () => void invoke("window_keep_above", { above: !above }).then(() => setAbove(!above), () => undefined);
   const toggleFullscreen = () => void appWindow.setFullscreen(!fullscreen).catch(() => undefined);
   const maxLabel = maximized ? t("window.restore") : t("window.maximize");
-  return <><WindowResizeHandles /><div
-    className="h-[34px] flex-[0_0_34px] flex items-center pl-3 bg-chrome border-b border-line select-none cursor-default"
+  // The wrapper's paint containment keeps a theme's zone CSS (which cannot select it) inside the bar.
+  return <><WindowResizeHandles /><div className="flex-[0_0_34px] [contain:paint]"><div data-odx-zone="titlebar"
+    className="h-[34px] flex items-center pl-3 [background:var(--titlebar-bg)] border-b border-line select-none cursor-default"
     onMouseDown={(event) => {
       if (event.button === 0 && !(event.target as HTMLElement).closest("button")) {
         event.preventDefault();
@@ -232,7 +233,7 @@ export function WindowTitleBar({ children, title }: { children?: ReactNode; titl
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6M9 3 3 9" /></svg>
       </button>
     </div>
-  </div>
+  </div></div>
   {menuPos && <div ref={menuRef} className={contextMenu} role="menu" aria-label={t("window.menu")} style={{ left: menuPos.x, top: menuPos.y }}>
     <button type="button" role="menuitem" onClick={() => { setMenuPos(null); void appWindow.minimize(); }}><span>{t("window.minimize")}</span></button>
     <button type="button" role="menuitem" onClick={() => { setMenuPos(null); void appWindow.toggleMaximize(); }}><span>{maxLabel}</span></button>

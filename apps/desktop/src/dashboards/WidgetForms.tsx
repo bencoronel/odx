@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ipc, type Plugin } from "../ipc";
 import type {
   ArtifactDataset,
   ArtifactDatasetKind,
@@ -17,7 +18,8 @@ import type { ColumnFormat } from "../bindings/ColumnFormat";
 import { Icon } from "../Icon";
 import Select from "../Select";
 import { FilterGroupEditor, createEmptyRoot, domainToTree, treeToDomain, type FilterGroup } from "../ViewFilterBuilder";
-import { Button, IconButton, cx, field } from "../ui";
+import { Button, IconButton, Segment, Segmented, cx, field } from "../ui";
+import { MarkdownBlock } from "./NativeWidgets";
 import { DATE_TYPES, FieldInput, FieldList, ModelInput, NUMERIC_TYPES, useFields } from "./pickers";
 
 // The widget editor's per-kind sub-forms. The dialog keeps each form's state, so switching kinds back and forth keeps
@@ -136,16 +138,88 @@ export function parseColumns(text: string): ComputedColumn[] | null {
 const COLUMN_FORMATS: ColumnFormat[] = ["text", "number", "percent", "currency", "progress"];
 const GRANULARITIES = ["day", "week", "month", "quarter", "year"] as const;
 
+export const MAX_ARTIFACT_HTML_BYTES = 512_000;
+const MAX_MARKDOWN_CHARS = 20_000;
+
+/** UTF-8 byte length of a string (matches backend byte limit checks). */
+export function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  return `${(bytes / 1000).toFixed(1)} KB`;
+}
+
+/** Validates mustache-like template block tags (`{{...}}`, `#each`, `#if`, `else`, `/each`, `/if`). */
+export function validateTemplateSyntax(src: string): string | null {
+  const stack: ("each" | "if")[] = [];
+  let rest = src;
+  while (true) {
+    const start = rest.indexOf("{{");
+    if (start < 0) break;
+    const after = rest.slice(start + 2);
+    const end = after.indexOf("}}");
+    if (end < 0) return "unclosed {{ tag";
+    const inner = after.slice(0, end).trim();
+    if (inner.startsWith("#each ")) {
+      if (!inner.slice(6).trim()) return "empty {{#each}} target";
+      stack.push("each");
+    } else if (inner.startsWith("#if ")) {
+      if (!inner.slice(4).trim()) return "empty {{#if}} condition";
+      stack.push("if");
+    } else if (inner === "else") {
+      if (stack[stack.length - 1] !== "if") return "{{else}} must be inside {{#if}}";
+    } else if (inner === "/each") {
+      if (stack.pop() !== "each") return "{{/each}} does not match an open {{#each}}";
+    } else if (inner === "/if") {
+      if (stack.pop() !== "if") return "{{/if}} does not match an open {{#if}}";
+    } else if (!inner || inner.startsWith("#") || inner.startsWith("/")) {
+      return `unknown tag {{${inner}}}`;
+    }
+    rest = after.slice(end + 2);
+  }
+  if (stack.length > 0) return `{{#${stack[stack.length - 1]}}} is not closed`;
+  return null;
+}
+
+/** Renders a lightweight sample preview of a text widget template without executing backend queries. */
+function renderTemplatePreview(template: string, datasets: ArtifactDataset[]): string {
+  const counts = Object.fromEntries(datasets.map((d) => [d.name, "3"]));
+  let out = template;
+  out = out.replace(/\{\{#each\s+([^}]+)\}\}([\s\S]*?)\{\{\/each\}\}/g, (_m, name: string, body: string) => {
+    const clean = name.trim();
+    return body.replace(/\{\{([^}#/]+)\}\}/g, (_t, fieldName: string) => `[${clean}.${fieldName.trim()}]`);
+  });
+  out = out.replace(/\{\{#if\s+[^}]+\}\}([\s\S]*?)(?:\{\{else\}\}[\s\S]*?)?\{\{\/if\}\}/g, (_m, truthyBody: string) => truthyBody);
+  out = out.replace(/\{\{=\s*([^}]+)\}\}/g, (_m, expr: string) => `[${expr.trim()}]`);
+  out = out.replace(/\{\{([^}#/]+)\}\}/g, (_m, key: string) => {
+    const k = key.trim();
+    return k in counts ? counts[k] : `[${k}]`;
+  });
+  return out;
+}
+
 /** Computed columns as rows of inputs, with the JSON underneath one toggle away. */
-function ColumnsEditor({ q, onChange, error }: { q: QueryState; onChange: (patch: Partial<QueryState>) => void; error: string }) {
+export function ColumnsEditor({ q, onChange, error }: { q: QueryState; onChange: (patch: Partial<QueryState>) => void; error: string }) {
   const { t } = useTranslation();
+  const [toggleError, setToggleError] = useState("");
   const set = (i: number, patch: Partial<ComputedColumn>) => onChange({ columns: q.columns.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const toggleJson = () => {
-    if (!q.columnsJson) { onChange({ columnsJson: true, columnsText: q.columns.length ? JSON.stringify(q.columns, null, 2) : "" }); return; }
+    if (!q.columnsJson) {
+      setToggleError("");
+      onChange({ columnsJson: true, columnsText: q.columns.length ? JSON.stringify(q.columns, null, 2) : "" });
+      return;
+    }
     const parsed = parseColumns(q.columnsText);
-    // Invalid JSON stays in the JSON view, where the error shows.
-    if (parsed) onChange({ columnsJson: false, columns: parsed });
+    if (!parsed) {
+      setToggleError(t("dashboards.invalidColumns"));
+      return;
+    }
+    setToggleError("");
+    onChange({ columnsJson: false, columns: parsed });
   };
+  const shownError = error || toggleError;
   return (
     <div className="grid gap-1.5">
       <div className="flex items-center justify-between">
@@ -160,9 +234,10 @@ function ColumnsEditor({ q, onChange, error }: { q: QueryState; onChange: (patch
         </div>
       </div>
       {q.columnsJson ? (
-        <textarea rows={4} className="mono text-xs" aria-label={t("dashboards.computedColumns")} value={q.columnsText}
+        <textarea rows={4} className={cx("mono text-xs leading-relaxed", shownError && "border-danger!")} aria-label={t("dashboards.computedColumns")} aria-invalid={Boolean(shownError)} value={q.columnsText}
+          spellCheck={false}
           placeholder='[{"name": "pct", "label": "%", "expr": "pct(effective_hours, planned_hours)", "format": "progress"}]'
-          onChange={(e) => onChange({ columnsText: e.target.value })} />
+          onChange={(e) => { setToggleError(""); onChange({ columnsText: e.target.value }); }} />
       ) : q.columns.map((c, i) => (
         <div key={i} className="grid grid-cols-[1fr_1fr_2fr_110px_1.5fr_auto] gap-1.5 items-center">
           <input className="mono text-xs" aria-label={t("dashboards.columnName")} placeholder={t("dashboards.columnName")} value={c.name} onChange={(e) => set(i, { name: e.target.value })} />
@@ -174,7 +249,7 @@ function ColumnsEditor({ q, onChange, error }: { q: QueryState; onChange: (patch
           <IconButton aria-label={t("common.delete")} onClick={() => onChange({ columns: q.columns.filter((_, j) => j !== i) })}><Icon name="trash" /></IconButton>
         </div>
       ))}
-      <span className={cx("text-2xs", error ? "text-danger" : "text-fg-3")}>{error || t("dashboards.computedColumnsHint")}</span>
+      <span role={shownError ? "alert" : undefined} className={cx("text-2xs", shownError ? "text-danger" : "text-fg-3")}>{shownError || t("dashboards.computedColumnsHint")}</span>
     </div>
   );
 }
@@ -364,9 +439,9 @@ export function QueryFields({
                     value={q.kpiFormat}
                     onChange={(v) => onChange({ kpiFormat: v as KpiFormat })}
                     options={[
-                      { value: "number", label: "Number" },
-                      { value: "currency", label: "Currency" },
-                      { value: "percent", label: "Percent" },
+                      { value: "number", label: t("dashboards.columnFormats.number") },
+                      { value: "currency", label: t("dashboards.columnFormats.currency") },
+                      { value: "percent", label: t("dashboards.columnFormats.percent") },
                     ]}
                   />
                 </label>
@@ -434,12 +509,14 @@ export function QueryFields({
 
       {(kind === "table" || kind === "chart" || kind === "pivot") && (
         <div className="grid grid-cols-12 gap-2.5">
-          <div className="col-span-8">
-            <label className={field}>
-              <span>{t("views.order")}</span>
-              <FieldInput fields={fields} label={t("views.order")} value={q.order} onChange={(order) => onChange({ order })} placeholder="id desc" />
-            </label>
-          </div>
+          {kind !== "pivot" && (
+            <div className="col-span-8">
+              <label className={field}>
+                <span>{t("views.order")}</span>
+                <FieldInput fields={fields} label={t("views.order")} value={q.order} onChange={(order) => onChange({ order })} placeholder="id desc" />
+              </label>
+            </div>
+          )}
           <div className="col-span-4">
             <label className={field}>
               <span>{t("views.limit")}</span>
@@ -472,27 +549,68 @@ export function QueryFields({
 export const initDatasets = (spec: WidgetSpec | undefined): ArtifactDataset[] =>
   spec?.kind === "artifact" || spec?.kind === "text" ? spec.datasets : [defaultDataset("records")];
 
-/** A domain typed as JSON; it applies once it parses as an array. */
-function DomainInput({ value, onChange, label }: { value: unknown[]; onChange: (domain: unknown[]) => void; label: string }) {
+/** Parses a JSON domain string; empty/whitespace resolves to []. */
+export function parseDomainJson(raw: string): { ok: true; domain: unknown[] } | { ok: false; error: "syntax" | "not_array" } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, domain: [] };
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? { ok: true, domain: parsed } : { ok: false, error: "not_array" };
+  } catch {
+    return { ok: false, error: "syntax" };
+  }
+}
+
+/** A domain typed as JSON; surfaces invalid JSON errors and notifies parent validity. */
+export function DomainInput({
+  value,
+  onChange,
+  onValidChange,
+  label,
+}: {
+  value: unknown[];
+  onChange: (domain: unknown[]) => void;
+  onValidChange?: (valid: boolean) => void;
+  label: string;
+}) {
+  const { t } = useTranslation();
   const [text, setText] = useState(() => JSON.stringify(value));
-  const [bad, setBad] = useState(false);
+  const [errorKind, setErrorKind] = useState<"syntax" | "not_array" | null>(null);
+  const bad = errorKind !== null;
   return (
-    <input className={cx("mono text-xs", bad && "border-danger!")} aria-label={label} aria-invalid={bad} value={text} placeholder={'[["state", "=", "posted"]]'}
-      onChange={(e) => {
-        setText(e.target.value);
-        try {
-          const parsed: unknown = JSON.parse(e.target.value || "[]");
-          setBad(!Array.isArray(parsed));
-          if (Array.isArray(parsed)) onChange(parsed);
-        } catch { setBad(true); }
-      }} />
+    <div className="grid gap-1">
+      <input
+        className={cx("mono text-xs", bad && "border-danger!")}
+        aria-label={label}
+        aria-invalid={bad}
+        value={text}
+        spellCheck={false}
+        placeholder={'[["state", "=", "posted"]]'}
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          const parsed = parseDomainJson(next);
+          setErrorKind(parsed.ok ? null : parsed.error);
+          onValidChange?.(parsed.ok);
+          if (parsed.ok) onChange(parsed.domain);
+        }}
+      />
+      {errorKind && (
+        <span role="alert" className="text-2xs text-danger">
+          {errorKind === "syntax"
+            ? t("views.domainInvalidJson", "Invalid JSON syntax.")
+            : t("views.domainMustBeArray", "Domain must be a JSON array.")}
+        </span>
+      )}
+    </div>
   );
 }
 
-function DatasetRow({ ds, update, remove, envs, envIds }: {
+function DatasetRow({ ds, update, remove, onDomainValidChange, envs, envIds }: {
   ds: ArtifactDataset;
   update: (patch: Partial<ArtifactDataset>) => void;
   remove: () => void;
+  onDomainValidChange: (valid: boolean) => void;
   envs: Environment[];
   envIds: string[];
 }) {
@@ -536,7 +654,12 @@ function DatasetRow({ ds, update, remove, envs, envIds }: {
       <div className="col-span-12">
         <label className={field}>
           <span>{t("views.domain")}</span>
-          <DomainInput label={t("views.domain")} value={ds.domain} onChange={(domain) => update({ domain })} />
+          <DomainInput
+            label={t("views.domain")}
+            value={ds.domain}
+            onChange={(domain) => update({ domain })}
+            onValidChange={onDomainValidChange}
+          />
         </label>
       </div>
       {ds.kind !== "search_count" && (
@@ -591,26 +714,78 @@ function DatasetRow({ ds, update, remove, envs, envIds }: {
   );
 }
 
-function DatasetsEditor({ datasets, setDatasets, envs, envIds }: {
+export function DatasetsEditor({
+  datasets,
+  setDatasets,
+  onValidityChange,
+  envs,
+  envIds,
+}: {
   datasets: ArtifactDataset[];
   setDatasets: (update: (prev: ArtifactDataset[]) => ArtifactDataset[]) => void;
+  onValidityChange?: (valid: boolean) => void;
   envs: Environment[];
   envIds: string[];
 }) {
   const { t } = useTranslation();
+  const keyCounter = useRef(1);
+  const [rowKeys, setRowKeys] = useState<number[]>(() => datasets.map(() => keyCounter.current++));
+  const [badDomains, setBadDomains] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    setRowKeys((prev) => {
+      if (prev.length === datasets.length) return prev;
+      if (prev.length < datasets.length) {
+        return [...prev, ...Array.from({ length: datasets.length - prev.length }, () => keyCounter.current++)];
+      }
+      return prev.slice(0, datasets.length);
+    });
+  }, [datasets.length]);
+
+  const hasInvalidDomain = rowKeys.some((key) => Boolean(badDomains[key]));
+  useEffect(() => {
+    onValidityChange?.(!hasInvalidDomain);
+  }, [hasInvalidDomain, onValidityChange]);
+
+  const addDataset = () => {
+    const nextKey = keyCounter.current++;
+    setRowKeys((prev) => [...prev, nextKey]);
+    setDatasets((prev) => [...prev, defaultDataset(`ds_${prev.length + 1}`)]);
+  };
+
+  const removeDataset = (idx: number, rowKey: number) => {
+    setRowKeys((prev) => prev.filter((_, i) => i !== idx));
+    setBadDomains((prev) => {
+      if (!(rowKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
+    setDatasets((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   return (
     <div className="grid gap-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-fg-2">{t("dashboards.artifactDatasets")}</span>
-        <Button size="sm" type="button" onClick={() => setDatasets((prev) => [...prev, defaultDataset(`ds_${prev.length + 1}`)])}>
+        <Button size="sm" type="button" onClick={addDataset}>
           <Icon name="plus" /> {t("dashboards.addDataset")}
         </Button>
       </div>
-      {datasets.map((ds, idx) => (
-        <DatasetRow key={idx} ds={ds} envs={envs} envIds={envIds}
-          update={(patch) => setDatasets((prev) => prev.map((d, i) => (i === idx ? { ...d, ...patch } : d)))}
-          remove={() => setDatasets((prev) => prev.filter((_, i) => i !== idx))} />
-      ))}
+      {datasets.map((ds, idx) => {
+        const rowKey = rowKeys[idx] ?? idx;
+        return (
+          <DatasetRow
+            key={rowKey}
+            ds={ds}
+            envs={envs}
+            envIds={envIds}
+            onDomainValidChange={(valid) => setBadDomains((prev) => (prev[rowKey] === !valid ? prev : { ...prev, [rowKey]: !valid }))}
+            update={(patch) => setDatasets((prev) => prev.map((d, i) => (i === idx ? { ...d, ...patch } : d)))}
+            remove={() => removeDataset(idx, rowKey)}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -626,14 +801,45 @@ export const textSpec = (template: string, datasets: ArtifactDataset[], envIds: 
 
 export function TextFields({ template, setTemplate, ...datasets }: DatasetProps & { template: string; setTemplate: (template: string) => void }) {
   const { t } = useTranslation();
+  const [preview, setPreview] = useState(false);
+  const syntaxError = validateTemplateSyntax(template);
   return (
     <div className="grid gap-3">
       <DatasetsEditor {...datasets} />
-      <label className={field}>
-        <span>{t("dashboards.textTemplate")}</span>
-        <textarea rows={8} className="mono text-xs" value={template} onChange={(e) => setTemplate(e.target.value)} />
-        <span className="text-2xs text-fg-3">{t("dashboards.textTemplateHint", { syntax: "{{dataset}}, {{#each dataset}}{{name}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expr}}" })}</span>
-      </label>
+      <div className="grid gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-fg-2">{t("dashboards.textTemplate")}</span>
+          <Segmented>
+            <Segment aria-pressed={!preview} onClick={() => setPreview(false)}>{t("views.editorEdit", "Edit")}</Segment>
+            <Segment aria-pressed={preview} onClick={() => setPreview(true)}>{t("views.editorPreview", "Preview")}</Segment>
+          </Segmented>
+        </div>
+        {preview ? (
+          <div className="grid gap-1">
+            <div className="prose-odx text-sm text-fg leading-relaxed p-2.5 border border-line rounded-md bg-surface-2/40 min-h-[152px] max-h-[260px] overflow-auto">
+              <MarkdownBlock content={renderTemplatePreview(template, datasets.datasets)} />
+            </div>
+            <span className="text-2xs text-fg-3">{t("views.previewSampleNote", "Preview uses sample values for template tags.")}</span>
+          </div>
+        ) : (
+          <textarea
+            rows={8}
+            className={cx("mono text-xs leading-relaxed", syntaxError && "border-danger!")}
+            aria-label={t("dashboards.textTemplate")}
+            aria-invalid={Boolean(syntaxError)}
+            spellCheck={false}
+            value={template}
+            onChange={(e) => setTemplate(e.target.value)}
+          />
+        )}
+        {syntaxError ? (
+          <span role="alert" className="text-2xs text-danger">
+            {t("views.templateSyntaxError", { defaultValue: "Template syntax error: {{error}}", error: syntaxError })}
+          </span>
+        ) : (
+          <span className="text-2xs text-fg-3">{t("dashboards.textTemplateHint", { syntax: "{{dataset}}, {{#each dataset}}{{name}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expr}}" })}</span>
+        )}
+      </div>
     </div>
   );
 }
@@ -647,27 +853,55 @@ export function MarkdownFields({ markdown, setMarkdown, section, setSection }: {
   setSection: (section: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const [preview, setPreview] = useState(false);
+  const tooLong = markdown.length > MAX_MARKDOWN_CHARS;
   return (
     <div className="grid gap-2">
       <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
         <input type="checkbox" checked={section} onChange={(e) => setSection(e.target.checked)} />
         <span>{t("dashboards.sectionHeader")}</span>
       </label>
-      <label className={field}>
-        <span>{t("dashboards.markdownContent")}</span>
-        <textarea rows={section ? 3 : 8} className="mono text-xs" value={markdown} onChange={(e) => setMarkdown(e.target.value)} />
-      </label>
+      <div className="grid gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-fg-2">{t("dashboards.markdownContent")}</span>
+          <div className="flex items-center gap-2">
+            <span className={cx("text-2xs mono tabular-nums", tooLong ? "text-danger font-medium" : "text-fg-3")}>
+              {markdown.length.toLocaleString()} / {MAX_MARKDOWN_CHARS.toLocaleString()}
+            </span>
+            <Segmented>
+              <Segment aria-pressed={!preview} onClick={() => setPreview(false)}>{t("views.editorEdit", "Edit")}</Segment>
+              <Segment aria-pressed={preview} onClick={() => setPreview(true)}>{t("views.editorPreview", "Preview")}</Segment>
+            </Segmented>
+          </div>
+        </div>
+        {preview ? (
+          <div className="prose-odx text-sm text-fg leading-relaxed p-2.5 border border-line rounded-md bg-surface-2/40 min-h-[100px] max-h-[260px] overflow-auto">
+            <MarkdownBlock content={markdown} />
+          </div>
+        ) : (
+          <textarea
+            rows={section ? 3 : 8}
+            className={cx("mono text-xs leading-relaxed", tooLong && "border-danger!")}
+            aria-label={t("dashboards.markdownContent")}
+            aria-invalid={tooLong}
+            spellCheck={false}
+            value={markdown}
+            onChange={(e) => setMarkdown(e.target.value)}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
 // ── Artifact widgets ──
 
-export type ArtifactState = { html: string; height: number; allowedModels: string };
+/** `plugin`: the id of a plugin placed in widgets whose code runs instead of `html`; empty for the widget's own. */
+export type ArtifactState = { html: string; height: number; allowedModels: string; plugin: string };
 
 export const initArtifact = (spec: WidgetSpec | undefined): ArtifactState => spec?.kind === "artifact"
-  ? { html: spec.html, height: spec.height, allowedModels: (spec.allowed_models ?? []).join(", ") }
-  : { html: DEFAULT_ARTIFACT_HTML, height: 320, allowedModels: "" };
+  ? { html: spec.html, height: spec.height, allowedModels: (spec.allowed_models ?? []).join(", "), plugin: spec.plugin ?? "" }
+  : { html: DEFAULT_ARTIFACT_HTML, height: 320, allowedModels: "", plugin: "" };
 
 export const artifactSpec = (a: ArtifactState, datasets: ArtifactDataset[], envIds: string[]): WidgetSpec => ({
   kind: "artifact",
@@ -675,13 +909,41 @@ export const artifactSpec = (a: ArtifactState, datasets: ArtifactDataset[], envI
   html: a.html,
   height: Math.max(120, Math.min(1200, Number(a.height) || 320)),
   allowed_models: a.allowedModels.split(/[\s,]+/).map((m) => m.trim()).filter(Boolean),
+  ...(a.plugin ? { plugin: a.plugin } : {}),
 });
+
+/** Plugins placed in widgets, loaded once per editor. */
+function useWidgetPlugins(): Plugin[] {
+  const [plugins, setPlugins] = useState<Plugin[]>([]);
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => ipc.plugins()).then(
+      (list) => { if (live && Array.isArray(list)) setPlugins(list.filter((plugin) => plugin.placements.includes("widget"))); },
+      () => undefined);
+    return () => { live = false; };
+  }, []);
+  return plugins;
+}
 
 export function ArtifactFields({ value: a, onChange, ...datasets }: DatasetProps & { value: ArtifactState; onChange: (patch: Partial<ArtifactState>) => void }) {
   const { t } = useTranslation();
+  const byteLen = utf8ByteLength(a.html);
+  const tooLarge = byteLen > MAX_ARTIFACT_HTML_BYTES;
+  const nearLimit = !tooLarge && byteLen >= MAX_ARTIFACT_HTML_BYTES * 0.85;
+  const plugins = useWidgetPlugins();
+  const pluginOptions = plugins.map((plugin) => ({ value: plugin.id, label: plugin.enabled ? plugin.name : t("dashboards.pluginOff", { name: plugin.name }) }));
+  if (a.plugin && !plugins.some((plugin) => plugin.id === a.plugin)) pluginOptions.push({ value: a.plugin, label: t("dashboards.pluginMissing") });
   return (
     <div className="grid gap-3">
       <DatasetsEditor {...datasets} />
+      {pluginOptions.length > 0 && (
+        <div className={field}>
+          <span>{t("dashboards.artifactCode")}</span>
+          <Select label={t("dashboards.artifactCode")} value={a.plugin} onChange={(plugin) => onChange({ plugin })}
+            options={[{ value: "", label: t("dashboards.artifactOwnCode") }, ...pluginOptions]} />
+          <p className="m-0 mt-1 text-2xs text-fg-3">{t("dashboards.artifactPluginHint")}</p>
+        </div>
+      )}
       <div className="grid grid-cols-12 gap-2.5">
         <div className="col-span-4">
           <label className={field}>
@@ -702,15 +964,33 @@ export function ArtifactFields({ value: a, onChange, ...datasets }: DatasetProps
           <p className="m-0 mt-1 text-2xs text-fg-3">{t("dashboards.allowedModelsHint")}</p>
         </div>
       </div>
-      <label className={field}>
-        <span>{t("dashboards.artifactHtml")}</span>
-        <textarea rows={9} className="mono text-xs" value={a.html} onChange={(e) => onChange({ html: e.target.value })} />
-      </label>
+      {!a.plugin && <div className="grid gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-fg-2">{t("dashboards.artifactHtml")}</span>
+          <span className={cx("text-2xs mono tabular-nums", tooLarge ? "text-danger font-medium" : nearLimit ? "text-warn" : "text-fg-3")}>
+            {t("views.artifactSize", { defaultValue: "{{size}} / 512 KB", size: formatByteSize(byteLen) })}
+          </span>
+        </div>
+        <textarea
+          rows={9}
+          className={cx("mono text-xs leading-relaxed", tooLarge && "border-danger!")}
+          aria-label={t("dashboards.artifactHtml")}
+          aria-invalid={tooLarge}
+          spellCheck={false}
+          value={a.html}
+          onChange={(e) => onChange({ html: e.target.value })}
+        />
+        {tooLarge && (
+          <span role="alert" className="text-2xs text-danger">
+            {t("views.artifactHtmlTooLarge", "Artifact HTML exceeds the 512 KB (512,000 bytes) limit.")}
+          </span>
+        )}
+      </div>}
     </div>
   );
 }
 
-// ── Page and click action (query and text widgets) ──
+// ── Page, layout start column, and click action ──
 
 export type ActionState = { kind: ActionKind; param: string; field: string; page: string };
 
@@ -728,19 +1008,42 @@ export function buildAction(a: ActionState, pages: DashboardPage[]): WidgetActio
   return { kind: "set_param", param: a.param, field: a.field.trim() || undefined, page: a.page || undefined };
 }
 
-export function PlacementFields({ kind, page, setPage, action, onAction, pages, params }: {
+export function PlacementFields({
+  kind,
+  page,
+  setPage,
+  colSpan = 12,
+  colStart,
+  setColStart,
+  section = false,
+  action,
+  onAction,
+  pages,
+  params,
+}: {
   kind: WidgetKind;
   page: string;
   setPage: (page: string) => void;
+  colSpan?: number;
+  colStart?: number;
+  setColStart?: (colStart: number | undefined) => void;
+  section?: boolean;
   action: ActionState;
   onAction: (patch: Partial<ActionState>) => void;
   pages: DashboardPage[];
   params: DashboardParam[];
 }) {
   const { t } = useTranslation();
+  const effectiveSpan = kind === "markdown" && section ? 12 : colSpan;
+  const maxStart = Math.max(1, 13 - effectiveSpan);
+  const currentStart = effectiveSpan >= 12 || !colStart ? undefined : Math.min(colStart, maxStart);
+  const showPage = pages.length > 0;
+  const showColStart = Boolean(setColStart) && !(kind === "markdown" && section);
+  const showAction = kind === "table" || kind === "chart" || kind === "pivot";
+  if (!showPage && !showColStart && !showAction) return null;
   return (
     <div className="grid grid-cols-12 gap-2.5 border-t border-line pt-3">
-      {pages.length > 0 && (
+      {showPage && (
         <div className="col-span-4">
           <label className={field}>
             <span>{t("dashboards.page")}</span>
@@ -753,7 +1056,33 @@ export function PlacementFields({ kind, page, setPage, action, onAction, pages, 
           </label>
         </div>
       )}
-      {(kind === "table" || kind === "chart" || kind === "pivot") && (
+      {showColStart && (
+        <div className="col-span-4">
+          <div className={field}>
+            <span>{t("views.startColumn", "Start column")}</span>
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 min-w-0">
+                <Select
+                  label={t("views.startColumn", "Start column")}
+                  value={currentStart ? String(currentStart) : ""}
+                  disabled={effectiveSpan >= 12}
+                  onChange={(v) => setColStart?.(v ? Number(v) : undefined)}
+                  options={[
+                    { value: "", label: t("views.autoFlow", "Auto-flow") },
+                    ...Array.from({ length: maxStart }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+                  ]}
+                />
+              </div>
+              {currentStart !== undefined && (
+                <Button size="sm" onClick={() => setColStart?.(undefined)}>
+                  {t("views.autoFlow", "Auto-flow")}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {showAction && (
         <>
           <div className="col-span-4">
             <label className={field}>

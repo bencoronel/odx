@@ -150,10 +150,23 @@ pub(crate) fn validate_params(params: &[DashboardParam]) -> Result<()> {
             return Err(invalid("parameter ids must be unique"));
         }
         match &p.kind {
-            ParamKind::Select { options, .. }
-                if options.is_empty() || options.len() > MAX_OPTIONS =>
-            {
-                return Err(invalid("a select parameter takes 1 to 200 options"));
+            ParamKind::Select { options, .. } => {
+                if options.is_empty() || options.len() > MAX_OPTIONS {
+                    return Err(invalid("a select parameter takes 1 to 200 options"));
+                }
+                for opt in options {
+                    let val = opt.value.trim();
+                    let lbl = opt.label.trim();
+                    if val.is_empty()
+                        || val.chars().count() > 120
+                        || lbl.is_empty()
+                        || lbl.chars().count() > 120
+                    {
+                        return Err(invalid(
+                            "each select option needs a value and label of 1 to 120 characters",
+                        ));
+                    }
+                }
             }
             ParamKind::DateRange {
                 default_preset: Some(preset),
@@ -195,6 +208,7 @@ enum Bound {
 /// Parameter values for one run: the user's picks over each parameter's default.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ParamContext {
+    today: Option<NaiveDate>,
     values: BTreeMap<String, Value>,
     months: BTreeMap<String, NaiveDate>,
     /// Date ranges, both days included.
@@ -267,28 +281,127 @@ fn previous_range((from, to): (NaiveDate, NaiveDate)) -> Option<(NaiveDate, Naiv
     Some((before.checked_sub_days(Days::new(days))?, before))
 }
 
-/// Ids of the parameters a widget uses: placeholders anywhere in its spec, and its KPI comparison.
+/// Extracts parameter ids from `{{param:id}}` or `{{param:id.attr}}` placeholders in `s`.
+fn collect_template_param_refs(s: &str, out: &mut Vec<String>) {
+    let mut rest = s;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let inner = after[..end].trim();
+        let param_ref = inner
+            .strip_prefix("param:")
+            .or_else(|| inner.strip_prefix("#if ").map(str::trim).and_then(|s| s.strip_prefix("param:")));
+        if let Some(reference) = param_ref {
+            let id = reference
+                .trim()
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim();
+            if !id.is_empty() {
+                out.push(id.to_owned());
+            }
+        }
+        rest = &after[end + 2..];
+    }
+}
+
+fn collect_domain_params(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) => collect_template_param_refs(s, out),
+        Value::Array(items) => {
+            for item in items {
+                collect_domain_params(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_domain_params(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_text_template_params(
+    template: &str,
+    datasets: &[super::ArtifactDataset],
+    out: &mut Vec<String>,
+) {
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let inner = after[..end].trim();
+        if let Some(expr_src) = inner.strip_prefix('=') {
+            if let Ok(expr) = super::expr::Expr::parse(expr_src.trim()) {
+                for field in expr.referenced_fields() {
+                    let base = field.split('.').next().unwrap_or(&field);
+                    if !datasets.iter().any(|ds| ds.name == base) {
+                        out.push(base.to_owned());
+                    }
+                }
+            }
+        } else {
+            let tag = format!("{{{{{inner}}}}}");
+            collect_template_param_refs(&tag, out);
+        }
+        rest = &after[end + 2..];
+    }
+}
+
+/// Ids of the parameters a widget uses: placeholders in structured fields, template expressions,
+/// and KPI comparisons (ignoring markdown prose and artifact HTML).
 pub(crate) fn used_params(spec: &super::WidgetSpec, defs: &[DashboardParam]) -> Vec<String> {
-    let text = serde_json::to_string(spec).unwrap_or_default();
-    let mut found: Vec<&str> = text
-        .match_indices("param:")
-        .map(|(i, _)| {
-            let rest = text[i + 6..].trim_start();
-            let end = rest
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-                .unwrap_or(rest.len());
-            &rest[..end]
-        })
-        .collect();
-    if let super::WidgetSpec::Kpi {
-        compare_param: Some(p),
-        ..
-    } = spec
-    {
-        found.push(p);
+    let mut found: Vec<String> = Vec::new();
+    match spec {
+        super::WidgetSpec::Kpi {
+            domain,
+            compare_param,
+            target,
+            ..
+        } => {
+            collect_domain_params(domain, &mut found);
+            if let Some(p) = compare_param {
+                found.push(p.trim().to_owned());
+            }
+            if let Some(Value::String(t)) = target {
+                collect_template_param_refs(t, &mut found);
+            }
+        }
+        super::WidgetSpec::Table {
+            domain, columns, ..
+        } => {
+            collect_domain_params(domain, &mut found);
+            for col in columns {
+                collect_template_param_refs(&col.expr, &mut found);
+                if let Some(tone) = &col.tone {
+                    collect_template_param_refs(tone, &mut found);
+                }
+            }
+        }
+        super::WidgetSpec::Chart { domain, .. } | super::WidgetSpec::Pivot { domain, .. } => {
+            collect_domain_params(domain, &mut found);
+        }
+        super::WidgetSpec::Text { template, datasets } => {
+            for ds in datasets {
+                collect_domain_params(&ds.domain, &mut found);
+            }
+            collect_text_template_params(template, datasets, &mut found);
+        }
+        super::WidgetSpec::Artifact { datasets, .. } => {
+            for ds in datasets {
+                collect_domain_params(&ds.domain, &mut found);
+            }
+        }
+        super::WidgetSpec::Markdown { .. } => {}
     }
     defs.iter()
-        .filter(|d| found.contains(&d.id.as_str()))
+        .filter(|d| found.iter().any(|f| f == &d.id))
         .map(|d| d.id.clone())
         .collect()
 }
@@ -308,7 +421,10 @@ impl ParamContext {
         given: &BTreeMap<String, Value>,
         today: NaiveDate,
     ) -> Self {
-        let mut ctx = Self::default();
+        let mut ctx = Self {
+            today: Some(today),
+            ..Self::default()
+        };
         for def in defs {
             let picked = given.get(&def.id).filter(|v| !is_empty(v));
             match &def.kind {
@@ -348,6 +464,18 @@ impl ParamContext {
             }
         }
         ctx
+    }
+
+    pub(crate) fn today(&self) -> NaiveDate {
+        self.today
+            .unwrap_or_else(|| chrono::Local::now().date_naive())
+    }
+
+    pub(crate) fn value(&self, reference: &str) -> Option<Value> {
+        match self.lookup(reference) {
+            Bound::Value(v) => Some(v),
+            Bound::Empty => None,
+        }
     }
 
     /// The same values with a month parameter on the month before, or a date range on the period
@@ -698,5 +826,30 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(used_params(&spec, &defs), ["mes", "q"]);
+
+        // Markdown prose and artifact HTML mentioning param:id must not produce false positives.
+        let md: super::super::WidgetSpec = serde_json::from_value(json!({
+            "kind": "markdown",
+            "content": "Use param:q or {{param:user}} in domains"
+        }))
+        .unwrap();
+        assert!(used_params(&md, &defs).is_empty());
+
+        let art: super::super::WidgetSpec = serde_json::from_value(json!({
+            "kind": "artifact",
+            "html": "<div>param:q {{param:user}}</div>",
+            "datasets": [{"name": "d", "kind": "search_count", "model": "sale.order",
+                          "domain": [["state", "=", "{{param:mes}}"]]}]
+        }))
+        .unwrap();
+        assert_eq!(used_params(&art, &defs), ["mes"]);
+
+        let text: super::super::WidgetSpec = serde_json::from_value(json!({
+            "kind": "text",
+            "template": "Mention param:user outside tags\n{{#if param:q}}{{= mes.year}}{{/if}}",
+            "datasets": []
+        }))
+        .unwrap();
+        assert_eq!(used_params(&text, &defs), ["mes", "q"]);
     }
 }

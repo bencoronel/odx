@@ -25,7 +25,7 @@ pub use parts::{
     ColumnFormat, ComputedColumn, FieldInfo, KpiSparkline, ModelInfo, PivotRow, TableColumn,
     WidgetAction,
 };
-pub(crate) use run::TableQuery;
+pub(crate) use run::{DashboardRpcCache, TableQuery};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -294,6 +294,11 @@ pub enum WidgetSpec {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
         allowed_models: Vec<String>,
+        /// A turned-on plugin placed in widgets whose code runs instead of `html`, so many
+        /// dashboards share one copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        plugin: Option<String>,
     },
 }
 
@@ -379,6 +384,10 @@ pub struct DashboardWidget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub action: Option<WidgetAction>,
+    /// The card's own CSS, scoped to it by the desktop; `:scope` is the card itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub css: Option<String>,
     pub spec: WidgetSpec,
 }
 
@@ -617,6 +626,7 @@ impl Dashboard {
             col_span: 12,
             col_start: None,
             hide_header: false,
+            css: None,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Table {
@@ -804,7 +814,7 @@ impl Core {
             .map(str::to_owned);
 
         let mut saved = None;
-        v.update(|data| {
+        v.update_dashboards(|data| {
             let existing = draft
                 .id
                 .as_deref()
@@ -863,6 +873,7 @@ impl Core {
             saved = Some(dashboard);
             Ok(())
         })?;
+        self.dashboard_rpc_cache.clear();
         saved.ok_or(OdxError::Persistence)
     }
 
@@ -876,13 +887,15 @@ impl Core {
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
         let now = Utc::now();
-        v.update(|data| {
+        v.update_dashboards(|data| {
             if let Some(i) = data.dashboards.iter().position(|item| item.id == id) {
                 let previous = data.dashboards.remove(i);
                 history::push_revision(data, previous, by, now);
             }
             Ok(())
-        })
+        })?;
+        self.dashboard_rpc_cache.clear();
+        Ok(())
     }
 }
 
@@ -944,6 +957,7 @@ mod tests {
                         col_span: 4,
                         col_start: None,
                         hide_header: false,
+                        css: None,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Kpi {
@@ -969,6 +983,7 @@ mod tests {
                         col_span: 8,
                         col_start: None,
                         hide_header: false,
+                        css: None,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Chart {
@@ -993,6 +1008,7 @@ mod tests {
                         col_span: 12,
                         col_start: None,
                         hide_header: false,
+                        css: None,
                         height: None,
                         environment_ids: Vec::new(),
                         spec: WidgetSpec::Artifact {
@@ -1010,6 +1026,7 @@ mod tests {
                             html: "<div>Hello</div>".into(),
                             height: 300,
                             allowed_models: vec![],
+                            plugin: None,
                         },
                     },
                 ],
@@ -1045,6 +1062,7 @@ mod tests {
             col_span: 12,
             col_start: None,
             hide_header: false,
+            css: None,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Table {
@@ -1069,6 +1087,7 @@ mod tests {
             col_span: 12,
             col_start: None,
             hide_header: false,
+            css: None,
             height: None,
             environment_ids: Vec::new(),
             spec: WidgetSpec::Markdown {

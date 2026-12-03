@@ -61,6 +61,17 @@ pub enum DesktopRequest {
     },
     /// Notify the desktop UI that saved views changed (e.g. after `view_save`).
     ViewsChanged,
+    /// Themes or plugins changed (e.g. after `theme_save`).
+    ExtensionsChanged,
+    /// Switch the window to theme `id` (a builtin or a saved one).
+    ApplyTheme { id: String },
+    /// Run tool `tool` of turned-on plugin `plugin` in a hidden frame and reply with what its `odx.onTool` returns.
+    PluginTool {
+        plugin: String,
+        tool: String,
+        input: Value,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
 }
 
 /// A saved Terminal tab, as the app stores it (`ShellPage.tsx` `SavedSessions`); only what the tools need.
@@ -189,7 +200,7 @@ impl Core {
             })
     }
 
-    async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
+    pub(crate) async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
         Ok(v.data()

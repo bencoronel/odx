@@ -10,10 +10,12 @@ import {
   type WidgetAction,
 } from "./ipc";
 import { Icon } from "./Icon";
+import { MoreMenu } from "./Menu";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
+import { modalOpen } from "./modal";
 import Select from "./Select";
 import { readPref, writePref } from "./prefs";
 import type { WidgetLayout } from "./dashboards/WidgetCard";
@@ -78,9 +80,79 @@ function dashboardToDraft(d: Dashboard, widgets = d.widgets): DashboardDraft {
   };
 }
 
-/** Filter values, open page and edit mode of one dashboard. */
-type DashboardView = { dashboardId: string | null; params: ParamValues; page: string | null; editing: boolean };
-const freshView = (dashboardId: string | null): DashboardView => ({ dashboardId, params: {}, page: null, editing: false });
+type PortableDashboard = {
+  version: 1;
+  name: string;
+  description: string;
+  tags: string[];
+  pages: Dashboard["pages"];
+  params: Dashboard["params"];
+  widgets: DashboardWidget[];
+  monitor_widget_id?: string | null;
+};
+
+/** Portable single-dashboard JSON with machine-local environment ids and schedules stripped. */
+export function portableDashboard(d: Dashboard): PortableDashboard {
+  return {
+    version: 1,
+    name: d.name,
+    description: d.description,
+    tags: d.tags,
+    pages: d.pages,
+    params: d.params.map((p) => (p.kind === "record" ? { ...p, environment_id: "" } : p)),
+    widgets: d.widgets.map((w) => ({
+      ...w,
+      environment_ids: [],
+      spec: w.spec.kind === "artifact" || w.spec.kind === "text"
+        ? { ...w.spec, datasets: w.spec.datasets.map(({ environment_id: _, ...ds }) => ds) }
+        : w.spec,
+    })),
+    monitor_widget_id: d.monitor_widget_id ?? null,
+  };
+}
+
+/** Parses an exported dashboard JSON file into a new draft, keeping only environments present on this device. */
+export function parseImportedDashboard(text: string, envs: Environment[]): DashboardDraft | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    const name = typeof obj.name === "string" ? obj.name.trim() : "";
+    if (!name || !Array.isArray(obj.widgets)) return null;
+    const validEnvIds = new Set(envs.map((e) => e.id));
+    const description = typeof obj.description === "string" ? obj.description : "";
+    const tags = Array.isArray(obj.tags) ? obj.tags.filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
+    const pages = Array.isArray(obj.pages) ? (obj.pages as Dashboard["pages"]) : [];
+    const params = (Array.isArray(obj.params) ? (obj.params as Dashboard["params"]) : []).map((p) =>
+      p.kind === "record" ? { ...p, environment_id: validEnvIds.has(p.environment_id) ? p.environment_id : "" } : p,
+    );
+    const widgets = (obj.widgets as DashboardWidget[]).map((w) => ({
+      ...w,
+      environment_ids: Array.isArray(w.environment_ids) ? w.environment_ids.filter((id) => validEnvIds.has(id)) : [],
+      spec: w.spec?.kind === "artifact" || w.spec?.kind === "text"
+        ? {
+            ...w.spec,
+            datasets: Array.isArray(w.spec.datasets)
+              ? w.spec.datasets.map((ds) => (ds.environment_id && !validEnvIds.has(ds.environment_id) ? { ...ds, environment_id: undefined } : ds))
+              : [],
+          }
+        : w.spec,
+    }));
+    const monitor_widget_id = typeof obj.monitor_widget_id === "string" ? obj.monitor_widget_id : null;
+    return { id: null, name, description, tags, pages, params, widgets, schedule: null, monitor_widget_id };
+  } catch {
+    return null;
+  }
+}
+
+/** Filter values, open page, edit mode and clicked record labels of one dashboard. */
+type DashboardViewState = {
+  params: ParamValues;
+  page: string | null;
+  editing: boolean;
+  clickedLabels: Record<string, string>;
+};
+const freshView = (): DashboardViewState => ({ params: {}, page: null, editing: false, clickedLabels: {} });
 
 function ViewsPage({
   envs,
@@ -88,6 +160,8 @@ function ViewsPage({
   initialDraft,
   onDraftConsumed,
   listed,
+  focusId,
+  onFocusConsumed,
 }: {
   envs: Environment[];
   openInShell?: (env: string, command: string) => void;
@@ -95,6 +169,9 @@ function ViewsPage({
   onDraftConsumed?: () => void;
   /** The list App loads on every views-changed (for the sidebar's alert count), shared so it is fetched once. */
   listed?: Dashboard[] | null;
+  /** Dashboard id to open when jumped to from the command palette. */
+  focusId?: string | null;
+  onFocusConsumed?: () => void;
 }) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.views.listWidth");
@@ -103,6 +180,7 @@ function ViewsPage({
   const [filter, setFilter] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [error, setError] = useState<ErrorState>("");
+  const [exportNote, setExportNote] = useState("");
   const showError = useCallback((reason: unknown) => setError(normalizeAppError(reason)), []);
 
   const [editingDashboard, setEditingDashboard] = useState<Dashboard | null | "new">(null);
@@ -112,22 +190,30 @@ function ViewsPage({
   const [deletingDashboard, setDeletingDashboard] = useState<Dashboard | null>(null);
   const [deletingWidget, setDeletingWidget] = useState<DashboardWidget | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
-  // Switching dashboards shows the new one's defaults in the same render, so its widgets never run with the old filters.
-  const [viewState, setViewState] = useState<DashboardView>(() => freshView(selectedId));
-  const view = viewState.dashboardId === selectedId ? viewState : freshView(selectedId);
-  const updateView = useCallback((patch: (v: DashboardView) => Partial<DashboardView>) => setViewState((prev) => {
-    const base = prev.dashboardId === selectedIdRef.current ? prev : freshView(selectedIdRef.current);
-    return { ...base, ...patch(base) };
-  }), []);
+  // View state is keyed per dashboard (bounded to kept dashboards) so switching A -> B -> A preserves filters and page.
+  const [viewStates, setViewStates] = useState<Record<string, DashboardViewState>>({});
+  const view = (selectedId && viewStates[selectedId]) || freshView();
+  const updateView = useCallback((patch: (v: DashboardViewState) => Partial<DashboardViewState>) => {
+    const id = selectedIdRef.current;
+    if (!id) return;
+    setViewStates((prev) => {
+      const base = prev[id] ?? freshView();
+      return { ...prev, [id]: { ...base, ...patch(base) } };
+    });
+  }, []);
   const paramValues = view.params;
   const paramValuesRef = useRef(paramValues);
   paramValuesRef.current = paramValues;
   const editMode = view.editing;
+  const clickedLabels = view.clickedLabels;
   // An opened dashboard takes the whole width; the list comes back with "Back".
   const [open, setOpen] = useState(false);
+  const [presentation, setPresentation] = useState(false);
+  const wasNativeFullscreen = useRef(false);
   const pageVisible = usePageVisible();
 
   // The last version the store confirmed for each dashboard: saves build on it and send its updated_at.
@@ -139,7 +225,7 @@ function ViewsPage({
   const apply = useCallback((all: Dashboard[]) => {
     const merged = mergeDashboards(confirmed.current, all);
     setDashboards((prev) => (prev && prev.length === merged.length && merged.every((d, i) => d === prev[i]) ? prev : merged));
-    setSelectedId((prev) => (prev && merged.some((d) => d.id === prev) ? prev : (merged[0]?.id ?? null)));
+    setSelectedId((prev) => (prev && merged.some((d) => d.id === prev) ? prev : null));
   }, []);
 
   const load = useCallback(async () => {
@@ -200,6 +286,15 @@ function ViewsPage({
   useEffect(() => {
     if (listed && savesPending.current === 0) apply(listed);
   }, [listed, apply]);
+
+  // Open a dashboard jumped to via the command palette.
+  useEffect(() => {
+    if (!focusId) return;
+    setSelectedId(focusId);
+    setOpen(true);
+    setExportNote("");
+    onFocusConsumed?.();
+  }, [focusId, onFocusConsumed]);
 
   // Convert legacy SavedViewDraft from Terminal ("Save as view") into a 1-widget Table dashboard.
   useEffect(() => {
@@ -266,6 +361,16 @@ function ViewsPage({
   );
   useEffect(() => { if (currentKey) setKeptPages((prev) => [currentKey, ...prev.filter((k) => k !== currentKey)].slice(0, KEEP_PAGES)); }, [currentKey]);
   const keptIds = useMemo(() => [...new Set(shownPages.map((k) => k.split("\n")[0]))], [shownPages]);
+  const keptIdsKey = keptIds.join("\n");
+  useEffect(() => {
+    const keep = new Set(keptIds);
+    setViewStates((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.every((id) => keep.has(id))) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([id]) => keep.has(id)));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keptIdsKey]);
   const runs = useWidgetRuns(keptIds);
   const current = runs.of(selected?.id ?? null);
 
@@ -292,6 +397,78 @@ function ViewsPage({
   const refreshPageRef = useRef(refreshPage);
   refreshPageRef.current = refreshPage;
 
+  const enterPresentation = useCallback(() => {
+    if (!selectedRef.current) return;
+    setViewStates((prev) => {
+      const id = selectedIdRef.current;
+      if (!id || !prev[id]?.editing) return prev;
+      return { ...prev, [id]: { ...prev[id], editing: false } };
+    });
+    setPresentation(true);
+    try {
+      void Promise.resolve(document.documentElement.requestFullscreen?.()).catch(() => undefined);
+    } catch {
+      // Ignore fullscreen errors when unsupported or denied.
+    }
+  }, []);
+
+  const exitPresentation = useCallback(() => {
+    wasNativeFullscreen.current = false;
+    setPresentation(false);
+    try {
+      void Promise.resolve(document.exitFullscreen?.()).catch(() => undefined);
+    } catch {
+      // Ignore fullscreen exit errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    if ((!focused || !pageVisible) && presentation) exitPresentation();
+  }, [focused, pageVisible, presentation, exitPresentation]);
+
+  useEffect(() => {
+    if (!presentation) return;
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        wasNativeFullscreen.current = true;
+      } else if (wasNativeFullscreen.current) {
+        wasNativeFullscreen.current = false;
+        setPresentation(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, [presentation]);
+
+  // Dashboard shortcuts when visible and no input/modal/popover is focused.
+  useEffect(() => {
+    if (!pageVisible) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.defaultPrevented || modalOpen()) return;
+      const inPopup = event.target instanceof Element && !!event.target.closest('[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]');
+      if (inPopup || document.querySelector(".select-menu")) return;
+      const typing = event.target instanceof Element && !!event.target.closest("input, textarea, select, [contenteditable]");
+      if (typing) return;
+      const command = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (focused) {
+        if ((command && !event.shiftKey && key === "r") || (!command && !event.shiftKey && event.key === "F5")) {
+          event.preventDefault();
+          refreshPageRef.current();
+          return;
+        }
+        if (!command && !event.shiftKey && event.key === "Escape") {
+          event.preventDefault();
+          if (presentation) exitPresentation();
+          else if (editMode) updateView(() => ({ editing: false }));
+          else { setOpen(false); setSelectedId(null); setExportNote(""); }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pageVisible, focused, presentation, editMode, exitPresentation, updateView]);
+
   // Auto-refresh, per dashboard on this device; it pauses while the page or the window is hidden.
   const [autoRefresh, setAutoRefresh] = useState<Record<string, number>>({});
   const autoMinutes = selected ? (autoRefresh[selected.id] ?? storedAutoRefresh(selected.id)) : 0;
@@ -306,11 +483,20 @@ function ViewsPage({
     return () => window.clearInterval(timer);
   }, [autoMinutes, focused, pageVisible, selected?.id]);
 
-  const [clickedLabels, setClickedLabels] = useState<Record<string, string>>({});
   const applyAction = useCallback((action: WidgetAction, value: unknown, label?: string) => {
-    if (label !== undefined && value !== null && value !== undefined) setClickedLabels((prev) => ({ ...prev, [String(value)]: label }));
     if (action.kind === "set_param") {
-      updateView((v) => ({ params: { ...v.params, [action.param]: value }, page: action.page ?? v.page }));
+      updateView((v) => {
+        const nextParams = { ...v.params };
+        if (value === null || value === undefined) delete nextParams[action.param];
+        else nextParams[action.param] = value;
+        return {
+          params: nextParams,
+          page: action.page ?? v.page,
+          clickedLabels: label !== undefined && value !== null && value !== undefined
+            ? { ...v.clickedLabels, [String(value)]: label }
+            : v.clickedLabels,
+        };
+      });
     } else if (action.kind === "open_page") {
       updateView(() => ({ page: action.page }));
     }
@@ -345,10 +531,14 @@ function ViewsPage({
     changeWidgets((widgets) => {
       const from = widgets.findIndex((w) => w.id === activeId);
       const to = widgets.findIndex((w) => w.id === overId);
-      if (from === -1 || to === -1) return widgets;
+      if (from === -1 || to === -1 || from === to) return widgets;
       const next = [...widgets];
-      next.splice(to, 0, ...next.splice(from, 1));
-      return next;
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      const firstPage = selectedRef.current?.pages[0]?.id;
+      const targetPage = moved.page ?? firstPage;
+      // Clear stale column anchors on the reordered page so dense packing never jumps widgets out of order.
+      return next.map((w) => ((w.page ?? firstPage) === targetPage && w.col_start !== undefined ? { ...w, col_start: undefined } : w));
     });
   }, [changeWidgets]);
 
@@ -366,6 +556,37 @@ function ViewsPage({
     // A copied schedule would send every alert twice: the copy starts with it off.
     createDashboard({ ...draft, id: null, name: t("dashboards.copyName", { name: d.name }), schedule: draft.schedule && { ...draft.schedule, enabled: false } })
       .catch(showError);
+  };
+
+  const exportDashboard = async (d: Dashboard) => {
+    setError("");
+    setExportNote("");
+    try {
+      const slug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "dashboard";
+      const path = await ipc.shellExport(`odx-dashboard-${slug}.json`, JSON.stringify(portableDashboard(d), null, 2));
+      setExportNote(t("views.exported", { path }));
+    } catch (reason) {
+      showError(reason);
+    }
+  };
+
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError("");
+    setExportNote("");
+    try {
+      const text = await file.text();
+      const draft = parseImportedDashboard(text, envs);
+      if (!draft) {
+        setError(t("views.importInvalid", "Invalid dashboard JSON file."));
+        return;
+      }
+      await createDashboard(draft);
+    } catch (reason) {
+      showError(reason);
+    } finally {
+      if (importInputRef.current) importInputRef.current.value = "";
+    }
   };
 
   const handleSaveWidget = async (widget: DashboardWidget) => {
@@ -396,6 +617,8 @@ function ViewsPage({
       await ipc.deleteDashboard(deletingDashboard.id);
       setDeletingDashboard(null);
       setOpen(false);
+      setSelectedId(null);
+      setExportNote("");
       await load();
     } finally {
       setBusyDelete(false);
@@ -426,19 +649,32 @@ function ViewsPage({
     const d = dashboards?.find((x) => x.id === dashId);
     if (!d) return [];
     const first = d.pages[0]?.id;
-    return [{ key, dashboard: d, widgets: d.widgets.filter((w) => !pageId || (w.page ?? first) === pageId) }];
+    const resolvedPageId = pageId || first || "";
+    return [{ key, pageId: resolvedPageId, dashboard: d, widgets: d.widgets.filter((w) => !pageId || (w.page ?? first) === pageId) }];
   }), [shownPages, dashboards]);
 
   return (
     <div className={focused ? "flex-1 min-h-0 grid grid-cols-1" : split} style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label={t("views.importDashboard", "Import JSON")}
+        onChange={(e) => void handleImportFile(e.target.files?.[0])}
+      />
       {!focused && (<>
         <DashboardList
           dashboards={dashboards}
-          selectedId={selectedId}
-          onOpen={(id) => { setSelectedId(id); setOpen(true); }}
+          selectedId={focused ? selectedId : null}
+          onOpen={(id) => { setSelectedId(id); setOpen(true); setExportNote(""); }}
           onNew={() => setEditingDashboard("new")}
           onTemplate={createFromTemplate}
           onRecentlyDeleted={() => setDeletedOpen(true)}
+          onImport={() => importInputRef.current?.click()}
+          onDuplicate={duplicateDashboard}
+          onSettings={(d) => setEditingDashboard(d)}
+          onDelete={(d) => setDeletingDashboard(d)}
           filter={filter}
           setFilter={setFilter}
           activeTag={activeTag}
@@ -453,6 +689,13 @@ function ViewsPage({
             <Icon name="alert" />
             <span className="grow">{formatAppError(error)}</span>
             <IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton>
+          </Banner>
+        )}
+        {exportNote && (
+          <Banner tone="ok" role="status">
+            <Icon name="check" />
+            <span className="grow">{exportNote}</span>
+            <IconButton size="sm" aria-label={t("common.close")} onClick={() => setExportNote("")}><Icon name="x" /></IconButton>
           </Banner>
         )}
 
@@ -474,12 +717,45 @@ function ViewsPage({
           </div>
         )}
         {(focused || gridPages.length > 0) && (
-          <div className={detailWide} hidden={!focused || !selected}>
+          <div
+            className={presentation && focused && selected
+              ? "detail @container grid grid-cols-[minmax(0,1fr)] gap-3 content-start min-w-0 fixed inset-0 z-50 bg-bg overflow-auto p-6"
+              : detailWide}
+            hidden={!focused || !selected}
+            role={presentation && focused && selected ? "region" : undefined}
+            aria-label={presentation && focused && selected ? t("views.presentationMode", "Presentation mode") : undefined}
+            data-testid={presentation && focused && selected ? "presentation-overlay" : undefined}
+          >
             {focused && selected && (<>
+            {presentation ? (
+              <div className="flex items-center justify-between gap-3 pb-1 opacity-20 hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
+                  <h2 className="m-0 text-lg font-semibold text-fg truncate">{selected.name}</h2>
+                  {autoMinutes > 0 && (
+                    <Chip>
+                      <Icon name="clock" /> {t("dashboards.autoRefreshEvery", { count: autoMinutes })}
+                    </Chip>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    size="sm"
+                    disabled={pageRunning || visibleWidgets.length === 0}
+                    onClick={refreshPage}
+                  >
+                    <Icon name={pageRunning ? "spinner" : "refresh"} className={pageRunning ? "animate-spin" : undefined} />
+                    {t("dashboards.refreshAll")}
+                  </Button>
+                  <Button size="sm" onClick={exitPresentation}>
+                    <Icon name="x" /> {t("views.exitPresentation", "Exit presentation")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
             <div className={detailHeader}>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <IconButton size="sm" aria-label={t("common.back")} onClick={() => setOpen(false)}>
+                  <IconButton size="sm" aria-label={t("common.back")} onClick={() => { setOpen(false); setSelectedId(null); setExportNote(""); }}>
                     <Icon name="arrow" className="rotate-180" />
                   </IconButton>
                   <h2 className="m-0 text-lg font-semibold text-fg truncate">{selected.name}</h2>
@@ -496,15 +772,17 @@ function ViewsPage({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                <Select<string>
-                  className="w-[150px]"
-                  label={t("dashboards.autoRefresh")}
-                  value={String(autoMinutes)}
-                  options={AUTO_REFRESH_MINUTES.map((m) => ({ value: String(m), label: m ? t("dashboards.autoRefreshEvery", { count: m }) : t("dashboards.autoRefreshOff") }))}
-                  onChange={(value) => changeAutoRefresh(Number(value))}
-                />
+                {!editMode && (
+                  <Select<string>
+                    className="w-[125px]"
+                    label={t("dashboards.autoRefresh")}
+                    value={String(autoMinutes)}
+                    options={AUTO_REFRESH_MINUTES.map((m) => ({ value: String(m), label: m ? t("dashboards.autoRefreshEvery", { count: m }) : t("dashboards.autoRefreshOff") }))}
+                    onChange={(value) => changeAutoRefresh(Number(value))}
+                  />
+                )}
                 <Button
-                  variant="primary"
+                  variant={editMode ? undefined : "primary"}
                   disabled={pageRunning || visibleWidgets.length === 0}
                   onClick={refreshPage}
                 >
@@ -512,59 +790,73 @@ function ViewsPage({
                   {t("dashboards.refreshAll")}
                 </Button>
                 {editMode && (
-                  <>
-                    <Button onClick={() => setEditingWidget("new")}>
-                      <Icon name="plus" /> {t("dashboards.addWidget")}
-                    </Button>
-                    <IconButton aria-label={t("dashboards.history")} onClick={() => setHistoryOpen(true)}>
-                      <Icon name="clock" />
-                    </IconButton>
-                    <IconButton aria-label={t("dashboards.duplicateDashboard")} title={t("dashboards.duplicateDashboard")} onClick={() => duplicateDashboard(selected)}>
-                      <Icon name="copy" />
-                    </IconButton>
-                    <IconButton
-                      aria-label={t("dashboards.editDashboard")}
-                      onClick={() => setEditingDashboard(selected)}
-                    >
-                      <Icon name="settings" />
-                    </IconButton>
-                    <IconButton
-                      aria-label={t("common.delete")}
-                      onClick={() => setDeletingDashboard(selected)}
-                    >
-                      <Icon name="trash" />
-                    </IconButton>
-                  </>
+                  <Button onClick={() => setEditingWidget("new")}>
+                    <Icon name="plus" /> {t("dashboards.addWidget")}
+                  </Button>
                 )}
                 <Button variant={editMode ? "primary" : undefined} aria-pressed={editMode} onClick={() => updateView((v) => ({ editing: !v.editing }))}>
                   <Icon name={editMode ? "check" : "pencil"} /> {editMode ? t("dashboards.doneEditing") : t("dashboards.edit")}
                 </Button>
+                <MoreMenu
+                  label={t("views.dashboardActions")}
+                  items={[
+                    { label: t("dashboards.editDashboard"), icon: "settings", run: () => setEditingDashboard(selected) },
+                    { label: t("dashboards.history"), icon: "clock", run: () => setHistoryOpen(true) },
+                    { label: t("dashboards.duplicateDashboard"), icon: "copy", run: () => duplicateDashboard(selected) },
+                    null,
+                    { label: t("views.presentationMode", "Presentation mode"), icon: "monitor", run: enterPresentation },
+                    { label: t("views.exportDashboard"), icon: "external", run: () => void exportDashboard(selected) },
+                    { label: t("views.printDashboard"), icon: "monitor", run: () => window.print() },
+                    null,
+                    { label: t("common.delete"), icon: "trash", danger: true, run: () => setDeletingDashboard(selected) },
+                  ]}
+                />
               </div>
             </div>
+            )}
 
             {(selected.params.length > 0 || pages.length > 1) && (
               <div className="flex flex-col gap-2 mb-3">
                 {pages.length > 1 && (
                   <div className="flex items-center gap-1 flex-wrap border-b border-line" role="tablist" aria-label={t("dashboards.pages")}>
-                    {pages.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={p.id === page}
-                        className={cx(
-                          "px-3 py-1.5 text-xs border-0 border-b-2 -mb-px bg-transparent cursor-pointer",
-                          p.id === page ? "border-accent text-fg font-semibold" : "border-transparent text-fg-3 hover:text-fg",
-                        )}
-                        onClick={() => updateView(() => ({ page: p.id }))}
-                      >
-                        {p.title}
-                      </button>
-                    ))}
+                    {pages.map((p, idx) => {
+                      const activeTab = p.id === page;
+                      return (
+                        <button
+                          key={p.id}
+                          id={`tab-${selected.id}-${p.id}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab}
+                          aria-controls={`tabpanel-${selected.id}-${p.id}`}
+                          tabIndex={activeTab ? 0 : -1}
+                          className={cx(
+                            "px-3 py-1.5 text-xs border-0 border-b-2 -mb-px bg-transparent cursor-pointer",
+                            activeTab ? "border-accent text-fg font-semibold" : "border-transparent text-fg-3 hover:text-fg",
+                          )}
+                          onClick={() => updateView(() => ({ page: p.id }))}
+                          onKeyDown={(e) => {
+                            let nextIndex = -1;
+                            if (e.key === "ArrowRight") nextIndex = (idx + 1) % pages.length;
+                            else if (e.key === "ArrowLeft") nextIndex = (idx - 1 + pages.length) % pages.length;
+                            else if (e.key === "Home") nextIndex = 0;
+                            else if (e.key === "End") nextIndex = pages.length - 1;
+                            if (nextIndex < 0) return;
+                            e.preventDefault();
+                            const target = pages[nextIndex];
+                            updateView(() => ({ page: target.id }));
+                            const tabs = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+                            tabs?.[nextIndex]?.focus();
+                          }}
+                        >
+                          {p.title}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 {selected.params.length > 0 && (
-                  <FilterBar dashboardId={selected.id} params={selected.params} values={paramValues} clickedLabels={clickedLabels} onChange={(params) => updateView(() => ({ params }))} />
+                  <FilterBar key={selected.id} dashboardId={selected.id} params={selected.params} values={paramValues} clickedLabels={clickedLabels} onChange={(params) => updateView(() => ({ params }))} />
                 )}
               </div>
             )}
@@ -579,11 +871,17 @@ function ViewsPage({
               </div>
             )}
             </>)}
-            {gridPages.map(({ key, dashboard, widgets }) => {
+            {gridPages.map(({ key, pageId, dashboard, widgets }) => {
               const onScreen = key === currentKey;
               const of = runs.of(dashboard.id);
+              const hasTabs = dashboard.pages.length > 1 && pageId;
               return (
-                <div key={key} hidden={!onScreen}>
+                <div
+                  key={key}
+                  hidden={!onScreen}
+                  role={hasTabs ? "tabpanel" : undefined}
+                  id={hasTabs ? `tabpanel-${dashboard.id}-${pageId}` : undefined}
+                >
                   <PageVisibleProvider value={onScreen && pageVisible}>
                     <DashboardGrid
                       dashboardId={dashboard.id}
@@ -591,6 +889,8 @@ function ViewsPage({
                       results={of.results}
                       running={of.running}
                       envs={envs}
+                      params={dashboard.params}
+                      paramValues={viewStates[dashboard.id]?.params}
                       onRefresh={refreshWidget}
                       onEdit={setEditingWidget}
                       onDelete={setDeletingWidget}
@@ -600,7 +900,7 @@ function ViewsPage({
                       openInShell={openInShell}
                       onAction={applyAction}
                       onLoadMore={loadMoreRows}
-                      editable={onScreen && editMode}
+                      editable={onScreen && editMode && !presentation}
                     />
                   </PageVisibleProvider>
                 </div>
@@ -614,7 +914,7 @@ function ViewsPage({
         <HistoryDialog
           dashboard={selected}
           onRestored={() => {
-            runs.forget();
+            runs.forget(selected.id);
             setHistoryOpen(false);
             void load();
           }}

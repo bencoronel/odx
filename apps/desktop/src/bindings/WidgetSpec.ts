@@ -35,4 +35,9 @@ section?: boolean, } | { "kind": "artifact", datasets: Array<ArtifactDataset>, h
 /**
  * Extra models the artifact may read live with `odx.query` (its datasets' models are always allowed).
  */
-allowed_models?: Array<string>, };
+allowed_models?: Array<string>, 
+/**
+ * A turned-on plugin placed in widgets whose code runs instead of `html`, so many
+ * dashboards share one copy.
+ */
+plugin?: string, };

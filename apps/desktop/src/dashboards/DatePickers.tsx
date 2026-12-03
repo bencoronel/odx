@@ -11,6 +11,30 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/** Parses a strict "YYYY-MM-DD" day string; returns null for malformed or rolled-over dates. */
+function parseYmd(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const date = new Date(y, m - 1, d);
+  if (Number.isNaN(date.getTime()) || date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) {
+    return null;
+  }
+  return date;
+}
+
+/** Parses a strict "YYYY-MM" month string; returns null if malformed or out of range. */
+function parseYm(value: string): { y: number; m: number } | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isInteger(y) || y < 1 || y > 9999 || !Number.isInteger(m) || m < 1 || m > 12) return null;
+  return { y, m };
+}
+
 /** Arrow keys move focus across a grid of buttons `cols` wide. */
 const gridKeys = (cols: number) => (event: KeyboardEvent<HTMLElement>) => {
   const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols } as Record<string, number>)[event.key];
@@ -23,13 +47,14 @@ const gridKeys = (cols: number) => (event: KeyboardEvent<HTMLElement>) => {
 };
 
 /** A themed popover under its trigger: focus moves in on open; Escape closes it and returns focus to the trigger. */
-function Popover({ label, text, children, open, setOpen, wide = false }: {
+function Popover({ label, text, children, open, setOpen, wide = false, align = "start" }: {
   label: string;
   text: string;
   children: ReactNode;
   open: boolean;
   setOpen: (open: boolean) => void;
   wide?: boolean;
+  align?: "start" | "end";
 }) {
   const box = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -51,7 +76,16 @@ function Popover({ label, text, children, open, setOpen, wide = false }: {
         <span className="flex-1 text-left first-letter:uppercase">{text}</span>
       </button>
       {open && (
-        <div ref={panel} role="dialog" aria-label={label} className={cx("absolute left-0 top-full mt-1 z-30 p-2 bg-surface border border-line rounded-md shadow-pop", wide ? "w-80" : "w-64")}>
+        <div
+          ref={panel}
+          role="dialog"
+          aria-label={label}
+          className={cx(
+            "absolute top-full mt-1 z-30 p-2 bg-surface border border-line rounded-md shadow-pop max-w-[calc(100vw-16px)]",
+            align === "end" ? "right-0" : "left-0",
+            wide ? "w-80" : "w-64",
+          )}
+        >
           {children}
         </div>
       )}
@@ -74,18 +108,20 @@ function Header({ title, onPrev, onNext }: { title: string; onPrev: () => void; 
 export function MonthPicker({ label, value, onChange }: { label: string; value: string; onChange: (month: string) => void }) {
   const { i18n } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [y, m] = value.split("-").map(Number);
+  const now = new Date();
+  const parsed = parseYm(value);
+  const y = parsed?.y ?? now.getFullYear();
+  const m = parsed?.m ?? now.getMonth() + 1;
   const [year, setYear] = useState(y);
   useEffect(() => { if (open) setYear(y); }, [open, y]);
   const fmt = (month: number, style: "short" | "long") =>
     new Date(2000, month - 1, 1).toLocaleDateString(i18n.language, { month: style });
-  const now = new Date();
   return (
     <Popover label={label} text={`${fmt(m, "long")} ${y}`} open={open} setOpen={setOpen}>
       <Header title={String(year)} onPrev={() => setYear(year - 1)} onNext={() => setYear(year + 1)} />
       <div className="grid grid-cols-3 gap-1" onKeyDown={gridKeys(3)}>
         {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => {
-          const selected = year === y && month === m;
+          const selected = parsed !== null && year === y && month === m;
           const current = year === now.getFullYear() && month === now.getMonth() + 1;
           return (
             <button
@@ -105,12 +141,19 @@ export function MonthPicker({ label, value, onChange }: { label: string; value: 
 }
 
 /** Picks a day ("YYYY-MM-DD") from a month calendar, Monday first; empty means no filter. */
-export function DatePicker({ label, value, onChange, placeholder }: { label: string; value: string; onChange: (date: string) => void; placeholder?: string }) {
+export function DatePicker({ label, value, onChange, placeholder, align }: {
+  label: string;
+  value: string;
+  onChange: (date: string) => void;
+  placeholder?: string;
+  align?: "start" | "end";
+}) {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
-  const base = value ? new Date(`${value}T00:00:00`) : today;
+  const parsed = value ? parseYmd(value) : null;
+  const base = parsed ?? today;
   const [view, setView] = useState({ y: base.getFullYear(), m: base.getMonth() });
   useEffect(() => { if (open) setView({ y: base.getFullYear(), m: base.getMonth() }); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const first = new Date(view.y, view.m, 1);
@@ -118,16 +161,16 @@ export function DatePicker({ label, value, onChange, placeholder }: { label: str
   const days = new Date(view.y, view.m + 1, 0).getDate();
   const weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(i18n.language, { weekday: "narrow" }));
   const move = (delta: number) => setView(({ y, m }) => ({ y: m + delta < 0 ? y - 1 : m + delta > 11 ? y + 1 : y, m: (m + delta + 12) % 12 }));
-  const text = value ? new Date(`${value}T00:00:00`).toLocaleDateString(i18n.language, { day: "numeric", month: "short", year: "numeric" }) : (placeholder ?? t("dashboards.all"));
+  const text = parsed ? parsed.toLocaleDateString(i18n.language, { day: "numeric", month: "short", year: "numeric" }) : (placeholder ?? t("dashboards.all"));
   return (
-    <Popover label={label} text={text} open={open} setOpen={setOpen}>
+    <Popover label={label} text={text} open={open} setOpen={setOpen} align={align}>
       <Header title={first.toLocaleDateString(i18n.language, { month: "long", year: "numeric" })} onPrev={() => move(-1)} onNext={() => move(1)} />
       <div className="grid grid-cols-7 gap-0.5 text-center" onKeyDown={gridKeys(7)}>
         {weekdays.map((d, i) => <span key={i} className="text-2xs text-fg-3 py-0.5 uppercase">{d}</span>)}
         {Array.from({ length: lead }, (_, i) => <span key={`l${i}`} />)}
         {Array.from({ length: days }, (_, i) => i + 1).map((day) => {
           const key = `${view.y}-${pad(view.m + 1)}-${pad(day)}`;
-          const selected = key === value;
+          const selected = parsed !== null && key === value;
           return (
             <button
               key={day}
@@ -151,13 +194,15 @@ export function DatePicker({ label, value, onChange, placeholder }: { label: str
 }
 
 export const RANGE_PRESETS = ["today", "this_week", "this_month", "this_quarter", "ytd", "last_7_days", "last_30_days", "previous_month", "previous_quarter", "previous_year"] as const;
+/** Explicit "all dates" value so clearing a range with a defaultPreset does not snap back to the default on UI or backend. */
+export const ALL_DATE_RANGE = "__all__";
 export type DateRange = string | { from: string; to: string };
 
 /** A custom range from two days, in order. */
 export const orderedRange = (a: string, b: string): DateRange => (a <= b ? { from: a, to: b } : { from: b, to: a });
 
 /** A date range parameter: a preset (resolved by the backend when the widgets run) or custom from/to days, inclusive.
- * Unpicked, the parameter's default preset applies, or no filter. */
+ * Unpicked (`undefined`), the parameter's default preset applies, or no filter. Explicitly cleared (`ALL_DATE_RANGE`, `""`, or `null`) stays "All". */
 export function DateRangePicker({ label, value, defaultPreset, onChange }: {
   label: string;
   value: unknown;
@@ -167,10 +212,20 @@ export function DateRangePicker({ label, value, defaultPreset, onChange }: {
   const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const custom = value && typeof value === "object" && "from" in value && "to" in value ? (value as { from: string; to: string }) : null;
-  const preset = typeof value === "string" ? value : value ? undefined : defaultPreset;
-  const [from, setFrom] = useState(custom?.from ?? "");
-  const [to, setTo] = useState(custom?.to ?? "");
-  const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(i18n.language, { day: "numeric", month: "short", year: "numeric" });
+  const cleared = value === ALL_DATE_RANGE || value === "" || value === null;
+  const preset = typeof value === "string" && !cleared ? value : value === undefined ? defaultPreset : undefined;
+  const customFrom = custom?.from ?? "";
+  const customTo = custom?.to ?? "";
+  const [from, setFrom] = useState(customFrom);
+  const [to, setTo] = useState(customTo);
+  useEffect(() => {
+    setFrom(customFrom);
+    setTo(customTo);
+  }, [customFrom, customTo]);
+  const day = (d: string) => {
+    const parsed = parseYmd(d);
+    return parsed ? parsed.toLocaleDateString(i18n.language, { day: "numeric", month: "short", year: "numeric" }) : d;
+  };
   const presetLabel = (p: string) => ((RANGE_PRESETS as readonly string[]).includes(p) ? t(`dashboards.rangePresets.${p as (typeof RANGE_PRESETS)[number]}`) : p);
   const text = custom ? `${day(custom.from)} – ${day(custom.to)}` : preset ? presetLabel(preset) : t("dashboards.all");
   return (
@@ -188,10 +243,16 @@ export function DateRangePicker({ label, value, defaultPreset, onChange }: {
         <span className="text-2xs text-fg-3">{t("dashboards.customRange")}</span>
         <div className="flex items-center gap-1.5">
           <DatePicker label={t("dashboards.rangeFrom")} placeholder={t("dashboards.rangeFrom")} value={from} onChange={setFrom} />
-          <DatePicker label={t("dashboards.rangeTo")} placeholder={t("dashboards.rangeTo")} value={to} onChange={setTo} />
+          <DatePicker label={t("dashboards.rangeTo")} placeholder={t("dashboards.rangeTo")} value={to} onChange={setTo} align="end" />
         </div>
         <div className="flex items-center justify-between">
-          <button type="button" className="text-xs text-fg-3 hover:text-fg bg-transparent border-0 cursor-pointer" onClick={() => { onChange(null); setOpen(false); }}>{t("dashboards.clearDate")}</button>
+          <button
+            type="button"
+            className="text-xs text-fg-3 hover:text-fg bg-transparent border-0 cursor-pointer"
+            onClick={() => { setFrom(""); setTo(""); onChange(defaultPreset ? ALL_DATE_RANGE : null); setOpen(false); }}
+          >
+            {t("dashboards.clearDate")}
+          </button>
           <Button size="sm" disabled={!from || !to} onClick={() => { onChange(orderedRange(from, to)); setOpen(false); }}>{t("dashboards.applyRange")}</Button>
         </div>
       </div>

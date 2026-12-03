@@ -253,6 +253,27 @@ pub fn should_alert(condition: &AlertCondition, count: u64, previous_count: Opti
     }
 }
 
+fn should_alert_metric(
+    condition: &AlertCondition,
+    value: f64,
+    rounded_count: u64,
+    previous_count: Option<u64>,
+) -> bool {
+    match condition {
+        AlertCondition::AnyRows => value.is_finite() && value > 0.0,
+        AlertCondition::CountAbove { threshold } => value.is_finite() && value > *threshold as f64,
+        AlertCondition::Changed => previous_count.is_some_and(|prev| prev != rounded_count),
+    }
+}
+
+fn kpi_metric_count(value: f64) -> u64 {
+    if value.is_finite() && value >= 0.0 {
+        value.min(u64::MAX as f64).round() as u64
+    } else {
+        0
+    }
+}
+
 impl Core {
     pub async fn views(&self) -> Result<Vec<SavedView>> {
         let s = self.inner.lock().await;
@@ -291,7 +312,7 @@ impl Core {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let mut saved = None;
-        v.update(|data| {
+        v.update_dashboards(|data| {
             let existing = draft
                 .id
                 .as_deref()
@@ -347,6 +368,7 @@ impl Core {
             saved = Some(view);
             Ok(())
         })?;
+        self.dashboard_rpc_cache.clear();
         saved.ok_or(OdxError::Persistence)
     }
 
@@ -369,8 +391,9 @@ impl Core {
             (view, env.name.clone())
         };
         let now = Utc::now();
+        let today = chrono::Local::now().date_naive();
         let table = self
-            .run_table(
+            .run_table_as(
                 environment_id,
                 &crate::dashboards::TableQuery {
                     model: &view.model,
@@ -380,7 +403,9 @@ impl Core {
                     limit: view.limit,
                     offset: 0,
                 },
+                today,
                 now,
+                None,
             )
             .await
             .map_err(OdxError::Invalid)?;
@@ -461,7 +486,7 @@ impl Core {
                     &std::collections::BTreeMap::new(),
                     chrono::Local::now().date_naive(),
                 );
-                let run = self.execute_bound(&widget, &[env], &ctx, 0).await;
+                let run = self.execute_bound(&widget, &[env], &ctx, 0, None).await;
                 if let Some(msg) = run.error {
                     alerts.push(ViewAlert {
                         view_id: dash.id.clone(),
@@ -481,19 +506,23 @@ impl Core {
                         duration_ms: run.duration_ms,
                     });
                 } else {
-                    let count = match run.data {
+                    let (count, triggered) = match run.data {
                         Some(crate::dashboards::WidgetRunData::Table { total_count, .. }) => {
-                            total_count
+                            (total_count, should_alert(&sched.alert_on, total_count, prev))
                         }
                         Some(crate::dashboards::WidgetRunData::Kpi { values }) => {
-                            values.first().map_or(0, |v| v.count)
+                            let val = values.first().map_or(0.0, |v| v.value);
+                            let count = kpi_metric_count(val);
+                            (
+                                count,
+                                should_alert_metric(&sched.alert_on, val, count, prev),
+                            )
                         }
                         Some(crate::dashboards::WidgetRunData::Chart { total_count, .. }) => {
-                            total_count
+                            (total_count, should_alert(&sched.alert_on, total_count, prev))
                         }
-                        _ => 0,
+                        _ => (0, should_alert(&sched.alert_on, 0, prev)),
                     };
-                    let triggered = should_alert(&sched.alert_on, count, prev);
                     if triggered {
                         alerts.push(ViewAlert {
                             view_id: dash.id.clone(),
@@ -517,7 +546,7 @@ impl Core {
             }
             let mut s = self.inner.lock().await;
             if let Ok(v) = s.vault_mut() {
-                let _ = v.update(|data| {
+                let _ = v.update_dashboards(|data| {
                     if let Some(target) = data.dashboards.iter_mut().find(|v| v.id == dash.id)
                         && let Some(target_sched) = target.schedule.as_mut()
                     {
@@ -612,6 +641,38 @@ mod tests {
         assert!(!should_alert(&AlertCondition::Changed, 3, None));
         assert!(!should_alert(&AlertCondition::Changed, 3, Some(3)));
         assert!(should_alert(&AlertCondition::Changed, 4, Some(3)));
+
+        // Fractional f64 KPI values trigger CountAbove and AnyRows without truncation loss.
+        assert!(should_alert_metric(
+            &AlertCondition::AnyRows,
+            0.4,
+            kpi_metric_count(0.4),
+            None
+        ));
+        assert!(should_alert_metric(
+            &AlertCondition::CountAbove { threshold: 10 },
+            10.2,
+            kpi_metric_count(10.2),
+            None
+        ));
+        assert!(!should_alert_metric(
+            &AlertCondition::CountAbove { threshold: 10 },
+            10.0,
+            kpi_metric_count(10.0),
+            None
+        ));
+        assert!(!should_alert_metric(
+            &AlertCondition::Changed,
+            10.2,
+            kpi_metric_count(10.2),
+            Some(10)
+        ));
+        assert!(should_alert_metric(
+            &AlertCondition::Changed,
+            15.6,
+            kpi_metric_count(15.6),
+            Some(10)
+        ));
     }
 
     #[tokio::test]

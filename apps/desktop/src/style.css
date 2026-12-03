@@ -105,6 +105,18 @@
   --overlay: #05060899;
   --shadow: 0 16px 48px #0008, 0 0 0 1px #ffffff0a;
   --shadow-sm: 0 1px 2px #0006;
+  /* Dashboard cards; a theme may set them apart from the panels. */
+  --widget-bg: var(--surface);
+  --widget-header: color-mix(in srgb, var(--surface-2) 60%, transparent);
+  --widget-border: var(--border);
+  --widget-radius: var(--radius-md);
+  --widget-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --widget-title: var(--text);
+  /* Window areas; a theme may tell them apart from bg-chrome. */
+  --sidebar-bg: var(--bg-chrome);
+  --titlebar-bg: var(--bg-chrome);
+  --statusbar-bg: var(--bg-chrome);
+  --code-number: #e8915a;
 
   font-family: var(--font-sans);
   font-size: var(--text-base);
@@ -148,6 +160,7 @@
   --overlay: #1a1e2459;
   --shadow: 0 16px 48px #1a1e2429, 0 0 0 1px #1a1e2414;
   --shadow-sm: 0 1px 2px #1a1e2414;
+  --code-number: #b4520f;
 }
 
 /* Shared semantic colors: var(--tone) and var(--tone-soft); bg-tone, text-tone-soft... in utilities. ui.tsx names them all,
@@ -227,7 +240,7 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 :is(:hover, :focus-visible) > .tooltip:not(.floating) { opacity: 1; visibility: visible; transform: translate(var(--tip-x), 0); transition-delay: .35s; }
 
 /* Markdown rendered in dashboards (markdown and text widgets); generated markup has no classes of its own. */
-.prose-odx { overflow-wrap: anywhere; }
+.prose-odx { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .prose-odx :where(h1, h2, h3, h4, h5, h6) { margin: .9em 0 .3em; color: var(--text); font-weight: 600; letter-spacing: -.01em; text-transform: none; }
 .prose-odx :where(h1) { font-size: var(--text-xl); }
 .prose-odx :where(h2) { font-size: var(--text-lg); }
@@ -313,12 +326,35 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 .hl-method { color: var(--info); font-style: italic; }
 .hl-opt { color: var(--warn); }
 .hl-str { color: var(--ok); }
-.hl-num { color: #e8915a; }
-:root[data-theme="light"] .hl-num { color: #b4520f; }
+.hl-num { color: var(--code-number); }
 .hl-kw { color: var(--accent-text); font-style: italic; }
 .hl-op { color: var(--danger); }
 .hl-punct { color: var(--text-3); }
 }
+
+/* The theme's background layer (themes.ts sets the variables and data-odx-bg on :root): over the window's own background,
+   under every panel. The frame stays inside the window's border, clipped by clip-path (WebKit lets an animated layer paint
+   over an overflow clip, and so over the border); the picture in it is oversized so blur and motion never show its edges. */
+.odx-theme-bg {
+  position: absolute; inset: 0; z-index: -1; display: none; pointer-events: none; overflow: hidden;
+  border-radius: 9px; clip-path: inset(0 round 9px);
+}
+:root[data-window-filled] .odx-theme-bg { border-radius: 0; clip-path: none; }
+.odx-theme-bg::before {
+  content: ""; position: absolute; inset: -40px;
+  background-image: var(--odx-bg-image); background-size: var(--odx-bg-size, cover); background-position: var(--odx-bg-position, center);
+  background-repeat: var(--odx-bg-repeat, no-repeat); opacity: var(--odx-bg-opacity, 1); filter: blur(var(--odx-bg-blur, 0px));
+  animation: var(--odx-bg-duration, 30s) ease-in-out infinite alternate;
+}
+:root[data-odx-bg] .odx-theme-bg { display: block; }
+:root[data-odx-bg="drift"] .odx-theme-bg::before { animation-name: odx-bg-drift; animation-timing-function: linear; }
+:root[data-odx-bg="pulse"] .odx-theme-bg::before { animation-name: odx-bg-pulse; }
+:root[data-odx-bg="hue"] .odx-theme-bg::before { animation-name: odx-bg-hue; animation-timing-function: linear; animation-direction: normal; }
+:root[data-odx-bg="float"] .odx-theme-bg::before { animation-name: odx-bg-float; }
+@keyframes odx-bg-drift { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
+@keyframes odx-bg-pulse { 50% { opacity: calc(var(--odx-bg-opacity, 1) * .35); } }
+@keyframes odx-bg-hue { to { filter: blur(var(--odx-bg-blur, 0px)) hue-rotate(360deg); } }
+@keyframes odx-bg-float { from { transform: translate(-14px, -10px) scale(1.02); } to { transform: translate(14px, 10px) scale(1.05); } }
 
 /* Keyframes named by arbitrary utilities such as animate-[pop_.14s_ease-out]. */
 @keyframes arrive { from { opacity: 0; transform: translateY(-6px); background: var(--accent-soft); } }
@@ -334,3 +370,9 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 .cv-row { content-visibility: auto; contain-intrinsic-size: 0 34.8px; contain-intrinsic-size: auto 0 auto 34.8px; }
 .activity-item { content-visibility: auto; contain-intrinsic-size: 0 20px; contain-intrinsic-size: auto 0 auto 20px; }
 :is(.cv-row, .activity-item):focus-visible { content-visibility: visible; }
+
+@media print {
+  aside, nav, [data-tauri-drag-region], button, .no-print { display: none !important; }
+  body, html, #root, main, section { height: auto !important; overflow: visible !important; background: #fff !important; }
+  [data-testid^="widget-card-"] { break-inside: avoid; page-break-inside: avoid; }
+}

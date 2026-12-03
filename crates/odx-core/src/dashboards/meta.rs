@@ -1,17 +1,23 @@
 //! Models and fields of an environment, for the editor's pickers and table headers and totals. Read
 //! like every other desktop read (`shell_call`), so rules and field protection apply.
-use super::{FieldInfo, ModelInfo, TableColumn, run::read_call};
+use super::{
+    FieldInfo, ModelInfo, TableColumn,
+    run::{expand_dashboard_domain, read_call, read_call_as},
+};
 use crate::{
+    clients::ClientIdentity,
     error::{OdxError, Result},
     execution::Core,
-    tools::{args::expand_domain_placeholders, nested::FIELD_TTL},
+    tools::nested::FIELD_TTL,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, time::Instant};
 
 /// Models one search returns at most.
 const MAX_MODELS: u32 = 50;
+/// Hard ceiling for cached field metadata entries across a session.
+const MAX_FIELD_CACHE_ENTRIES: usize = 20_000;
 
 /// The fields of a `fields_get` answer, by name.
 fn field_infos(raw: &Value) -> Vec<FieldInfo> {
@@ -28,6 +34,20 @@ fn field_infos(raw: &Value) -> Vec<FieldInfo> {
                 .filter(|r| !r.is_empty())
                 .map(str::to_owned),
             stored: f["store"] != false,
+            required: f["required"] == true,
+            selection: f["selection"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|pair| {
+                    let value = match &pair[0] {
+                        Value::String(s) => s.clone(),
+                        Value::Null => return None,
+                        other => other.to_string(),
+                    };
+                    Some((value, pair[1].as_str().unwrap_or_default().to_owned()))
+                })
+                .collect(),
         })
         .collect()
 }
@@ -125,6 +145,15 @@ impl Core {
         environment_id: &str,
         model: &str,
     ) -> Result<Vec<FieldInfo>> {
+        self.dashboard_fields_as(environment_id, model, None).await
+    }
+
+    pub(super) async fn dashboard_fields_as(
+        &self,
+        environment_id: &str,
+        model: &str,
+        client: Option<&ClientIdentity>,
+    ) -> Result<Vec<FieldInfo>> {
         let (env_id, revision) = {
             let s = self.inner.lock().await;
             let env = s.vault()?.data().environment(environment_id)?;
@@ -144,16 +173,35 @@ impl Core {
                 let mut kwargs = Map::new();
                 kwargs.insert(
                     "attributes".into(),
-                    json!(["string", "type", "relation", "store"]),
+                    json!([
+                        "string",
+                        "type",
+                        "relation",
+                        "store",
+                        "required",
+                        "selection"
+                    ]),
                 );
                 let res = self
-                    .shell_call(read_call(&env_id, model, "fields_get", Vec::new(), kwargs))
+                    .shell_call(read_call_as(
+                        &env_id,
+                        model,
+                        "fields_get",
+                        Vec::new(),
+                        kwargs,
+                        client,
+                    ))
                     .await
                     .map_err(|e| OdxError::Invalid(e.message))?;
-                self.field_cache
+                let mut cache = self
+                    .field_cache
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(key, (Instant::now(), res.data.clone()));
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                cache.retain(|_, (at, _)| at.elapsed() < FIELD_TTL);
+                if cache.len() >= MAX_FIELD_CACHE_ENTRIES {
+                    cache.clear();
+                }
+                cache.insert(key, (Instant::now(), res.data.clone()));
                 res.data
             }
         };
@@ -164,6 +212,7 @@ impl Core {
 
     /// The sum of each summable field over every record the (bound) domain matches; `None` when
     /// there is nothing to sum or Odoo refuses.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn table_totals(
         &self,
         environment_id: &str,
@@ -171,25 +220,28 @@ impl Core {
         domain: &Value,
         fields: &[String],
         meta: &[FieldInfo],
+        today: NaiveDate,
         now: DateTime<Utc>,
+        client: Option<&ClientIdentity>,
     ) -> Option<BTreeMap<String, f64>> {
         let names = summable(fields, meta);
         if names.is_empty() {
             return None;
         }
         let mut kwargs = Map::new();
-        kwargs.insert("domain".into(), expand_domain_placeholders(domain, now));
+        kwargs.insert("domain".into(), expand_dashboard_domain(domain, today, now));
         let aggregates: Vec<String> = names.iter().map(|n| format!("{n}:sum")).collect();
         kwargs.insert("fields".into(), json!(aggregates));
         kwargs.insert("groupby".into(), json!([]));
         kwargs.insert("lazy".into(), json!(false));
         let res = self
-            .shell_call(read_call(
+            .shell_call(read_call_as(
                 environment_id,
                 model,
                 "read_group",
                 Vec::new(),
                 kwargs,
+                client,
             ))
             .await
             .ok()?;

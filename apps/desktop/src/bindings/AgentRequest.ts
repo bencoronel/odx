@@ -3,4 +3,4 @@
 /**
  * What the window takes with `agent_take`; `ipc.ts` `AgentRequest` mirrors it.
  */
-export type AgentRequest = { "kind": "run", id: number, terminal: string | null, envId: string, command: string, clientId: string, clientRevision: number, clientLabel: string, allowWrites: boolean, } | { "kind": "show", id: number, terminal: string, } | { "kind": "table", id: number, terminal: string, title: string, columns: Array<string>, rows: unknown[][], model: string | null, footer: string | null, clientLabel: string, };
+export type AgentRequest = { "kind": "run", id: number, terminal: string | null, envId: string, command: string, clientId: string, clientRevision: number, clientLabel: string, allowWrites: boolean, } | { "kind": "show", id: number, terminal: string, } | { "kind": "table", id: number, terminal: string, title: string, columns: Array<string>, rows: unknown[][], model: string | null, footer: string | null, clientLabel: string, } | { "kind": "plugintool", id: number, plugin: string, tool: string, input: unknown, };

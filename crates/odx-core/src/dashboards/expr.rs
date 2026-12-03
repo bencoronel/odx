@@ -64,10 +64,30 @@ fn lex(src: &str) -> Result<Vec<Tok>, String> {
                 text.parse().map_err(|_| format!("bad number {text}"))?,
             ));
         } else if c == '\'' || c == '"' {
+            let quote = c;
             let mut s = String::new();
             i += 1;
-            while i < chars.len() && chars[i] != c {
-                s.push(chars[i]);
+            while i < chars.len() && chars[i] != quote {
+                if chars[i] == '\\' {
+                    i += 1;
+                    if i >= chars.len() {
+                        return Err("unterminated string".into());
+                    }
+                    match chars[i] {
+                        '\\' => s.push('\\'),
+                        '\'' => s.push('\''),
+                        '"' => s.push('"'),
+                        'n' => s.push('\n'),
+                        'r' => s.push('\r'),
+                        't' => s.push('\t'),
+                        other => {
+                            s.push('\\');
+                            s.push(other);
+                        }
+                    }
+                } else {
+                    s.push(chars[i]);
+                }
                 i += 1;
             }
             if i >= chars.len() {
@@ -190,6 +210,9 @@ impl Parser {
                             }
                         }
                     }
+                    if matches!(name.as_str(), "min" | "max") && args.len() < 2 {
+                        return Err(format!("{name} takes at least 2 arguments"));
+                    }
                     Ok(Node::Call(name, args))
                 }
                 _ => Ok(Node::Field(name)),
@@ -246,11 +269,10 @@ pub(super) fn text(v: &Value) -> String {
     }
 }
 
-/// A value as a number for `==`: strings only when they read as one; null and others never.
+/// A value as a number for `==`: strings only when they read as one; null, booleans and others never.
 fn strict_num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
@@ -265,21 +287,45 @@ fn date_of(v: &Value) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()
 }
 
-/// A field of the row; a many2one reads as its name, `field.id` as its id.
-fn field(row: &Map<String, Value>, name: &str) -> Value {
+fn normalize_field(v: &Value) -> Value {
+    match v {
+        Value::Array(pair) if pair.len() == 2 && pair[0].is_number() => pair[1].clone(),
+        other => other.clone(),
+    }
+}
+
+/// A field of the row (if present); a many2one reads as its name, `field.id` as its id, and
+/// dotted paths traverse nested objects.
+pub(super) fn field_opt(row: &Map<String, Value>, name: &str) -> Option<Value> {
     if let Some(v) = row.get(name) {
-        return match v {
-            Value::Array(pair) if pair.len() == 2 && pair[0].is_number() => pair[1].clone(),
-            Value::Bool(false) => Value::Null,
-            other => other.clone(),
-        };
+        return Some(normalize_field(v));
     }
     if let Some(base) = name.strip_suffix(".id")
         && let Some(Value::Array(pair)) = row.get(base)
     {
-        return pair.first().cloned().unwrap_or(Value::Null);
+        return Some(pair.first().cloned().unwrap_or(Value::Null));
     }
-    Value::Null
+    let mut parts = name.split('.');
+    let first = parts.next()?;
+    let mut cur = row.get(first)?;
+    for part in parts {
+        match cur {
+            Value::Object(map) => match map.get(part) {
+                Some(next) => cur = next,
+                None => return None,
+            },
+            Value::Array(pair) if part == "id" && pair.len() == 2 && pair[0].is_number() => {
+                return Some(pair[0].clone());
+            }
+            _ => return None,
+        }
+    }
+    Some(normalize_field(cur))
+}
+
+/// A field of the row; a many2one reads as its name, `field.id` as its id.
+fn field(row: &Map<String, Value>, name: &str) -> Value {
+    field_opt(row, name).unwrap_or(Value::Null)
 }
 
 impl Expr {
@@ -300,22 +346,61 @@ impl Expr {
     }
 
     pub(crate) fn eval(&self, row: &Map<String, Value>, today: NaiveDate) -> Value {
-        eval(&self.0, row, today)
+        eval_node(&self.0, &|name| field(row, name), today)
+    }
+
+    pub(crate) fn eval_with(&self, lookup: &dyn Fn(&str) -> Value, today: NaiveDate) -> Value {
+        eval_node(&self.0, lookup, today)
+    }
+
+    pub(crate) fn references_field(&self, target: &str) -> bool {
+        fn has(node: &Node, target: &str) -> bool {
+            match node {
+                Node::Lit(_) => false,
+                Node::Field(name) => name == target,
+                Node::Unary(_, x) => has(x, target),
+                Node::Binary(_, a, b) => has(a, target) || has(b, target),
+                Node::Call(_, args) => args.iter().any(|a| has(a, target)),
+            }
+        }
+        has(&self.0, target)
+    }
+
+    pub(crate) fn referenced_fields(&self) -> Vec<String> {
+        fn collect(node: &Node, out: &mut Vec<String>) {
+            match node {
+                Node::Lit(_) => {}
+                Node::Field(name) => out.push(name.clone()),
+                Node::Unary(_, x) => collect(x, out),
+                Node::Binary(_, a, b) => {
+                    collect(a, out);
+                    collect(b, out);
+                }
+                Node::Call(_, args) => {
+                    for a in args {
+                        collect(a, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.0, &mut out);
+        out
     }
 }
 
-fn eval(node: &Node, row: &Map<String, Value>, today: NaiveDate) -> Value {
-    let ev = |n: &Node| eval(n, row, today);
+fn eval_node(node: &Node, lookup: &dyn Fn(&str) -> Value, today: NaiveDate) -> Value {
+    let ev = |n: &Node| eval_node(n, lookup, today);
     match node {
         Node::Lit(v) => v.clone(),
-        Node::Field(name) => field(row, name),
+        Node::Field(name) => lookup(name),
         Node::Unary('!', x) => json!(!truthy(&ev(x))),
         Node::Unary(_, x) => number(-num(&ev(x))),
+        Node::Binary("&&", a, b) => json!(truthy(&ev(a)) && truthy(&ev(b))),
+        Node::Binary("||", a, b) => json!(truthy(&ev(a)) || truthy(&ev(b))),
         Node::Binary(op, a, b) => {
             let (a, b) = (ev(a), ev(b));
             match *op {
-                "&&" => json!(truthy(&a) && truthy(&b)),
-                "||" => json!(truthy(&a) || truthy(&b)),
                 "==" | "!=" => {
                     let same = if a.is_number() || b.is_number() {
                         strict_num(&a)
@@ -371,8 +456,16 @@ fn eval(node: &Node, row: &Map<String, Value>, today: NaiveDate) -> Value {
                         number(num(&arg(0)) / d * 100.0)
                     }
                 }
-                "min" => number(num(&arg(0)).min(num(&arg(1)))),
-                "max" => number(num(&arg(0)).max(num(&arg(1)))),
+                "min" => args
+                    .iter()
+                    .map(|a| num(&ev(a)))
+                    .reduce(f64::min)
+                    .map_or(Value::Null, number),
+                "max" => args
+                    .iter()
+                    .map(|a| num(&ev(a)))
+                    .reduce(f64::max)
+                    .map_or(Value::Null, number),
                 "abs" => number(num(&arg(0)).abs()),
                 "coalesce" => args.iter().map(ev).find(truthy).unwrap_or(Value::Null),
                 "concat" => Value::String(args.iter().map(|a| text(&ev(a))).collect()),
@@ -424,8 +517,53 @@ mod tests {
             "an unset value is not zero"
         );
         assert_eq!(eval("planned == 40"), json!(true));
+        assert_eq!(eval("done == false"), json!(true));
+        assert_eq!(eval("done != false"), json!(false));
+        assert_eq!(eval("done == true"), json!(false));
+        assert_eq!(eval("!done"), json!(true));
+        assert_eq!(eval("coalesce(done, 'fallback')"), json!("fallback"));
         assert!(Expr::parse("system('x')").is_err());
         assert!(Expr::parse("1 +").is_err());
         assert!(Expr::parse(&"(".repeat(40)).is_err());
+    }
+
+    #[test]
+    fn supports_escapes_variadic_min_max_and_short_circuit() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let row = Map::new();
+        let eval = |s: &str| Expr::parse(s).unwrap().eval(&row, today);
+
+        assert_eq!(eval(r#"'it\'s ok'"#), json!("it's ok"));
+        assert_eq!(eval(r#""say \"hi\"""#), json!("say \"hi\""));
+        assert_eq!(eval(r#""a\\b\nc""#), json!("a\\b\nc"));
+        assert!(Expr::parse(r#""dangling\"#).is_err());
+
+        assert_eq!(eval("min(5, 2, 9, -3, 4)"), json!(-3.0));
+        assert_eq!(eval("max(5, 2, 9, -3, 4)"), json!(9.0));
+        assert!(Expr::parse("min(1)").is_err());
+        assert!(Expr::parse("max()").is_err());
+
+        let calls = std::cell::Cell::new(0usize);
+        let lookup = |name: &str| {
+            if name == "rhs" {
+                calls.set(calls.get() + 1);
+            }
+            json!(true)
+        };
+        assert_eq!(
+            Expr::parse("false && rhs").unwrap().eval_with(&lookup, today),
+            json!(false)
+        );
+        assert_eq!(calls.get(), 0, "&& must short-circuit");
+        assert_eq!(
+            Expr::parse("true || rhs").unwrap().eval_with(&lookup, today),
+            json!(true)
+        );
+        assert_eq!(calls.get(), 0, "|| must short-circuit");
+        assert_eq!(
+            Expr::parse("true && rhs").unwrap().eval_with(&lookup, today),
+            json!(true)
+        );
+        assert_eq!(calls.get(), 1);
     }
 }

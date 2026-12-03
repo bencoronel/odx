@@ -1,4 +1,4 @@
-//! The write tools: create, write, unlink and call, plus dry_run, read_back and approval_status.
+//! The write tools: create, write, unlink, call and batch_write, plus dry_run, read_back and approval_status.
 use super::registry::{Target, is_read_method};
 use crate::ErrorCode;
 use crate::policed::CallSpec;
@@ -36,7 +36,7 @@ impl Core {
         let mut call_context = args.object("context")?;
         let model = model(&mut args)?;
         // Method, args, kwargs without context, effect. create/write/unlink share call validation and delete policy.
-        let (method, positional, mut kwargs, mut effect) = match name {
+        let (method, positional, kwargs, _) = match name {
             "create" | "write" | "unlink" => {
                 let positional = match name {
                     "create" => vec![
@@ -120,12 +120,12 @@ impl Core {
                     }
                     return Ok(out);
                 }
-                let effect = if is_read_method(&method) {
+                let _ = if is_read_method(&method) {
                     policy::Effect::Read
                 } else {
                     mutations::call_effect(&method, &positional, &kwargs, &[], 0)?
                 };
-                (method, positional, kwargs, effect)
+                (method, positional, kwargs, policy::Effect::Write)
             }
         };
         // Odoo applies default_* context values to the records a call creates, x2many commands included.
@@ -142,69 +142,18 @@ impl Core {
         }
         // Odoo turns x2many false/null and flat id lists into clear/set; classify them by field type.
         let mut checked = Upstream::start();
-        let args_list = &positional;
-        let shorthand = mutations::shorthand_keys(&method, args_list, &kwargs);
-        let nested = mutations::nested_shorthand_keys(&method, args_list, &kwargs);
-        if !shorthand.is_empty() || !nested.is_empty() {
-            let is_x2many = |types: &Value, k: &str| {
-                matches!(types[k]["type"].as_str(), Some("one2many" | "many2many"))
-            };
-            let asked: Vec<&str> = shorthand
-                .iter()
-                .map(String::as_str)
-                .chain(nested.iter().map(|(field, _)| field.as_str()))
-                .collect();
-            let types = self
-                .read_call(
-                    CallSpec::read(
-                        client,
-                        &target,
-                        &model,
-                        "fields_get",
-                        json!([]),
-                        Map::from_iter([
-                            ("allfields".into(), json!(asked)),
-                            ("attributes".into(), json!(["type", "relation"])),
-                        ]),
-                        &Value::Object(call_context.clone()),
-                    ),
-                    &mut checked,
-                )
-                .await?;
-            let x2many: Vec<String> = shorthand
-                .into_iter()
-                .filter(|k| is_x2many(&types, k))
-                .collect();
-            // Shorthand inside create/update commands targets comodel fields: one fields_get per comodel.
-            let mut nested_deletes = 0;
-            let mut comodels: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
-            for (field, key) in &nested {
-                if let Some(comodel) = types[field.as_str()]["relation"].as_str() {
-                    comodels.entry(comodel).or_default().push(key);
-                }
-            }
-            for (comodel, keys) in comodels {
-                let comodel_types = self
-                    .read_call(
-                        CallSpec::read(
-                            client,
-                            &target,
-                            comodel,
-                            "fields_get",
-                            json!([]),
-                            Map::from_iter([
-                                ("allfields".into(), json!(keys)),
-                                ("attributes".into(), json!(["type"])),
-                            ]),
-                            &Value::Object(call_context.clone()),
-                        ),
-                        &mut checked,
-                    )
-                    .await?;
-                nested_deletes += keys.iter().filter(|k| is_x2many(&comodel_types, k)).count();
-            }
-            effect = mutations::call_effect(&method, args_list, &kwargs, &x2many, nested_deletes)?;
-        }
+        let effect = self
+            .classify_mutation_effect(
+                client,
+                &target,
+                &model,
+                &method,
+                &positional,
+                &kwargs,
+                &call_context,
+                &mut checked,
+            )
+            .await?;
         if dry_run {
             // Match rules against the call the real run sends: its kwargs carry the effective context.
             let mut effective_kwargs = kwargs.clone();
@@ -241,14 +190,6 @@ impl Core {
             });
         }
         let read_context = Value::Object(call_context.clone());
-        kwargs.insert(
-            "context".into(),
-            effective_context(
-                &target.global,
-                &target.env.context,
-                &Value::Object(call_context),
-            ),
-        );
         // JSON-2 calls name their ids in kwargs; read_back then has none to read.
         let written_ids = (method == "write").then(|| {
             positional
@@ -259,13 +200,14 @@ impl Core {
         });
         let written_fields = mutations::value_fields(&method, &positional);
         let submitted = self
-            .submit(
+            .submit_mutation(
                 client,
                 &target,
                 &model,
                 &method,
-                Value::Array(positional),
-                Value::Object(kwargs),
+                positional,
+                kwargs,
+                call_context,
                 effect,
                 !wait_approval,
             )
@@ -291,14 +233,7 @@ impl Core {
             "approval_wait_ms".into(),
             json!(approval_wait.as_millis() as u64),
         );
-        let data = if name == "create" {
-            match data {
-                Value::Number(id) => json!([id]),
-                other => other,
-            }
-        } else {
-            data
-        };
+        let data = normalize_mutation_result(name, data);
         let mut out = ToolOutput {
             data,
             meta,
@@ -382,9 +317,203 @@ impl Core {
                 Outcome::NotSent,
             ));
         }
+        let data = self
+            .wait_detached_approvals(&client.client_id, &ids, wait)
+            .await;
+        Ok(ToolOutput {
+            data: Value::Array(data),
+            meta: Map::new(),
+            format,
+            trunc,
+        })
+    }
+
+    pub(super) async fn tool_batch_write(
+        self: &Arc<Self>,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        let mut args = Args::for_tool("batch_write", arguments)?;
+        let (format, trunc) = common(&mut args)?;
+        let wait_approval = args.bool("wait_approval")?;
+        let wait_seconds = args.int("wait_seconds", 0, 0, 300)? as u64;
+        let env_name = args.str("env")?;
+        let operations = args
+            .array("operations")?
+            .ok_or_else(|| ToolError::invalid("missing operations"))?;
+        if operations.is_empty() || operations.len() > 50 {
+            return Err(ToolError::invalid("operations must contain 1–50 items"));
+        }
+        let target = self
+            .target(client, &env_name, Capability::OdooWriteRequest)
+            .await?;
+
+        let mut batch_up = Upstream::start();
+        let mut results: Vec<Value> = Vec::with_capacity(operations.len());
+        let mut pending_ids: Vec<String> = Vec::new();
+
+        for (index, raw_op) in operations.into_iter().enumerate() {
+            let op_label = raw_op
+                .get("op")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let model_label = raw_op
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            match self
+                .run_batch_op(client, &target, raw_op, &mut batch_up)
+                .await
+            {
+                Ok((op, model, BatchOpOutcome::Executed(result))) => {
+                    results.push(json!({
+                        "index": index,
+                        "op": op,
+                        "model": model,
+                        "status": "executed",
+                        "result": result,
+                    }));
+                }
+                Ok((op, model, BatchOpOutcome::Pending { id, expires_at })) => {
+                    pending_ids.push(id.clone());
+                    results.push(json!({
+                        "index": index,
+                        "op": op,
+                        "model": model,
+                        "status": "pending",
+                        "approval_id": id,
+                        "expires_at": expires_at,
+                    }));
+                }
+                Err(err) => {
+                    results.push(json!({
+                        "index": index,
+                        "op": op_label,
+                        "model": model_label,
+                        "status": "error",
+                        "error": {
+                            "code": err.code,
+                            "message": err.message,
+                            "outcome": err.outcome,
+                        },
+                    }));
+                }
+            }
+        }
+
+        if wait_approval && !pending_ids.is_empty() {
+            let statuses = self
+                .wait_detached_approvals(
+                    &client.client_id,
+                    &pending_ids,
+                    Duration::from_secs(wait_seconds),
+                )
+                .await;
+            let by_id: std::collections::HashMap<String, Value> = statuses
+                .into_iter()
+                .filter_map(|s| {
+                    let id = s["approval_id"].as_str()?.to_owned();
+                    Some((id, s))
+                })
+                .collect();
+            pending_ids.clear();
+            for entry in &mut results {
+                let Some(id) = entry
+                    .get("approval_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                else {
+                    continue;
+                };
+                let Some(s) = by_id.get(&id) else {
+                    continue;
+                };
+                let status = s["status"].as_str().unwrap_or("unknown");
+                match status {
+                    "executed" => {
+                        let op_name = entry["op"].as_str().unwrap_or("");
+                        let result = normalize_mutation_result(op_name, s["result"].clone());
+                        entry["status"] = json!("executed");
+                        entry["result"] = result;
+                        if let Some(obj) = entry.as_object_mut() {
+                            obj.remove("expires_at");
+                        }
+                    }
+                    "pending" | "running" => {
+                        entry["status"] = json!(status);
+                        pending_ids.push(id);
+                    }
+                    other => {
+                        entry["status"] = json!(other);
+                        if let Some(err) = s.get("error") {
+                            entry["error"] = err.clone();
+                        }
+                        if let Some(obj) = entry.as_object_mut() {
+                            obj.remove("expires_at");
+                        }
+                    }
+                }
+            }
+        }
+
+        let (mut executed, mut pending, mut failed) = (0usize, 0usize, 0usize);
+        for entry in &results {
+            match entry["status"].as_str() {
+                Some("executed") => executed += 1,
+                Some("pending" | "running") => pending += 1,
+                _ => failed += 1,
+            }
+        }
+
+        let mut data = json!({
+            "results": results,
+            "pending_ids": pending_ids,
+            "summary": {
+                "executed": executed,
+                "pending": pending,
+                "failed": failed,
+            },
+        });
+        if !pending_ids.is_empty() {
+            data["hint"] = json!(
+                "Pending approvals are queued. Call approval_status(ids=pending_ids, wait_seconds=300) to wait for all human decisions in one call."
+            );
+        }
+        let mut meta = Map::new();
+        batch_up.write_meta(&mut meta);
+        let mut out = ToolOutput {
+            data,
+            meta,
+            format,
+            trunc,
+        };
+        if crate::output::fit(out.clone()).is_err() {
+            out.warn(
+                "output_omitted",
+                "batch_write succeeded but operation results exceed the output limit",
+            );
+            if let Some(items) = out.data.get_mut("results").and_then(Value::as_array_mut) {
+                for item in items {
+                    if item.get("result").is_some() {
+                        item["result"] = json!({"omitted": true});
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    async fn wait_detached_approvals(
+        &self,
+        client_id: &str,
+        ids: &[String],
+        wait: Duration,
+    ) -> Vec<Value> {
         let deadline = std::time::Instant::now() + wait;
-        let data = loop {
-            let statuses = self.detached_status(&client.client_id, &ids).await;
+        loop {
+            let statuses = self.detached_status(client_id, ids).await;
             let open = statuses
                 .iter()
                 .any(|s| matches!(s["status"].as_str(), Some("pending" | "running")));
@@ -393,13 +522,168 @@ impl Core {
             }
             // shortcut: polls each second; a notify per decision would answer sooner if that ever matters.
             tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn classify_mutation_effect(
+        &self,
+        client: &ClientIdentity,
+        target: &Target,
+        model: &str,
+        method: &str,
+        positional: &[Value],
+        kwargs: &Map<String, Value>,
+        call_context: &Map<String, Value>,
+        checked: &mut Upstream,
+    ) -> Result<policy::Effect, ToolError> {
+        let shorthand = mutations::shorthand_keys(method, positional, kwargs);
+        let nested = mutations::nested_shorthand_keys(method, positional, kwargs);
+        if shorthand.is_empty() && nested.is_empty() {
+            return mutations::call_effect(method, positional, kwargs, &[], 0)
+                .map_err(ToolError::from);
+        }
+        let is_x2many = |types: &Value, k: &str| {
+            matches!(types[k]["type"].as_str(), Some("one2many" | "many2many"))
         };
-        Ok(ToolOutput {
-            data: Value::Array(data),
-            meta: Map::new(),
-            format,
-            trunc,
-        })
+        let asked: Vec<&str> = shorthand
+            .iter()
+            .map(String::as_str)
+            .chain(nested.iter().map(|(field, _)| field.as_str()))
+            .collect();
+        let types = self
+            .read_call(
+                CallSpec::read(
+                    client,
+                    target,
+                    model,
+                    "fields_get",
+                    json!([]),
+                    Map::from_iter([
+                        ("allfields".into(), json!(asked)),
+                        ("attributes".into(), json!(["type", "relation"])),
+                    ]),
+                    &Value::Object(call_context.clone()),
+                ),
+                checked,
+            )
+            .await?;
+        let x2many: Vec<String> = shorthand
+            .into_iter()
+            .filter(|k| is_x2many(&types, k))
+            .collect();
+        // Shorthand inside create/update commands targets comodel fields: one fields_get per comodel.
+        let mut nested_deletes = 0;
+        let mut comodels: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+        for (field, key) in &nested {
+            if let Some(comodel) = types[field.as_str()]["relation"].as_str() {
+                comodels.entry(comodel).or_default().push(key);
+            }
+        }
+        for (comodel, keys) in comodels {
+            let comodel_types = self
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        target,
+                        comodel,
+                        "fields_get",
+                        json!([]),
+                        Map::from_iter([
+                            ("allfields".into(), json!(keys)),
+                            ("attributes".into(), json!(["type"])),
+                        ]),
+                        &Value::Object(call_context.clone()),
+                    ),
+                    checked,
+                )
+                .await?;
+            nested_deletes += keys.iter().filter(|k| is_x2many(&comodel_types, k)).count();
+        }
+        mutations::call_effect(method, positional, kwargs, &x2many, nested_deletes)
+            .map_err(ToolError::from)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn submit_mutation(
+        self: &Arc<Self>,
+        client: &ClientIdentity,
+        target: &Target,
+        model: &str,
+        method: &str,
+        positional: Vec<Value>,
+        mut kwargs: Map<String, Value>,
+        call_context: Map<String, Value>,
+        effect: policy::Effect,
+        detach: bool,
+    ) -> Result<crate::approval::Submitted, ToolError> {
+        kwargs.insert(
+            "context".into(),
+            effective_context(
+                &target.global,
+                &target.env.context,
+                &Value::Object(call_context),
+            ),
+        );
+        self.submit(
+            client,
+            target,
+            model,
+            method,
+            Value::Array(positional),
+            Value::Object(kwargs),
+            effect,
+            detach,
+        )
+        .await
+    }
+
+    async fn run_batch_op(
+        self: &Arc<Self>,
+        client: &ClientIdentity,
+        target: &Target,
+        raw_op: Value,
+        batch_up: &mut Upstream,
+    ) -> Result<(String, String, BatchOpOutcome), ToolError> {
+        let prepared = prepare_batch_op(target, raw_op)?;
+        let mut checked = Upstream::start();
+        let effect = self
+            .classify_mutation_effect(
+                client,
+                target,
+                &prepared.model,
+                &prepared.method,
+                &prepared.positional,
+                &prepared.kwargs,
+                &prepared.call_context,
+                &mut checked,
+            )
+            .await;
+        batch_up.absorb(&checked);
+        let effect = effect?;
+        let submitted = self
+            .submit_mutation(
+                client,
+                target,
+                &prepared.model,
+                &prepared.method,
+                prepared.positional,
+                prepared.kwargs,
+                prepared.call_context,
+                effect,
+                true,
+            )
+            .await?;
+        let outcome = match submitted {
+            crate::approval::Submitted::Done(data, up, _) => {
+                batch_up.absorb(&up);
+                BatchOpOutcome::Executed(normalize_mutation_result(&prepared.op, data))
+            }
+            crate::approval::Submitted::Pending { id, expires_at } => {
+                BatchOpOutcome::Pending { id, expires_at }
+            }
+        };
+        Ok((prepared.op, prepared.model, outcome))
     }
 
     /// Records after create/write, with the written fields and display_name, as Odoo now stores them.
@@ -539,4 +823,167 @@ impl Core {
         up.write_meta(&mut meta);
         Ok((data, meta))
     }
+}
+
+enum BatchOpOutcome {
+    Executed(Value),
+    Pending {
+        id: String,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
+}
+
+struct PreparedBatchOp {
+    op: String,
+    model: String,
+    method: String,
+    positional: Vec<Value>,
+    kwargs: Map<String, Value>,
+    call_context: Map<String, Value>,
+}
+
+fn normalize_mutation_result(op: &str, data: Value) -> Value {
+    if op == "create" {
+        match data {
+            Value::Number(id) => json!([id]),
+            other => other,
+        }
+    } else {
+        data
+    }
+}
+
+fn prepare_batch_op(target: &Target, raw_op: Value) -> Result<PreparedBatchOp, ToolError> {
+    let mut op_args = Args::new(
+        raw_op,
+        &[
+            "op",
+            "model",
+            "ids",
+            "values",
+            "vals_list",
+            "method",
+            "args",
+            "kwargs",
+            "context",
+        ],
+    )?;
+    let op = op_args.str("op")?;
+    if !matches!(op.as_str(), "create" | "write" | "unlink" | "call") {
+        return Err(ToolError::invalid("op must be create, write, unlink or call"));
+    }
+    let model_name = model(&mut op_args)?;
+    let explicit_context = op_args.has("context");
+    let mut call_context = op_args.object("context")?;
+
+    let disallowed: &[&str] = match op.as_str() {
+        "create" => &["ids", "method", "args", "kwargs"],
+        "write" => &["vals_list", "method", "args", "kwargs"],
+        "unlink" => &["values", "vals_list", "method", "args", "kwargs"],
+        _ => &["values", "vals_list"],
+    };
+    for key in disallowed {
+        if op_args.has(key) {
+            return Err(ToolError::invalid(format!(
+                "{key} is not allowed for op {op}"
+            )));
+        }
+    }
+
+    let (method, positional, kwargs) = match op.as_str() {
+        "create" => {
+            let create_arg = match (op_args.raw("values"), op_args.raw("vals_list")) {
+                (Some(_), Some(_)) => {
+                    return Err(ToolError::invalid("set values or vals_list, not both"));
+                }
+                (None, None) => {
+                    return Err(ToolError::invalid("missing values or vals_list"));
+                }
+                (Some(val), None) => {
+                    if !val.is_object() {
+                        return Err(ToolError::invalid("values must be a JSON object"));
+                    }
+                    val
+                }
+                (None, Some(list)) => {
+                    if !list.is_array() {
+                        return Err(ToolError::invalid("vals_list must be a list"));
+                    }
+                    list
+                }
+            };
+            let positional = vec![create_arg];
+            mutations::call_effect("create", &positional, &Map::new(), &[], 0)?;
+            ("create".to_string(), positional, Map::new())
+        }
+        "write" => {
+            let record_ids = ids(&mut op_args)?;
+            if !op_args.has("values") {
+                return Err(ToolError::invalid("missing values"));
+            }
+            let values = op_args.object("values")?;
+            let positional = vec![json!(record_ids), Value::Object(values)];
+            mutations::call_effect("write", &positional, &Map::new(), &[], 0)?;
+            ("write".to_string(), positional, Map::new())
+        }
+        "unlink" => {
+            let record_ids = ids(&mut op_args)?;
+            let positional = vec![json!(record_ids)];
+            mutations::call_effect("unlink", &positional, &Map::new(), &[], 0)?;
+            ("unlink".to_string(), positional, Map::new())
+        }
+        _ => {
+            let method = op_args.str("method")?;
+            if !valid_method(&method) {
+                return Err(ToolError::invalid(format!("method not allowed: {method}")));
+            }
+            if is_read_method(&method) {
+                return Err(ToolError::invalid(format!(
+                    "method {method} is a read method; batch_write only supports write operations"
+                )));
+            }
+            let mut positional = op_args.array("args")?.unwrap_or_default();
+            let mut kwargs = op_args.object("kwargs")?;
+            if let Some(ctx) = kwargs.remove("context") {
+                if explicit_context {
+                    return Err(ToolError::invalid(
+                        "set context in context or kwargs.context, not both",
+                    ));
+                }
+                let Value::Object(ctx) = ctx else {
+                    return Err(ToolError::invalid("kwargs.context must be an object"));
+                };
+                call_context = ctx;
+            }
+            if op_args.has("ids") {
+                let call_ids = ids(&mut op_args)?;
+                if kwargs.contains_key("ids") {
+                    return Err(ToolError::invalid("set ids in ids or kwargs.ids, not both"));
+                }
+                if target.env.protocol == crate::config::Protocol::Json2 {
+                    kwargs.insert("ids".into(), json!(call_ids));
+                } else {
+                    positional.insert(0, json!(call_ids));
+                }
+            }
+            crate::odoo::json2::reject_positional(&target.env, &positional)?;
+            mutations::call_effect(&method, &positional, &kwargs, &[], 0)?;
+            (method, positional, kwargs)
+        }
+    };
+
+    if mutations::has_relational_delete(&Value::Object(call_context.clone())) {
+        return Err(ToolError::invalid(
+            "context cannot contain relational delete commands; send them in values",
+        ));
+    }
+
+    Ok(PreparedBatchOp {
+        op,
+        model: model_name,
+        method,
+        positional,
+        kwargs,
+        call_context,
+    })
 }

@@ -1,0 +1,286 @@
+import { useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ArtifactFrame } from "./dashboards/ArtifactFrame";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { Icon, isIconName } from "./Icon";
+import { ipc, type Environment, type Plugin, type PluginFetch, type ShellCall } from "./ipc";
+import { formatAppError, normalizeAppError } from "./appError";
+import { Banner, Chip, IconButton, Props } from "./ui";
+import { setPluginBadge, setPluginStatus, usePendingApprovals } from "./pluginHost";
+import { tones, type Tone } from "./ui";
+
+const NO_DATASETS: Record<string, unknown> = {};
+// The page cannot prove a user click, so what leaves the app is rate-limited and links are confirmed.
+const OPEN_INTERVAL_MS = 1500;
+const NOTIFY_INTERVAL_MS = 10_000;
+const DECLINE_PAUSE_MS = 10_000;
+const MAX_BATCH = 100;
+const MAX_FILE_CHARS = 10_000_000;
+
+type PlannedWrite = { call: ShellCall; env: Environment };
+/** Writes waiting for the user: one dialog for one write (`odx.write`) or a batch (`odx.writeBatch`). */
+type WriteRequest = { writes: PlannedWrite[]; batch: boolean; resolve: (value: unknown) => void; reject: (error: Error) => void };
+
+const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
+
+/** An enabled plugin as a full page: its code runs in the artifact sandbox (no network, own origin), and every bridge call
+ * is checked here against its permissions and again by the core. */
+/** What opened a plugin, as `odx.context`: an environment's button or tab, a table action, a Ctrl+K command, an
+ * approval's panel, a tool run (hidden) or the status bar's background run. */
+export type PluginContext = { action?: string; environment?: { id: string; name: string } | null; model?: string; ids?: number[];
+  approval?: Record<string, unknown>; tool?: { run: number; name: string; input: unknown }; background?: boolean };
+/** What a tool answered. */
+export type ToolResult = { ok: true; value: unknown } | { ok: false; error: string };
+const MAX_TOOL_RESULT = 1_000_000;
+
+export default function PluginPage({ plugin, envs: allEnvs, context, embedded = false, openShell, onToolResult }: {
+  plugin: Plugin;
+  envs: Environment[];
+  context?: PluginContext;
+  /** A hidden run for a tool: what the page's odx.onTool answered. */
+  onToolResult?: (result: ToolResult) => void;
+  /** Inside another page (an environment's tab): no header of its own. */
+  embedded?: boolean;
+  openShell: (environment: string, command?: string) => void;
+}) {
+  const { t } = useTranslation();
+  // Only the environments it may use (the core checks again).
+  const scope = plugin.environments ?? [];
+  const envs = useMemo(() => scope.length ? allEnvs.filter((env) => scope.includes(env.id)) : allEnvs, [allEnvs, scope.join()]);
+  const environments = useMemo(() => envs.map((env) => ({ id: env.id, name: env.name })), [envs]);
+  const pending = usePendingApprovals();
+  // What `odx.on` hears: pending approvals of its models in its environments (a count without models), and its environments.
+  const events = useMemo(() => {
+    const mine = (pending ?? []).filter((item) => envs.some((env) => env.id === item.environment_id));
+    return {
+      approvals: plugin.models.length
+        ? mine.filter((item) => plugin.models.includes(item.model)).map((item) => ({ id: item.id, environment: { id: item.environment_id, name: item.environment_name }, model: item.model, method: item.method }))
+        : { count: mine.length },
+      environments: envs.map((env) => ({ id: env.id, name: env.name, stage: env.stage, write_mode: env.write_mode })),
+    };
+  }, [pending, envs, plugin.models.join()]);
+  const frameContext = useMemo(() => context ?? null, [JSON.stringify(context ?? null)]);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [write, setWrite] = useState<WriteRequest | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const lastOpen = useRef(0);
+  const lastNotify = useRef(0);
+  const pendingWrite = useRef<WriteRequest | null>(null);
+  const lastDecline = useRef(0);
+  // A frame nobody sees (status bar, tool run) must not take over the window.
+  const hidden = !!(context?.background || context?.tool);
+  const [writing, setWriting] = useState(false);
+  const log = (level: string, message: string) => void Promise.resolve().then(() => ipc.pluginLog(plugin.id, level, message)).catch(() => undefined);
+  const envByRef = (ref: unknown) => typeof ref === "string" ? envs.find((env) => env.id === ref || env.name.toLowerCase() === ref.toLowerCase()) : undefined;
+  const mayOpen = () => {
+    const now = Date.now();
+    if (now - lastOpen.current < OPEN_INTERVAL_MS) return false;
+    lastOpen.current = now;
+    return true;
+  };
+  const allows = (permission: Plugin["permissions"][number]) => {
+    if (!plugin.permissions.includes(permission)) throw new Error(`this plugin lacks the ${permission} permission`);
+  };
+
+  const planWrite = (payload: unknown): PlannedWrite => {
+    const { environment, model, method, args, kwargs } = (payload ?? {}) as Record<string, unknown>;
+    const env = envByRef(environment);
+    if (!env) throw new Error("environment: the id or name of an Odx environment");
+    if (typeof model !== "string" || !plugin.models.includes(model)) throw new Error("model must be one of the plugin's models");
+    if (typeof method !== "string" || !method) throw new Error("method is required");
+    if (args !== undefined && !Array.isArray(args)) throw new Error("args must be a list");
+    if (kwargs !== undefined && (typeof kwargs !== "object" || kwargs === null || Array.isArray(kwargs))) throw new Error("kwargs must be an object");
+    return { env, call: { environment_id: env.id, model, method, args: (args ?? []) as unknown[], kwargs: (kwargs ?? {}) as Record<string, unknown> } };
+  };
+  const askWrite = (writes: PlannedWrite[], batch: boolean) => {
+    // One question at a time, checked on a ref: two writes sent in one tick both saw the state from before.
+    if (pendingWrite.current) throw new Error("another write is waiting for the user");
+    // After a no, a while before asking again: a page cannot bring the question back until it is answered yes.
+    if (Date.now() - lastDecline.current < DECLINE_PAUSE_MS) throw new Error("the user just declined a write; ask again later");
+    return new Promise((resolve, reject) => {
+      const request = { writes, batch, resolve, reject };
+      pendingWrite.current = request;
+      setWrite(request);
+    });
+  };
+
+  // Refused calls are logged too: an agent reading plugin_logs learns why the page did nothing.
+  const onRequest = (kind: string, payload: unknown): Promise<unknown> => handle(kind, payload).catch((reason: unknown) => {
+    log("warn", `${kind}: ${reason instanceof Error ? reason.message : formatAppError(normalizeAppError(reason))}`);
+    throw reason;
+  });
+  const handle = async (kind: string, payload: unknown): Promise<unknown> => {
+    if (kind === "storage.get") { allows("storage"); return ipc.pluginStorage(plugin.id); }
+    if (kind === "storage.set") { allows("storage"); await ipc.setPluginStorage(plugin.id, payload); return true; }
+    if (kind === "terminal") {
+      if (hidden) throw new Error("openTerminal works from a page the user sees");
+      const { environment, command } = (payload ?? {}) as { environment?: unknown; command?: unknown };
+      const env = envByRef(environment);
+      if (!env) throw new Error("environment: the id or name of an Odx environment");
+      if (command !== undefined && typeof command !== "string") throw new Error("command must be text");
+      if (!mayOpen()) throw new Error("opening too often");
+      openShell(env.name, command);
+      return true;
+    }
+    if (kind === "fetch") {
+      allows("net");
+      if (!payload || typeof payload !== "object" || typeof (payload as { url?: unknown }).url !== "string") throw new Error("fetch takes {url, method?, headers?, body?}");
+      return ipc.pluginFetch(plugin.id, payload as PluginFetch);
+    }
+    if (kind === "write") {
+      allows("odoo:write");
+      return askWrite([planWrite(payload)], false);
+    }
+    if (kind === "write_batch") {
+      allows("odoo:write");
+      if (!Array.isArray(payload) || payload.length === 0 || payload.length > MAX_BATCH) throw new Error(`writeBatch takes a list of 1 to ${MAX_BATCH} calls`);
+      return askWrite(payload.map((call, i) => {
+        try { return planWrite(call); } catch (e) { throw new Error(`call ${i + 1}: ${(e as Error).message}`); }
+      }), true);
+    }
+    if (kind === "call") {
+      allows("odoo:read");
+      const { environment, model, method, args, kwargs } = (payload ?? {}) as Record<string, unknown>;
+      const env = envByRef(environment);
+      if (!env) throw new Error("environment: the id or name of one of the plugin's environments");
+      if (typeof model !== "string" || !plugin.models.includes(model)) throw new Error("model must be one of the plugin's models");
+      if (typeof method !== "string" || !method) throw new Error("method is required");
+      if (args !== undefined && !Array.isArray(args)) throw new Error("args must be a list");
+      if (kwargs !== undefined && (typeof kwargs !== "object" || kwargs === null || Array.isArray(kwargs))) throw new Error("kwargs must be an object");
+      return (await ipc.pluginCall(plugin.id, { environment_id: env.id, model, method, args: (args ?? []) as unknown[], kwargs: (kwargs ?? {}) as Record<string, unknown> })).data;
+    }
+    if (kind === "fields") {
+      allows("odoo:read");
+      const { environment, model } = (payload ?? {}) as Record<string, unknown>;
+      const env = envByRef(environment);
+      if (!env) throw new Error("environment: the id or name of an Odx environment");
+      if (typeof model !== "string" || !plugin.models.includes(model)) throw new Error("model must be one of the plugin's models");
+      return ipc.pluginFields(plugin.id, env.id, model);
+    }
+    if (kind === "save_file") {
+      const { name, content, base64 } = (payload ?? {}) as Record<string, unknown>;
+      if (typeof name !== "string" || typeof content !== "string") throw new Error("saveFile takes a file name and text (or base64)");
+      if (content.length > (base64 ? MAX_FILE_CHARS * 1.4 : MAX_FILE_CHARS)) throw new Error("a file is up to 10 MB");
+      if (!mayOpen()) throw new Error("saving too often");
+      const path = await (base64 ? ipc.pluginSaveFile(name, content) : ipc.shellExport(name, content)).catch(() => {
+        throw new Error(base64 ? "name must end in .pdf, .png, .jpg, .xlsx, .docx, .zip, .xml, .csv, .json, .html, .txt or .md, and the content be base64" : "name must end in .csv, .json, .html, .txt or .md");
+      });
+      setNote(t("plugins.saved", { path }));
+      return path;
+    }
+    if (kind === "notify") {
+      const { message } = (payload ?? {}) as Record<string, unknown>;
+      if (typeof message !== "string" || !message.trim()) throw new Error("notify takes a message");
+      const now = Date.now();
+      if (now - lastNotify.current < NOTIFY_INTERVAL_MS) throw new Error("one notification every 10 seconds");
+      lastNotify.current = now;
+      await ipc.pluginNotify(plugin.id, message);
+      return true;
+    }
+    if (kind === "tool_result") {
+      const { run, ok, value, error } = (payload ?? {}) as Record<string, unknown>;
+      if (!onToolResult || run !== context?.tool?.run) throw new Error("no tool is running here");
+      if (!ok) { onToolResult({ ok: false, error: typeof error === "string" ? error.slice(0, 2000) : "the tool failed" }); return true; }
+      let size = 0;
+      try { size = JSON.stringify(value ?? null).length; } catch { onToolResult({ ok: false, error: "the tool's answer is not JSON" }); return true; }
+      if (size > MAX_TOOL_RESULT) { onToolResult({ ok: false, error: "the tool's answer is over 1 MB of JSON" }); return true; }
+      onToolResult({ ok: true, value: value ?? null });
+      return true;
+    }
+    if (kind === "status") {
+      const { text, tone } = (payload ?? {}) as Record<string, unknown>;
+      if (text !== null && (typeof text !== "string" || !text.trim() || text.length > 60)) throw new Error("status takes up to 60 characters of text, or null");
+      if (typeof tone !== "string" || !(tone in tones)) throw new Error("tone: ok, warn, danger, info or neutral");
+      setPluginStatus(plugin.id, text === null ? null : { text: text.trim(), tone: tone as Tone });
+      return true;
+    }
+    if (kind === "badge") {
+      const { count } = (payload ?? {}) as Record<string, unknown>;
+      if (count !== null && (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 9999)) throw new Error("badge takes a whole number from 0 to 9999, or null");
+      setPluginBadge(plugin.id, count as number | null);
+      return true;
+    }
+    throw new Error(`unknown request: ${kind}`);
+  };
+
+  const settle = (outcome: { value: unknown } | { error: Error }, declined = false) => {
+    if (!write) return;
+    if (declined) lastDecline.current = Date.now();
+    if ("value" in outcome) write.resolve(outcome.value); else write.reject(outcome.error);
+    pendingWrite.current = null;
+    setWrite(null);
+  };
+  // In order, stopping at the first failure; the error says how many were applied before it.
+  const runWrites = async () => {
+    if (!write) return;
+    const results: unknown[] = [];
+    setWriting(true);
+    try {
+      for (const [i, planned] of write.writes.entries()) {
+        try { results.push((await ipc.pluginWrite(plugin.id, planned.call)).data); }
+        catch (reason) {
+          const message = formatAppError(normalizeAppError(reason));
+          const n = write.writes.length;
+          return settle({ error: new Error(n === 1 ? message : `call ${i + 1} of ${n} failed: ${message}; the ${i} before it were applied`) });
+        }
+      }
+      settle({ value: write.batch ? results : results[0] });
+    } finally {
+      setWriting(false);
+    }
+  };
+  const writeEnvs = [...new Set(write?.writes.map((w) => w.env.name))];
+  const writesPro = write?.writes.some((w) => w.env.stage === "pro") ?? false;
+
+  return <div className="flex-1 min-h-0 flex flex-col">
+    {!embedded && <header className="flex flex-none items-center gap-2 px-6 py-2 border-b border-line max-sm:px-3">
+      <Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} className="text-accent-text" />
+      <h2 className="truncate">{plugin.name}</h2>
+      {plugin.description && <span className="truncate text-fg-3 text-sm">{plugin.description}</span>}
+      {context?.environment && <Chip className="flex-none"><Icon name="server" />{context.environment.name}</Chip>}
+      {context?.model && <Chip className="flex-none mono">{context.model}{context.ids ? ` · ${context.ids.length}` : ""}</Chip>}
+      <Chip className="ml-auto flex-none">{t("plugins.by", { author: plugin.author })}</Chip>
+    </header>}
+    {error && <Banner tone="danger" page role="alert"><Icon name="alert" /><span className="grow">{error}</span>
+      <IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton></Banner>}
+    {note && <Banner tone="info" page role="status"><Icon name="check" /><span className="grow">{note}</span>
+      <IconButton size="sm" aria-label={t("common.close")} onClick={() => setNote("")}><Icon name="x" /></IconButton></Banner>}
+    <div className={embedded ? "min-w-0" : "flex-1 min-h-0 p-2"}>
+      <ArtifactFrame html={plugin.html} datasets={NO_DATASETS} environments={environments} title={plugin.name} height={600} fill={!embedded}
+        onQuery={(query) => ipc.pluginQuery(plugin.id, query)}
+        onCopy={(text) => navigator.clipboard.writeText(text).then(() => setNote(t("plugins.copied")))}
+        onOpenRecord={(model, id, environment) => { const env = envByRef(environment) ?? envs[0]; if (env) void ipc.openUrl(env.id, { model, id }); }}
+        onOpenUrl={(next) => { if (hidden) log("warn", "openUrl works from a page the user sees"); else setUrl((current) => current ?? next); }}
+        onError={(message) => { setError(message); log("error", message); }}
+        onLog={log}
+        onRequest={onRequest}
+        context={frameContext}
+        events={events}
+        loadDocument={ipc.artifactDocumentUrl} />
+    </div>
+    <ConfirmDialog open={write !== null} busy={writing}
+      tone={writesPro ? "danger" : "warn"}
+      title={t("plugins.writeTitle", { name: plugin.name })}
+      description={write?.batch ? t("plugins.writeBatchDescription", { count: write.writes.length }) : t("plugins.writeDescription")}
+      confirmLabel={write?.batch ? t("plugins.writeBatchConfirm", { count: write.writes.length }) : t("plugins.writeConfirm")}
+      onOpenChange={(open) => { if (!open && !writing) settle({ error: new Error("the user declined the write") }, true); }}
+      onConfirm={runWrites}>
+      {writesPro && <Banner tone="danger" compact><Icon name="alert" />{t("stage.proWriteWarning")}</Banner>}
+      {write && <Props compact>
+        <div><dt>{t("common.environment")}</dt><dd>{writeEnvs.join(", ")}</dd></div>
+        {write.writes.length === 1 ? <>
+          <div><dt>{t("plugins.call")}</dt><dd className="mono">{write.writes[0].call.model}.{write.writes[0].call.method}</dd></div>
+          <div><dt>{t("plugins.arguments")}</dt><dd><pre className="max-h-[220px] overflow-auto whitespace-pre-wrap break-all">{JSON.stringify({ args: write.writes[0].call.args, kwargs: write.writes[0].call.kwargs }, null, 2)}</pre></dd></div>
+        </> : <div><dt>{t("plugins.calls")}</dt><dd><pre className="max-h-[260px] overflow-auto whitespace-pre-wrap break-all">{write.writes.map(({ call, env }, i) =>
+          `${i + 1}. ${writeEnvs.length > 1 ? `[${env.name}] ` : ""}${call.model}.${call.method} ${JSON.stringify(call.args)}${Object.keys(call.kwargs ?? {}).length ? ` ${JSON.stringify(call.kwargs)}` : ""}`).join("\n")}</pre></dd></div>}
+      </Props>}
+    </ConfirmDialog>
+    {url && <ConfirmDialog open busy={false} tone="warn"
+      title={t("dashboards.openUrlTitle")}
+      description={t("plugins.openUrlBody", { name: plugin.name, host: hostOf(url), url })}
+      confirmLabel={t("dashboards.openUrlConfirm")}
+      onConfirm={() => ipc.openExternal(url)}
+      onOpenChange={(open) => { if (!open) setUrl(null); }} />}
+  </div>;
+}

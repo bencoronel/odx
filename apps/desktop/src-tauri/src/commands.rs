@@ -163,6 +163,251 @@ pub fn artifact_document(
     }
     Ok(docs.put(html))
 }
+#[tauri::command]
+pub async fn themes_list(core: State<'_, Arc<Core>>) -> Result<Vec<odx_core::Theme>, AppError> {
+    core.themes().await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn theme_save(
+    draft: odx_core::ThemeDraft,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Theme, AppError> {
+    core.save_theme(draft).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn theme_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
+    core.delete_theme(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugins_list(core: State<'_, Arc<Core>>) -> Result<Vec<odx_core::Plugin>, AppError> {
+    core.plugins().await.map_err(AppError::from)
+}
+/// Saving from the window (an imported file) keeps a plugin off until the user turns it on.
+#[tauri::command]
+pub async fn plugin_save(
+    draft: odx_core::PluginDraft,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Plugin, AppError> {
+    core.save_plugin(draft).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
+    core.delete_plugin(&id).await.map_err(AppError::from)
+}
+/// Only the window turns a plugin on or off, after the user reviewed its permissions.
+#[tauri::command]
+pub async fn plugin_enable(
+    id: String,
+    enabled: bool,
+    reviewed: Option<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Plugin, AppError> {
+    // Turning on needs the version the user reviewed; turning off never waits.
+    match (enabled, reviewed) {
+        (true, Some(reviewed)) => core.enable_reviewed_plugin(&id, &reviewed).await,
+        (true, None) => return Err(AppError::new("app.invalid_input")),
+        (false, _) => core.set_plugin_enabled(&id, false).await,
+    }
+    .map_err(AppError::from)
+}
+/// A read a plugin page makes; the core checks the plugin is on, may read and names the model.
+#[tauri::command]
+pub async fn plugin_query(
+    id: String,
+    query: odx_core::ArtifactQuery,
+    core: State<'_, Arc<Core>>,
+) -> Result<Value, AppError> {
+    core.plugin_query(&id, query).await.map_err(AppError::from)
+}
+/// A write a plugin asked for, after the user confirmed it in the window.
+#[tauri::command]
+pub async fn plugin_write(
+    id: String,
+    call: odx_core::ShellCall,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::ShellResult, AppError> {
+    core.plugin_write(&id, call).await.map_err(AppError::tool)
+}
+#[tauri::command]
+pub async fn plugin_storage_get(id: String, core: State<'_, Arc<Core>>) -> Result<Value, AppError> {
+    core.plugin_storage(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_storage_set(
+    id: String,
+    value: Value,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    core.set_plugin_storage(&id, value)
+        .await
+        .map_err(AppError::from)
+}
+/// A plugin's call to one of its hosts; the core makes it, records it and adds its secrets.
+#[tauri::command]
+pub async fn plugin_fetch(
+    id: String,
+    request: odx_core::PluginFetch,
+    core: State<'_, Arc<Core>>,
+) -> Result<Value, AppError> {
+    core.plugin_fetch(&id, request)
+        .await
+        .map_err(AppError::from)
+}
+/// Names only: secret values never come back to the window.
+#[tauri::command]
+pub async fn plugin_secret_names(
+    id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<String>, AppError> {
+    core.plugin_secret_names(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_secrets_set(
+    id: String,
+    secrets: std::collections::BTreeMap<String, Option<String>>,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<String>, AppError> {
+    core.set_plugin_secrets(&id, secrets)
+        .await
+        .map_err(AppError::from)
+}
+/// A plugin record action clicked in a table window: the main window opens the plugin with those rows.
+/// Only a turned-on plugin's action for that model, so a table window can do nothing else through it.
+#[tauri::command]
+pub async fn plugin_open(
+    id: String,
+    action: String,
+    model: String,
+    ids: Vec<i64>,
+    environment_id: Option<String>,
+    app: tauri::AppHandle,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    let plugin = core
+        .plugins()
+        .await
+        .map_err(AppError::from)?
+        .into_iter()
+        .find(|p| p.id == id && p.enabled)
+        .ok_or_else(|| AppError::new("app.invalid_input"))?;
+    if !plugin
+        .actions
+        .iter()
+        .any(|a| a.id == action && a.model.as_deref() == Some(model.as_str()))
+        || ids.is_empty()
+        || ids.len() > 10_000
+    {
+        return Err(AppError::new("app.invalid_input"));
+    }
+    crate::desktop::open_plugin_and_show(
+        &app,
+        serde_json::json!({ "id": id, "context": { "action": action, "model": model, "ids": ids, "environment_id": environment_id } }),
+    );
+    Ok(())
+}
+/// A read method a plugin page calls; the core checks it is a read, on one of its models, in its environments.
+#[tauri::command]
+pub async fn plugin_call(
+    id: String,
+    call: odx_core::ShellCall,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::ShellResult, AppError> {
+    core.plugin_call(&id, call).await.map_err(AppError::tool)
+}
+/// The user's choice: new code keeps the plugin on while its reach stays the same.
+#[tauri::command]
+pub async fn plugin_code_updates(
+    id: String,
+    on: bool,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Plugin, AppError> {
+    core.set_plugin_code_updates(&id, on)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_revisions(
+    id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::Plugin>, AppError> {
+    core.plugin_revisions(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_restore(
+    id: String,
+    revision: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::Plugin, AppError> {
+    core.restore_plugin_revision(&id, &revision, "user")
+        .await
+        .map_err(AppError::from)
+}
+/// Bytes a plugin saves (`odx.saveFile` with base64) to the downloads folder without overwriting; returns the path.
+#[tauri::command]
+pub async fn plugin_save_file(name: String, base64: String) -> Result<String, AppError> {
+    let (stem, ext) = export_name_with(
+        &name,
+        &[
+            "pdf", "png", "jpg", "jpeg", "xlsx", "docx", "zip", "xml", "csv", "json", "html",
+            "txt", "md",
+        ],
+    )
+    .ok_or_else(|| AppError::new("app.invalid_input"))?;
+    let bytes =
+        odx_core::decode_plugin_file(&base64).map_err(|_| AppError::new("app.invalid_input"))?;
+    if bytes.len() > MAX_EXPORT {
+        return Err(AppError::new("app.invalid_input"));
+    }
+    let home = odx_core::home_dir().ok_or_else(|| AppError::new("system.operation_failed"))?;
+    let config = odx_core::config_dir(&home);
+    let path = write_new(&downloads_dir(&home, &config), stem, ext, &bytes)
+        .map_err(|_| AppError::new("system.operation_failed"))?;
+    Ok(path.display().to_string())
+}
+/// A line a plugin page logged (an uncaught error, console output, a refused call), for `plugin_logs`.
+#[tauri::command]
+pub fn plugin_log(id: String, level: String, message: String, core: State<'_, Arc<Core>>) {
+    core.plugin_log(&id, &level, &message);
+}
+/// The fields of one of a plugin's models; the core checks it is on, may read and names the model.
+#[tauri::command]
+pub async fn plugin_fields(
+    id: String,
+    environment: String,
+    model: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::FieldInfo>, AppError> {
+    core.plugin_fields(&id, &environment, &model)
+        .await
+        .map_err(AppError::from)
+}
+/// A desktop notification from a turned-on plugin, titled with its name; clicking it opens its page.
+#[tauri::command]
+pub async fn plugin_notify(
+    id: String,
+    message: String,
+    app: tauri::AppHandle,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    let plugin = core
+        .plugins()
+        .await
+        .map_err(AppError::from)?
+        .into_iter()
+        .find(|p| p.id == id && p.enabled)
+        .ok_or_else(|| AppError::new("app.invalid_input"))?;
+    let body: String = message.trim().chars().take(300).collect();
+    if body.is_empty() {
+        return Err(AppError::new("app.invalid_input"));
+    }
+    crate::desktop::notify_plugin(
+        &app,
+        format!("{} · {}", crate::APP_NAME, plugin.name),
+        body,
+        &plugin.id,
+    );
+    Ok(())
+}
 /// Release page for installs the updater cannot replace (.deb, .rpm, development builds).
 #[tauri::command]
 pub fn updates_open_releases() -> Result<(), AppError> {
@@ -172,7 +417,7 @@ pub fn updates_open_releases() -> Result<(), AppError> {
 #[tauri::command]
 pub async fn shell_export(name: String, content: String) -> Result<String, AppError> {
     // The desktop also saves artifact snapshots as HTML.
-    let (stem, ext) = export_name_with(&name, &["csv", "json", "html"])
+    let (stem, ext) = export_name_with(&name, &["csv", "json", "html", "txt", "md"])
         .ok_or_else(|| AppError::new("app.invalid_input"))?;
     if content.len() > MAX_EXPORT {
         return Err(AppError::new("app.invalid_input"));
@@ -427,9 +672,10 @@ pub async fn dashboard_param_options(
     id: String,
     param_id: String,
     query: String,
+    params: Option<std::collections::BTreeMap<String, Value>>,
     core: State<'_, Arc<Core>>,
 ) -> Result<Vec<odx_core::ParamOption>, AppError> {
-    core.param_options(&id, &param_id, &query)
+    core.param_options_with_params(&id, &param_id, &query, &params.unwrap_or_default())
         .await
         .map_err(AppError::from)
 }

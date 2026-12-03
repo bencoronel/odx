@@ -23,4 +23,8 @@ environment_ids: Array<string>,
 /**
  * The page the widget sits on; the first page when omitted.
  */
-page?: string, action?: WidgetAction, spec: WidgetSpec, };
+page?: string, action?: WidgetAction, 
+/**
+ * The card's own CSS, scoped to it by the desktop; `:scope` is the card itself.
+ */
+css?: string, spec: WidgetSpec, };

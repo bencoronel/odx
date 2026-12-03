@@ -112,3 +112,64 @@ it("load more appends the next page of a table", async () => {
   const data = hook.current.of("d").results.w.data;
   expect(data?.kind === "table" && data.rows.map((r) => r.id)).toEqual([1, 2, 3, 4]);
 });
+
+it("forget(id) only invalidates the restored dashboard and leaves other kept dashboards fresh", async () => {
+  runDashboardWidget.mockResolvedValue(result("ok"));
+  const { result: hook } = renderHook(() => useWidgetRuns(["a", "b"]));
+  await act(async () => {
+    await hook.current.run("a", widget, {});
+    await hook.current.run("b", widget, {});
+  });
+  expect(hook.current.isStale("a", widget, {})).toBe(false);
+  expect(hook.current.isStale("b", widget, {})).toBe(false);
+  act(() => { hook.current.forget("a"); });
+  expect(hook.current.isStale("a", widget, {})).toBe(true);
+  expect(hook.current.isStale("b", widget, {})).toBe(false);
+});
+
+it("prunes usedParams when a dashboard leaves kept", async () => {
+  runDashboardWidget.mockResolvedValueOnce({ ...result("x"), params: ["month"] });
+  const { result: hook, rerender } = renderHook(({ kept }) => useWidgetRuns(kept), { initialProps: { kept: ["a", "b"] } });
+  await act(async () => { await hook.current.run("a", widget, { month: "2026-01", team: 1 }); });
+  expect(hook.current.isStale("a", widget, { month: "2026-01", team: 2 })).toBe(false);
+  // Drop "a" from kept and bring it back: usedParams for "a" was pruned.
+  rerender({ kept: ["b"] });
+  rerender({ kept: ["a", "b"] });
+  runDashboardWidget.mockResolvedValueOnce(result("y"));
+  await act(async () => { await hook.current.run("a", widget, { month: "2026-01", team: 1 }); });
+  // Without stored usedParams, changing team now marks it stale again.
+  expect(hook.current.isStale("a", widget, { month: "2026-01", team: 2 })).toBe(true);
+});
+
+it("routes loadMore through the RUNS_PER_ENV pool and 60s timeout", async () => {
+  const replies = Array.from({ length: RUNS_PER_ENV + 1 }, deferred);
+  const started: string[] = [];
+  runDashboardWidget.mockImplementation((_id, widgetId) => {
+    started.push(widgetId);
+    return replies[started.length - 1].promise;
+  });
+  const w = (id: string) => ({ ...widget, id, environment_ids: ["e1"] });
+  const { result: hook } = renderHook(() => useWidgetRuns(["d"]));
+  act(() => {
+    for (let i = 0; i < RUNS_PER_ENV; i++) void hook.current.run("d", w(`w${i}`), {});
+    void hook.current.loadMore("d", w("tbl"), {}, 10);
+  });
+  // Pool of RUNS_PER_ENV is full, so loadMore waits until a slot frees up.
+  expect(started).toEqual(["w0", "w1", "w2", "w3"]);
+  await act(async () => { replies[0].resolve(result("x")); await Promise.resolve(); await Promise.resolve(); });
+  expect(started).toEqual(["w0", "w1", "w2", "w3", "tbl"]);
+
+  // Clean up remaining promises, then test timeout on loadMore.
+  await act(async () => {
+    for (let i = 1; i < replies.length; i++) replies[i].resolve(result("x"));
+    await Promise.resolve();
+  });
+
+  vi.useFakeTimers();
+  runDashboardWidget.mockReturnValueOnce(new Promise(() => undefined));
+  let rejected = false;
+  let p!: Promise<void>;
+  act(() => { p = hook.current.loadMore("d", w("tbl"), {}, 20).catch(() => { rejected = true; }); });
+  await act(async () => { vi.advanceTimersByTime(RUN_TIMEOUT_MS); await p; });
+  expect(rejected).toBe(true);
+});

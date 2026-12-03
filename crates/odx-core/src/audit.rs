@@ -150,6 +150,17 @@ pub struct AuditPayload {
     pub truncated: bool,
 }
 impl AuditDetails {
+    /// A request that reaches no environment, such as a plugin's call to another service.
+    pub(crate) fn outside(request: &Value) -> Self {
+        Self {
+            request: Some(AuditPayload::capture(
+                request,
+                &Environment::default(),
+                REQUEST_BUDGET,
+            )),
+            ..Default::default()
+        }
+    }
     pub(crate) fn call(
         env: &Environment,
         model: &str,
@@ -556,6 +567,8 @@ impl AuditLog {
         Ok(())
     }
     pub fn append(&self, event: &AuditEvent) -> Result<()> {
+        // shortcut: try_update replaces it from Rust 1.95, past the 1.88 MSRV; switch when the MSRV reaches 1.95.
+        #[allow(deprecated)]
         self.queued
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |queued| {
                 (queued < MAX_QUEUED_EVENTS).then_some(queued + 1)
@@ -885,7 +898,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!((n, version), (2, 4));
+        assert_eq!((n, version), (2, 5));
     }
     #[test]
     fn text_search_pages_stop_at_the_scan_bound_and_continue() {

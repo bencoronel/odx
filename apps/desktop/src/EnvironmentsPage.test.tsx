@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentsPage from "./EnvironmentsPage";
 import { ROOM_FOR_ACTIVITY } from "./EnvironmentActivity";
+import { forgetHealth } from "./HealthChip";
 import { ipc, type Environment, type ActivityEvent, type Pending } from "./ipc";
 import { envFixture, envNamed } from "./test/fixtures";
 import { execFileSync } from "node:child_process";
@@ -663,4 +664,90 @@ it("shows recent activity only when the details keep their full width and the co
     if (width) Object.defineProperty(HTMLElement.prototype, "clientWidth", width);
     globalThis.ResizeObserver = observer;
   }
+});
+
+it("toggles bulk selection mode when multiple environments exist and keeps single-select uncluttered", () => {
+  const { rerender } = render(withProps({ envs: [env] }));
+  expect(screen.queryByRole("button", { name: "Select" })).toBeNull();
+
+  const a: Environment = { ...env, id: "a", name: "Alpha" };
+  const b: Environment = { ...env, id: "b", name: "Beta" };
+  const c: Environment = { ...env, id: "c", name: "Gamma" };
+  rerender(withProps({ envs: [a, b, c] }));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Select" }));
+  expect(screen.getByRole("button", { name: "Select all (3)" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+  expect(screen.getByRole("heading", { name: "Select environments" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Select all (3)" }));
+  expect(screen.getByRole("heading", { name: "3 environments selected" })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Clear" }).length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "3 environments selected" })).toBeNull();
+});
+
+it("selects multiple environments and applies bulk tags, proxy, and credentials", async () => {
+  const a: Environment = { ...env, id: "a", name: "Alpha", login: "alpha@test", tags: ["existing"] };
+  const b: Environment = { ...env, id: "b", name: "Beta", login: "beta@test", tags: ["existing", "legacy"] };
+  const c: Environment = { ...env, id: "c", name: "Gamma", login: "gamma@test", tags: [] };
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const updateEnvironment = vi.fn().mockResolvedValue(env);
+  vi.mocked(ipc.proxies).mockResolvedValue({ proxies: [office, vpn], default: "office" });
+  vi.mocked(ipc.setTags).mockClear();
+  vi.mocked(ipc.saveEnvironmentProxy).mockClear();
+  vi.mocked(forgetHealth).mockClear();
+  Object.assign(ipc, { updateEnvironment });
+
+  render(withProps({ envs: [a, b, c], refresh }));
+  fireEvent.click(screen.getByRole("button", { name: "Select" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Beta" }));
+  expect(screen.getByRole("heading", { name: "2 environments selected" })).toBeTruthy();
+
+  // Add tag across selected environments.
+  const tagInput = screen.getByRole("combobox", { name: "Add tag" });
+  fireEvent.change(tagInput, { target: { value: "critical" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  await waitFor(() => expect(ipc.setTags).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(ipc.setTags).mock.calls).toEqual([
+    ["a", ["existing", "critical"]],
+    ["b", ["existing", "legacy", "critical"]],
+  ]);
+  expect(forgetHealth).toHaveBeenCalledWith("a");
+  expect(forgetHealth).toHaveBeenCalledWith("b");
+  expect(refresh).toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("Updated 2 environments");
+
+  // Remove existing tag only from environments that have it.
+  vi.mocked(ipc.setTags).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Remove tag legacy from selected" }));
+  await waitFor(() => expect(ipc.setTags).toHaveBeenCalledTimes(1));
+  expect(ipc.setTags).toHaveBeenCalledWith("b", ["existing"]);
+  expect(screen.getByRole("status").textContent).toContain("Updated 1 environment");
+
+  // Change proxy across selected environments.
+  const proxyCombo = await screen.findByRole("combobox", { name: "Environment proxy" });
+  fireEvent.click(proxyCombo);
+  fireEvent.mouseDown(screen.getByRole("option", { name: "VPN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply proxy" }));
+  await waitFor(() => expect(ipc.saveEnvironmentProxy).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(ipc.saveEnvironmentProxy).mock.calls).toEqual([
+    ["a", { mode: "profile", id: "vpn" }],
+    ["b", { mode: "profile", id: "vpn" }],
+  ]);
+
+  // Update credentials leaving User blank (preserves each env's login).
+  const secretInput = screen.getByLabelText("API key or password") as HTMLInputElement;
+  fireEvent.change(secretInput, { target: { value: "bulk-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
+  await waitFor(() => expect(updateEnvironment).toHaveBeenCalledTimes(2));
+  expect(updateEnvironment.mock.calls[0]).toEqual(["a", expect.objectContaining({ login: "alpha@test", secret: "bulk-secret" })]);
+  expect(updateEnvironment.mock.calls[1]).toEqual(["b", expect.objectContaining({ login: "beta@test", secret: "bulk-secret" })]);
+  expect(secretInput.value).toBe("");
+  vi.mocked(ipc.proxies).mockResolvedValue({ proxies: [], default: null });
 });

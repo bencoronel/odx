@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { readThemeTokens, tokensCss, useTheme, type Theme } from "./theme";
+import { readThemeTokens, tokensCss, useTheme, useThemeKey, type Theme } from "./theme";
 import { formatAppError, normalizeAppError } from "../appError";
 import { Banner } from "../ui";
 
@@ -15,7 +15,7 @@ const MAX_COPY_CHARS = 1_000_000;
 const ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;";
 
 type FrameEnvironment = { id: string; name: string };
-type Payload = { datasets: Record<string, unknown>; environments: FrameEnvironment[] };
+type Payload = { datasets: Record<string, unknown>; environments: FrameEnvironment[]; context?: unknown };
 
 // Runs before the artifact's markup. With an embedded #odx-data block (an exported file) there is no host:
 // the data is read once and every host message is a no-op.
@@ -42,15 +42,36 @@ const BOOTSTRAP = `
     post({ type: "odx:error", message: message.slice(0, 500), where: where || "" });
   }
   window.addEventListener("error", function (ev) {
+    // The sandbox's opaque origin makes the engine hide throws from handlers it calls itself ("Script error.").
+    if (!ev.error && ev.message === "Script error.") return report("Script error. The browser hid the details: use addEventListener or try/catch instead of an inline on... attribute", "");
     report(ev.error || ev.message, ev.lineno ? "line " + ev.lineno + ":" + ev.colno : "");
   });
   window.addEventListener("unhandledrejection", function (ev) { report(ev.reason, "promise"); });
+  // Console output also reaches the host (a plugin keeps it for plugin_logs); the page's own console still gets it.
+  var logCount = 0;
+  ["error", "warn", "info", "log"].forEach(function (level) {
+    var original = console[level];
+    console[level] = function () {
+      if (original) original.apply(console, arguments);
+      if (exported || logCount >= 300) return;
+      logCount++;
+      var parts = [];
+      for (var i = 0; i < arguments.length; i++) {
+        var a = arguments[i];
+        if (typeof a === "string") parts.push(a);
+        else if (a instanceof Error) parts.push(a.stack || a.message);
+        else { try { parts.push(JSON.stringify(a)); } catch (e) { parts.push(String(a)); } }
+      }
+      post({ type: "odx:log", level: level, message: parts.join(" ").slice(0, 2000) });
+    };
+  });
   function emit(list, value) {
     for (var i = 0; i < list.length; i++) { try { list[i](value); } catch (e) { console.error(e); report(e, "callback"); } }
   }
   window.odx = {
     data: exported ? JSON.parse(embedded.textContent) : null,
     environments: [],
+    context: null,
     theme: document.documentElement.dataset.theme,
     exported: exported,
     onData: function (cb) {
@@ -82,8 +103,55 @@ const BOOTSTRAP = `
         manualHeight = true;
         post({ type: "odx:resize", height: Math.round(height) });
       }
+    },
+    // What only some hosts answer (a plugin page): the host checks each kind against what the page may do.
+    request: function (kind, payload) {
+      if (exported) return Promise.reject(new Error("not available in an exported file"));
+      return ask({ type: "odx:request", kind: String(kind), payload: payload === undefined ? null : payload });
     }
   };
+  window.odx.storage = {
+    get: function () { return window.odx.request("storage.get"); },
+    set: function (value) { return window.odx.request("storage.set", value); }
+  };
+  window.odx.write = function (call) { return window.odx.request("write", call); };
+  window.odx.writeBatch = function (calls) { return window.odx.request("write_batch", calls); };
+  window.odx.fields = function (q) { return window.odx.request("fields", q); };
+  window.odx.saveFile = function (name, content, options) { return window.odx.request("save_file", { name: name, content: content, base64: !!(options && options.base64) }); };
+  window.odx.call = function (call) { return window.odx.request("call", call); };
+  // App changes the host tells about (approvals, environments): each listener gets the latest at once, then every change.
+  var eventListeners = {}, lastEvents = {};
+  window.odx.on = function (name, cb) {
+    if (typeof cb !== "function") return;
+    (eventListeners[name] = eventListeners[name] || []).push(cb);
+    if (Object.prototype.hasOwnProperty.call(lastEvents, name)) { try { cb(lastEvents[name]); } catch (e) { report(e, "event"); } }
+  };
+  window.odx.notify = function (message) { return window.odx.request("notify", { message: message }); };
+  window.odx.badge = function (count) { return window.odx.request("badge", { count: count === undefined ? null : count }); };
+  window.odx.status = function (text, tone) { return window.odx.request("status", { text: text === undefined ? null : text, tone: tone || "neutral" }); };
+  // A plugin's tools (Terminal commands, plugin_run): the host opens it hidden with odx.context.tool = {run, name, input}.
+  var toolHandler = null, toolsDone = {};
+  function runTool() {
+    var tool = window.odx.context && window.odx.context.tool;
+    if (!tool || toolsDone[tool.run]) return;
+    if (!toolHandler) {
+      // Give the page's scripts a moment to register; then say what is missing instead of timing out.
+      return setTimeout(function () {
+        if (toolHandler || toolsDone[tool.run]) return runTool();
+        toolsDone[tool.run] = true;
+        window.odx.request("tool_result", { run: tool.run, ok: false, error: "the plugin did not call odx.onTool" });
+      }, 3000);
+    }
+    toolsDone[tool.run] = true;
+    Promise.resolve().then(function () { return toolHandler(tool.name, tool.input); }).then(
+      function (value) { return window.odx.request("tool_result", { run: tool.run, ok: true, value: value === undefined ? null : value }); },
+      function (e) { return window.odx.request("tool_result", { run: tool.run, ok: false, error: e && e.message ? e.message : String(e) }); })
+      // An answer that cannot be sent (a function, a DOM node) still ends the run, with why.
+      .catch(function (e) { window.odx.request("tool_result", { run: tool.run, ok: false, error: "the answer could not be sent: " + (e && e.message ? e.message : String(e)) }); });
+  }
+  window.odx.onTool = function (cb) { if (typeof cb === "function") { toolHandler = cb; runTool(); } };
+  window.odx.fetch = function (request) { return window.odx.request("fetch", request); };
+  window.odx.openTerminal = function (environment, command) { return window.odx.request("terminal", { environment: environment, command: command }); };
   window.addEventListener("message", function (ev) {
     if (exported || ev.source !== parent || !ev.data) return;
     if (ev.data.type === "odx:reply" && pending[ev.data.id]) {
@@ -93,7 +161,12 @@ const BOOTSTRAP = `
     } else if (ev.data.type === "odx:data") {
       window.odx.data = ev.data.payload;
       window.odx.environments = (ev.data.payload && ev.data.payload.environments) || [];
+      window.odx.context = (ev.data.payload && ev.data.payload.context) || null;
       emit(dataListeners, ev.data.payload);
+      runTool();
+    } else if (ev.data.type === "odx:event" && typeof ev.data.name === "string") {
+      lastEvents[ev.data.name] = ev.data.data;
+      emit(eventListeners[ev.data.name] || [], ev.data.data);
     } else if (ev.data.type === "odx:theme" && (ev.data.theme === "light" || ev.data.theme === "dark")) {
       var root = document.documentElement;
       root.dataset.theme = ev.data.theme;
@@ -112,6 +185,39 @@ const BOOTSTRAP = `
     window.odx.openUrl(a.href);
   });
   if (exported && window.odx.data) window.odx.environments = window.odx.data.environments || [];
+  // Handlers and timers run inside a try/catch, so their errors keep their message and stack (see "Script error." above).
+  function guard(fn) {
+    if (typeof fn !== "function" || fn.__odxGuard) return fn;
+    var safe = function () { try { return fn.apply(this, arguments); } catch (e) { report(e, "handler"); } };
+    safe.__odxGuard = true;
+    return safe;
+  }
+  var guarded = new WeakMap();
+  var addListener = EventTarget.prototype.addEventListener, removeListener = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    var fn = listener;
+    if (typeof listener === "function") { fn = guarded.get(listener); if (!fn) { fn = guard(listener); guarded.set(listener, fn); } }
+    return addListener.call(this, type, fn, options);
+  };
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    return removeListener.call(this, type, (typeof listener === "function" && guarded.get(listener)) || listener, options);
+  };
+  [window.HTMLElement, window.SVGElement, window.Document].forEach(function (type) {
+    if (!type) return;
+    Object.getOwnPropertyNames(type.prototype).forEach(function (name) {
+      var d = name.slice(0, 2) === "on" ? Object.getOwnPropertyDescriptor(type.prototype, name) : null;
+      if (!d || !d.get || !d.set || !d.configurable) return;
+      Object.defineProperty(type.prototype, name, { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { d.set.call(this, guard(v)); } });
+    });
+  });
+  ["setTimeout", "setInterval", "requestAnimationFrame"].forEach(function (name) {
+    var original = window[name];
+    if (typeof original === "function") window[name] = function (fn) {
+      var args = Array.prototype.slice.call(arguments);
+      args[0] = guard(fn);
+      return original.apply(window, args);
+    };
+  });
   document.addEventListener("DOMContentLoaded", function () {
     post({ type: "odx:ready" });
     if (exported || typeof ResizeObserver === "undefined") return;
@@ -125,6 +231,41 @@ const BOOTSTRAP = `
     }).observe(document.body);
   });
 })();
+`;
+
+/** Odx's look for unstyled controls and tables, from the theme tokens. Every selector is in :where(), so it weighs
+ * nothing and any CSS of the page wins. A native <select>'s open list is drawn by the system, not by this sheet. */
+const BASE_CSS = `
+:where(button, input, select, textarea) { font: inherit; color: inherit; box-sizing: border-box; }
+:where(button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md, 6px); background: var(--surface); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
+:where(button:hover:not(:disabled)) { background: var(--hover); }
+:where(button:disabled) { opacity: .45; cursor: not-allowed; }
+:where(button.primary) { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+:where(button.primary:hover:not(:disabled)) { border-color: var(--accent-hover, var(--accent)); background: var(--accent-hover, var(--accent)); }
+:where(button.danger) { border-color: var(--danger); background: var(--danger); color: #fff; }
+:where(button.ghost) { border-color: transparent; background: transparent; color: var(--text-2); }
+:where(button.ghost:hover:not(:disabled)) { background: var(--hover); color: var(--text); }
+:where(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), select, textarea) { height: 28px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-md, 6px); background-color: var(--surface-2); color: var(--text); font-size: 13px; transition: border-color .12s, box-shadow .12s; }
+:where(textarea) { height: auto; padding: 7px 9px; font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; }
+:where(select) { appearance: none; padding-right: 26px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a93a0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; background-size: 10px 6px; cursor: pointer; }
+:where(input:focus, select:focus, textarea:focus) { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+:where(input, textarea)::placeholder { color: var(--text-3); }
+:where(input:disabled, select:disabled, textarea:disabled) { opacity: .55; }
+:where(input[type=checkbox], input[type=radio]) { appearance: none; width: 14px; height: 14px; margin: 0; display: inline-grid; place-content: center; vertical-align: -2px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm, 4px); background: var(--surface); cursor: pointer; }
+:where(input[type=radio]) { border-radius: 50%; }
+:where(input[type=checkbox])::after { content: ""; width: 7px; height: 4px; border-left: 2px solid var(--accent-fg); border-bottom: 2px solid var(--accent-fg); transform: translateY(-1px) rotate(-45deg); opacity: 0; }
+:where(input[type=radio])::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fg); opacity: 0; }
+:where(input[type=checkbox]:checked, input[type=radio]:checked) { border-color: var(--accent); background: var(--accent); }
+:where(input[type=checkbox]:checked, input[type=radio]:checked)::after { opacity: 1; }
+:where(button, a, summary, [tabindex], input[type=checkbox], input[type=radio]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:where(a) { color: var(--accent-text, var(--accent)); }
+:where(table) { border-collapse: collapse; font-size: 12px; }
+:where(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+:where(th) { color: var(--text-3); font-size: 11px; font-weight: 500; }
+:where(code, kbd, pre) { font-family: var(--font-mono, monospace); font-size: 12px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3px solid transparent; border-radius: 10px; background-clip: padding-box; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 `;
 
 const escapeHtml = (s: string) =>
@@ -142,8 +283,9 @@ function buildDocument(opts: { html: string; theme: Theme; tokens: Record<string
 <meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}" />
 ${opts.title ? `<title>${escapeHtml(opts.title)}</title>` : ""}
 <style id="odx-tokens">${tokensCss(opts.tokens)}</style>
+<style>${BASE_CSS}</style>
 <style>
-  body { margin: 0; padding: 10px; box-sizing: border-box; background: ${opts.embedded ? "var(--bg)" : "transparent"}; color: var(--text); font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }
+  body { margin: 0; padding: 10px; box-sizing: border-box; background: ${opts.embedded ? "var(--bg)" : "transparent"}; color: var(--text); font-family: var(--font-sans, system-ui), system-ui, -apple-system, sans-serif; font-size: 13px; }
 </style>
 ${data}
 <script>${BOOTSTRAP}</script>
@@ -168,18 +310,25 @@ export function ArtifactFrame({
   datasets,
   height,
   environments,
+  title,
   fill = false,
   onOpenRecord,
   onOpenUrl,
   onQuery,
   onCopy,
   onError,
+  onLog,
+  onRequest,
+  context,
+  events,
   loadDocument,
 }: {
   html: string;
   datasets: Record<string, unknown>;
   height: number;
   environments: FrameEnvironment[];
+  /** Accessible title for the iframe (defaults to "Odx Artifact"). */
+  title?: string;
   /** Fill the parent's height (full-screen view) instead of fitting the content. */
   fill?: boolean;
   onOpenRecord?: (model: string, id: number, environment?: string) => void;
@@ -188,6 +337,14 @@ export function ArtifactFrame({
   onCopy?: (text: string) => Promise<void>;
   /** An uncaught error in the artifact's code, with where it happened. */
   onError?: (message: string) => void;
+  /** A console line the artifact printed. */
+  onLog?: (level: string, message: string) => void;
+  /** App state the page listens to with `odx.on(name)`, by name; each one is sent when it changes. */
+  events?: Record<string, unknown>;
+  /** `odx.request` (storage, write, openTerminal): only hosts that offer them pass it. */
+  onRequest?: (kind: string, payload: unknown) => Promise<unknown>;
+  /** What the host opened it for (a plugin page: the environment), as `odx.context`. */
+  context?: unknown;
   /** Hands the document to the host and resolves the URL to load it from. Without it the frame uses srcdoc,
    * which inherits the app's CSP and so runs no inline script (fine for tests, not for the app). */
   loadDocument?: (doc: string) => Promise<string>;
@@ -197,12 +354,15 @@ export function ArtifactFrame({
   const lastOpenRef = useRef(0);
   const lastCopyRef = useRef(0);
   const inflightRef = useRef(0);
-  const handlers = useRef({ onOpenRecord, onOpenUrl, onQuery, onCopy, onError });
-  handlers.current = { onOpenRecord, onOpenUrl, onQuery, onCopy, onError };
+  const handlers = useRef({ onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest });
+  handlers.current = { onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest };
   const [frameHeight, setFrameHeight] = useState(height);
   const theme = useTheme();
-  const latest = useRef({ datasets, environments, theme });
-  latest.current = { datasets, environments, theme };
+  const themeKey = useThemeKey();
+  const latest = useRef({ datasets, environments, theme, context, events });
+  latest.current = { datasets, environments, theme, context, events };
+  // What each event last sent, so only changes go out.
+  const sentEvents = useRef<Record<string, string>>({});
 
   useEffect(() => {
     setFrameHeight(height);
@@ -219,7 +379,8 @@ export function ArtifactFrame({
     if (!load) return;
     let live = true;
     readyRef.current = false;
-    setSrc(null);
+    // The old document stays until the new one is ready: going through about:blank first could cancel the next
+    // navigation in WebKit and leave the frame empty.
     setLoadError("");
     load(srcDoc).then(
       (url) => { if (live) setSrc(url); },
@@ -229,20 +390,28 @@ export function ArtifactFrame({
   }, [srcDoc]);
 
   // Nothing is sent before the artifact says it is ready; "ready" then sends everything current.
-  const send = (kind: "data" | "theme") => {
+  const send = (kind: "data" | "theme" | "events") => {
     const win = iframeRef.current?.contentWindow;
     if (!win || !readyRef.current) return;
     const now = latest.current;
-    if (kind === "data") {
-      const payload: Payload = { datasets: now.datasets, environments: now.environments };
+    if (kind === "events") {
+      for (const [name, data] of Object.entries(now.events ?? {})) {
+        const json = JSON.stringify(data);
+        if (sentEvents.current[name] === json) continue;
+        sentEvents.current[name] = json;
+        win.postMessage({ type: "odx:event", name, data }, "*");
+      }
+    } else if (kind === "data") {
+      const payload: Payload = { datasets: now.datasets, environments: now.environments, ...(now.context === undefined ? {} : { context: now.context }) };
       win.postMessage({ type: "odx:data", payload }, "*");
     } else {
       win.postMessage({ type: "odx:theme", theme: now.theme, css: tokensCss(readThemeTokens()) }, "*");
     }
   };
 
-  useEffect(() => send("data"), [datasets, environments]);
-  useEffect(() => send("theme"), [theme]);
+  useEffect(() => send("data"), [datasets, environments, context]);
+  useEffect(() => send("theme"), [theme, themeKey]);
+  useEffect(() => send("events"), [events]);
 
   useEffect(() => {
     const reply = (id: unknown, result: { ok: true; data: unknown } | { ok: false; error: string }) =>
@@ -257,19 +426,28 @@ export function ArtifactFrame({
     };
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
-      const msg = ev.data as { type?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown } | null;
+      const msg = ev.data as { type?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown; kind?: unknown; payload?: unknown; level?: unknown } | null;
       if (!msg || typeof msg !== "object") return;
       const h = handlers.current;
       if (msg.type === "odx:ready") {
         readyRef.current = true;
+        sentEvents.current = {};
         send("theme");
         send("data");
+        send("events");
       } else if (msg.type === "odx:query") {
         if (!h.onQuery) return fail(msg.id, "live queries are not available here");
         if (inflightRef.current >= MAX_INFLIGHT_QUERIES) return fail(msg.id, "too many queries at once; wait for the previous ones");
         inflightRef.current++;
         h.onQuery(msg.query)
           .then((data) => reply(msg.id, { ok: true, data }), (reason: unknown) => fail(msg.id, formatAppError(normalizeAppError(reason))))
+          .finally(() => { inflightRef.current--; });
+      } else if (msg.type === "odx:request" && typeof msg.kind === "string") {
+        if (!h.onRequest) return fail(msg.id, "not available here");
+        if (inflightRef.current >= MAX_INFLIGHT_QUERIES) return fail(msg.id, "too many requests at once; wait for the previous ones");
+        inflightRef.current++;
+        h.onRequest(msg.kind, msg.payload)
+          .then((data) => reply(msg.id, { ok: true, data: data ?? null }), (reason: unknown) => fail(msg.id, reason instanceof Error ? reason.message : formatAppError(normalizeAppError(reason))))
           .finally(() => { inflightRef.current--; });
       } else if (msg.type === "odx:copy") {
         if (!h.onCopy || typeof msg.text !== "string" || msg.text.length > MAX_COPY_CHARS) return fail(msg.id, "cannot copy that");
@@ -284,6 +462,8 @@ export function ArtifactFrame({
       } else if (msg.type === "odx:error" && typeof msg.message === "string") {
         const where = typeof msg.where === "string" && msg.where ? ` (${msg.where.slice(0, 40)})` : "";
         h.onError?.(msg.message.slice(0, 500) + where);
+      } else if (msg.type === "odx:log" && typeof msg.message === "string" && typeof msg.level === "string") {
+        h.onLog?.(msg.level, msg.message.slice(0, 2000));
       } else if (msg.type === "odx:resize" && typeof msg.height === "number" && msg.height >= MIN_HEIGHT && msg.height <= MAX_HEIGHT) {
         setFrameHeight(Math.round(msg.height));
       }
@@ -295,8 +475,10 @@ export function ArtifactFrame({
   if (loadError) return <Banner tone="danger" role="alert">{loadError}</Banner>;
   return (
     <iframe
+      // A new frame per document, so each change of code is a fresh navigation.
+      key={loadDocument ? src ?? "" : undefined}
       ref={iframeRef}
-      title="Odx Artifact"
+      title={title || "Odx Artifact"}
       sandbox="allow-scripts"
       {...(loadDocument ? { src: src ?? "about:blank" } : { srcDoc })}
       className={fill ? "w-full h-full border-0 rounded-sm bg-transparent" : "w-full border-0 rounded-sm bg-transparent"}

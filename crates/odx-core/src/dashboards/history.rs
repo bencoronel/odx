@@ -20,6 +20,8 @@ const COALESCE_SECS: i64 = 60;
 /// A deleted dashboard stays restorable this long, and only the most recently deleted ones.
 const KEEP_DELETED_DAYS: i64 = 30;
 const MAX_DELETED: usize = 20;
+/// Total serialized byte cap for all stored revisions so artifact-heavy history cannot fill the 16 MiB vault.
+const MAX_REVISIONS_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
@@ -67,6 +69,25 @@ fn prune_deleted(data: &mut VaultData, now: DateTime<Utc>) {
         .retain(|r| !expired.contains(&r.dashboard_id));
 }
 
+/// Drops the oldest revisions (by `replaced_at`) until total serialized size is within `budget`.
+fn trim_to_byte_budget(revisions: &mut Vec<DashboardRevision>, budget: usize) {
+    let mut sizes: Vec<usize> = revisions
+        .iter()
+        .map(|r| serde_json::to_vec(r).map_or(0, |v| v.len()))
+        .collect();
+    let mut total: usize = sizes.iter().sum();
+    while total > budget && !revisions.is_empty() {
+        let oldest = revisions
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, r)| r.replaced_at)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        revisions.remove(oldest);
+        total = total.saturating_sub(sizes.remove(oldest));
+    }
+}
+
 /// Keeps `previous`, dropping the dashboard's oldest version past the limit. A desktop save soon after
 /// the last kept desktop save keeps nothing: the version from before the burst is the one to go back to.
 pub(crate) fn push_revision(
@@ -110,6 +131,7 @@ pub(crate) fn push_revision(
         data.dashboard_revisions.remove(oldest);
     }
     prune_deleted(data, now);
+    trim_to_byte_budget(&mut data.dashboard_revisions, MAX_REVISIONS_BYTES);
 }
 
 impl Core {
@@ -149,7 +171,7 @@ impl Core {
         let v = s.vault_mut()?;
         let now = Utc::now();
         let mut restored = None;
-        v.update(|data| {
+        v.update_dashboards(|data| {
             let missing = || {
                 OdxError::validation(
                     "validation.dashboard.revision_missing",
@@ -189,6 +211,7 @@ impl Core {
             restored = Some(dashboard);
             Ok(())
         })?;
+        self.dashboard_rpc_cache.clear();
         restored.ok_or(OdxError::Persistence)
     }
 }
@@ -262,5 +285,54 @@ mod tests {
         assert_eq!(kept.len(), MAX_DELETED);
         assert_eq!(kept[0].dashboard_id, "d0", "most recently deleted first");
         assert!(kept.iter().all(|r| r.dashboard_id != "old"));
+    }
+
+    #[test]
+    fn revision_history_trims_oldest_past_byte_budget() {
+        let big_dash = |id: &str, name: &str| -> Dashboard {
+            serde_json::from_value(json!({
+                "id": id,
+                "name": name,
+                "widgets": [{
+                    "id": "art",
+                    "title": "Art",
+                    "environment_ids": ["e1"],
+                    "spec": {
+                        "kind": "artifact",
+                        "html": "x".repeat(400_000),
+                        "datasets": []
+                    }
+                }],
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z"
+            }))
+            .unwrap()
+        };
+        let mut data = VaultData::default();
+        let t0 = Utc::now();
+        for n in 0..12 {
+            push_revision(
+                &mut data,
+                big_dash(&format!("d{n}"), &format!("v{n}")),
+                "agent",
+                t0 + Duration::seconds(n),
+            );
+        }
+        let total = serde_json::to_vec(&data.dashboard_revisions).unwrap().len();
+        assert!(
+            total <= MAX_REVISIONS_BYTES,
+            "total revision bytes {total} must fit budget {MAX_REVISIONS_BYTES}"
+        );
+        assert!(
+            data.dashboard_revisions.len() >= 8 && data.dashboard_revisions.len() < 12,
+            "keeps newest revisions while dropping oldest: {}",
+            data.dashboard_revisions.len()
+        );
+        assert_eq!(data.dashboard_revisions.last().unwrap().dashboard_id, "d11");
+        assert!(
+            data.dashboard_revisions
+                .iter()
+                .all(|r| r.dashboard_id != "d0")
+        );
     }
 }

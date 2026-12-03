@@ -1,9 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Icon, type IconName } from "./Icon";
-import { PAGE_ORDER, pages, shortcut, type Page } from "./Sidebar";
-import type { Environment } from "./ipc";
+import { Icon, isIconName, type IconName } from "./Icon";
+import { PAGE_ORDER, pages, shortcut, type Page, type PluginEntry } from "./Sidebar";
+import type { Dashboard, Environment } from "./ipc";
 import { modeTone } from "./ModeSelect";
 import { StageBadge } from "./StageBadge";
 import { hostOf } from "./hosts";
@@ -12,19 +12,25 @@ import { useFillIn } from "./fillIn";
 import { dialogContent, dialogOverlay } from "./ConfirmDialog";
 import { Button, cx, searchIcon, selectOption, tones } from "./ui";
 
-type Group = "pages" | "environments" | "actions";
+type Group = "pages" | "environments" | "dashboards" | "actions";
 /** `env` rows show the server and offer the Terminal as a second action (Ctrl+Enter). */
 type Action = { id: string; group: Group; label: string; icon: IconName; hint?: string; keywords?: string; env?: Environment; run: () => void; alt?: () => void };
-const groups: Group[] = ["pages", "environments", "actions"];
+const groups: Group[] = ["pages", "environments", "dashboards", "actions"];
 /** Rows drawn at first and per step: with hundreds of environments the palette opens at once and fills in behind. */
 const FIRST_ROWS = 40;
 const ROWS_STEP = 100;
 
 /** Ctrl+K anywhere while unlocked; the Terminal binds no Ctrl+K, so it wins there too. Confirmation dialogs keep the keyboard. */
-export default function CommandPalette({ open, setOpen, envs, setPage, showEnvironment, openShell, lock, newEnvironment, toggleTheme, themeIsDark }: {
+export default function CommandPalette({ open, setOpen, envs, dashboards, onOpenDashboard, plugins = [], openPlugin, pluginCommands = [], setPage, showEnvironment, openShell, lock, newEnvironment, toggleTheme, themeIsDark }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   envs: Environment[];
+  dashboards?: Dashboard[] | null;
+  onOpenDashboard?: (id: string) => void;
+  plugins?: PluginEntry[];
+  openPlugin?: (id: string) => void;
+  /** Plugins' own commands (actions without a model). */
+  pluginCommands?: { id: string; label: string; keywords: string; icon: IconName; run: () => void }[];
   setPage: (page: Page) => void;
   showEnvironment: (env: Environment) => void;
   openShell: (env: Environment) => void;
@@ -51,8 +57,15 @@ export default function CommandPalette({ open, setOpen, envs, setPage, showEnvir
 
   const actions: Action[] = [
     ...PAGE_ORDER.map((page): Action => ({ id: `page-${page}`, group: "pages", label: t(pages[page].title), keywords: t("palette.goTo", { page: "" }), icon: pages[page].icon, hint: shortcut(page), run: () => setPage(page) })),
+    ...(openPlugin ? plugins.map((plugin): Action => ({ id: `plugin-${plugin.id}`, group: "pages", label: plugin.name, keywords: "plugin",
+      icon: isIconName(plugin.icon) ? plugin.icon : "code", run: () => openPlugin(plugin.id) })) : []),
     ...envs.map((env): Action => ({ id: `env-${env.id}`, group: "environments", label: env.name, icon: "server", env,
       keywords: `${env.url} ${env.database} ${env.project ?? ""} ${env.stage ?? ""} ${env.tags.join(" ")}`, run: () => showEnvironment(env), alt: () => openShell(env) })),
+    ...(onOpenDashboard ? (dashboards ?? []).map((d): Action => ({
+      id: `dash-${d.id}`, group: "dashboards", label: d.name, icon: "table",
+      keywords: `${d.description} ${d.tags.join(" ")}`, run: () => onOpenDashboard(d.id),
+    })) : []),
+    ...pluginCommands.map((command): Action => ({ ...command, id: `plugin-command-${command.id}`, group: "actions", keywords: `${command.keywords} plugin` })),
     ...(newEnvironment ? [{ id: "new-env", group: "actions" as const, label: t("environments.newEnvironment"), icon: "plus" as const, hint: "Ctrl+N", run: newEnvironment }] : []),
     ...(toggleTheme ? [{ id: "theme", group: "actions" as const, label: t(themeIsDark ? "app.theme.useLight" : "app.theme.useDark"), icon: (themeIsDark ? "sun" : "moon") as IconName, run: toggleTheme }] : []),
     { id: "lock", group: "actions", label: t("palette.lock"), icon: "lock", run: lock },
@@ -60,8 +73,8 @@ export default function CommandPalette({ open, setOpen, envs, setPage, showEnvir
   // Every word must appear in the label or keywords, in any order.
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matching = actions.filter((action) => { const text = `${action.label} ${action.keywords ?? ""}`.toLowerCase(); return words.every((word) => text.includes(word)); });
-  // Environments first once the user types: that is what a search usually looks for.
-  const order = words.length ? ["environments", "pages", "actions"] : groups;
+  // Environments and dashboards first once the user types: that is what a search usually looks for.
+  const order = words.length ? ["environments", "dashboards", "pages", "actions"] : groups;
   const shown = order.flatMap((group) => matching.filter((action) => action.group === group));
   const active = shown[Math.min(index, shown.length - 1)];
   const [limit, setLimit] = useFillIn(open ? shown.length : 0, FIRST_ROWS, ROWS_STEP);
@@ -92,7 +105,7 @@ export default function CommandPalette({ open, setOpen, envs, setPage, showEnvir
         </label>
         <ul id="palette-list" className="grid gap-px max-h-[min(360px,60dvh)] overflow-auto" role="listbox" aria-label={t("palette.results")}>
           {drawn.map((action, i) => <PaletteRow key={action.id} action={action} active={action === active}
-            heading={shown[i - 1]?.group !== action.group ? t(`palette.groups.${action.group}`) : undefined}
+            heading={shown[i - 1]?.group !== action.group ? (action.group === "dashboards" ? t("navigation.views.title") : t(`palette.groups.${action.group}`)) : undefined}
             hover={() => setIndex(i)} choose={(alt) => choose(action, alt)} />)}
           {!shown.length && <li className="text-fg-3 text-sm px-2 py-1.5" role="presentation">{t("palette.empty")}</li>}
         </ul>

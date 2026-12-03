@@ -1,11 +1,14 @@
-import { Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, lazy, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
-import { ipc, type DashboardWidget, type Environment, type WidgetAction, type WidgetEnvironment, type WidgetRunResult } from "../ipc";
-import { DataTable, KpiDelta, KpiProgress, KpiSparkline, MarkdownBlock, PivotTable, TextBlock, clickValue, formatCell, scroller } from "./NativeWidgets";
-import { Icon } from "../Icon";
+import { ipc, type DashboardParam, type DashboardWidget, type Environment, type PivotRow, type WidgetAction, type WidgetEnvironment, type WidgetRunResult } from "../ipc";
+import { DataTable, KpiDelta, KpiProgress, KpiSparkline, MarkdownBlock, PivotTable, TextBlock, clickValue, formatCell, pivotRowsTable, scroller } from "./NativeWidgets";
+import { Icon, isIconName } from "../Icon";
+import { MoreMenu } from "../Menu";
 import { ArtifactFrame, artifactExportHtml } from "./ArtifactFrame";
 import { useTheme } from "./theme";
+import { scopeCss } from "./scopedCss";
+import { PluginRecordActions } from "../pluginHost";
 import { rowsTable, saveTable, type ExportFormat } from "../table";
 import { shellCommand } from "../shell/commands";
 import { formatNumber } from "../i18n/format";
@@ -66,7 +69,20 @@ function urlHost(url: string): string {
 
 export type WidgetLayout = Layout;
 /** Edit mode's drag wiring, from SortableGrid (kept out of this module so dnd-kit loads only when editing). */
-export type SortableHandle = { setNodeRef: (node: HTMLElement | null) => void; handle: Record<string, unknown>; style: CSSProperties };
+export type SortableHandle = {
+  setNodeRef: (node: HTMLElement | null) => void;
+  /** The header grip: keyboard dragging and its labels. */
+  handle: Record<string, unknown>;
+  /** The whole card drags, except its buttons and edges. */
+  onPointerDown: (event: ReactPointerEvent) => void;
+  /** This card is being dragged: it shows where it will land. */
+  dragging: boolean;
+  style: CSSProperties;
+};
+
+function safeFileStem(title: string, fallback: string): string {
+  return title.normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || fallback;
+}
 
 /** A data URL's bytes as a Blob. */
 function dataUrlBlob(url: string): Blob {
@@ -114,6 +130,8 @@ export const WidgetCard = memo(function WidgetCard({
   onLoadMore,
   editable = false,
   sortable,
+  params,
+  paramValues,
 }: {
   dashboardId: string;
   widget: DashboardWidget;
@@ -135,8 +153,13 @@ export const WidgetCard = memo(function WidgetCard({
   /** Edit mode: drag, width, edit and delete. */
   editable?: boolean;
   sortable?: SortableHandle;
+  /** Dashboard parameters (used to label KPI comparison periods accurately). */
+  params?: DashboardParam[];
+  /** Active parameter values (used to sync chart selection with FilterBar). */
+  paramValues?: Record<string, unknown>;
 }) {
   const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
   const [exportNote, setExportNote] = useState("");
   const theme = useTheme();
   const [full, setFull] = useState(false);
@@ -158,6 +181,7 @@ export const WidgetCard = memo(function WidgetCard({
     [widget.environment_ids, envs],
   );
   const targetEnv = widgetEnvs[0];
+  const pluginActions = useContext(PluginRecordActions);
   const envByRef = (ref?: string) =>
     ref ? widgetEnvs.find((e) => e.id === ref || e.name.toLowerCase() === ref.toLowerCase()) : targetEnv;
 
@@ -248,6 +272,8 @@ export const WidgetCard = memo(function WidgetCard({
   // Double-clicking a top or bottom edge gives the height back to the content.
   const autoHeight = () => { if (widget.height !== undefined) setLayout({ col_start: widget.col_start, col_span: widget.col_span, height: undefined }); };
 
+  // Ids are plain, but quote-safe anyway: the scope selector is built from one.
+  const widgetCss = useMemo(() => widget.css ? scopeCss(widget.css, `[data-odx-widget="${widget.id.replace(/[^\w-]/g, "")}"]`, `odx-w${widget.id.replace(/[^\w-]/g, "")}-`) : "", [widget.css, widget.id]);
   const shown: Layout = drag ?? current;
   const fill = shown.height !== undefined && !full;
   // A card without a set height spans as many rows as its content needs, measured on the unstretched content box.
@@ -276,6 +302,20 @@ export const WidgetCard = memo(function WidgetCard({
   const doExport = (rows: Record<string, unknown>[], format: ExportFormat) =>
     saveTable(rowsTable(rows), format).then((saved) => { if (saved) showExported(saved); }, () => flashNote(t("dashboards.exportFailed")));
 
+  const doExportPivot = (data: { columns: string[]; rows: PivotRow[]; column_totals: number[]; total: number }, format: ExportFormat) =>
+    saveTable(
+      pivotRowsTable({
+        columns: data.columns,
+        rows: data.rows,
+        columnTotals: data.column_totals,
+        total: data.total,
+        rowHeader: t("dashboards.pivotRows"),
+        totalLabel: t("dashboards.total"),
+        model: spec.kind === "pivot" ? spec.model : undefined,
+      }),
+      format,
+    ).then((saved) => { if (saved) showExported(saved); }, () => flashNote(t("dashboards.exportFailed")));
+
   const flashNote = (note: string) => {
     setExportNote(note);
     window.clearTimeout(noteTimer.current);
@@ -284,7 +324,7 @@ export const WidgetCard = memo(function WidgetCard({
   const showExported = (path: string) => flashNote(t("views.exported", { path }));
 
   const exportArtifact = async (html: string, datasets: Record<string, unknown>, environments: WidgetEnvironment[]) => {
-    const stem = widget.title.normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "artifact";
+    const stem = safeFileStem(widget.title, "artifact");
     showExported(await ipc.shellExport(`${stem}.html`, artifactExportHtml({ title: widget.title, html, datasets, environments, theme })));
   };
 
@@ -309,6 +349,23 @@ export const WidgetCard = memo(function WidgetCard({
     if (!url) return;
     navigator.clipboard.write([new ClipboardItem({ "image/png": dataUrlBlob(url) })])
       .then(() => flashNote(t("dashboards.pngCopied")), () => flashNote(t("dashboards.exportFailed")));
+  };
+  const savePng = () => {
+    const url = chartPng.current?.();
+    if (!url) return;
+    try {
+      const blobUrl = URL.createObjectURL(dataUrlBlob(url));
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${safeFileStem(widget.title, "chart")}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      flashNote(tr("views.pngSaved", "PNG saved"));
+    } catch {
+      flashNote(t("dashboards.exportFailed"));
+    }
   };
   // Errors the artifact's code threw, and the raw datasets it got, to debug an artifact without guessing.
   const [artifactErrors, setArtifactErrors] = useState<string[]>([]);
@@ -360,10 +417,37 @@ export const WidgetCard = memo(function WidgetCard({
               ? "rows"
               : "table";
 
+  const bodyFill = full || fill;
+
+  const kpiCompareInfo = (() => {
+    if (spec.kind !== "kpi" || !spec.compare_param) return { label: undefined, isRange: false };
+    const def = params?.find((p) => p.id === spec.compare_param);
+    if (!def) return { label: undefined, isRange: false };
+    if (def.kind === "month") return { label: tr("views.vsPreviousMonthLabel", "vs previous month"), isRange: false };
+    if (def.kind === "date_range") {
+      const raw = paramValues?.[def.id];
+      const active = typeof raw === "string" ? raw : raw === undefined ? def.default_preset : undefined;
+      if (active === "today") return { label: tr("views.vsPreviousDay", "vs previous day"), isRange: true };
+      if (active === "this_week") return { label: tr("views.vsPreviousWeek", "vs previous week"), isRange: true };
+      if (active === "this_month" || active === "previous_month") return { label: tr("views.vsPreviousMonthLabel", "vs previous month"), isRange: true };
+      if (active === "this_quarter" || active === "previous_quarter") return { label: tr("views.vsPreviousQuarter", "vs previous quarter"), isRange: true };
+      if (active === "previous_year" || active === "ytd") return { label: tr("views.vsPreviousYear", "vs previous year"), isRange: true };
+      return { label: t("dashboards.vsPreviousMonth"), isRange: true };
+    }
+    return { label: t("dashboards.vsPreviousMonth"), isRange: false };
+  })();
+
+  const chartSelectedValue = widget.action?.kind === "set_param" && paramValues
+    ? (() => {
+        const v = paramValues[widget.action.param];
+        return typeof v === "string" || typeof v === "number" ? v : null;
+      })()
+    : undefined;
+
   const renderBody = () => {
     if (spec.kind === "markdown") {
       return (
-        <div className={cx("prose-odx text-sm text-fg leading-relaxed", scroller(fill))}>
+        <div className={cx("prose-odx text-sm text-fg leading-relaxed", scroller(bodyFill))}>
           <MarkdownBlock content={spec.content || ""} />
         </div>
       );
@@ -419,7 +503,17 @@ export const WidgetCard = memo(function WidgetCard({
                 <div className={cx(compare ? "text-[22px]" : "text-[28px]", "font-semibold tracking-tight mono wrap-anywhere", toneOf(v.value))}>
                   {formatKpiValue(v.value, spec.format, spec.suffix)}
                 </div>
-                {v.previous !== undefined && v.previous !== null && <KpiDelta value={v.value} previous={v.previous} lowerIsBetter={spec.lower_is_better} />}
+                {v.previous !== undefined && v.previous !== null && (
+                  <KpiDelta
+                    value={v.value}
+                    previous={v.previous}
+                    lowerIsBetter={spec.lower_is_better}
+                    periodLabel={kpiCompareInfo.label}
+                    previousTitle={kpiCompareInfo.isRange
+                      ? tr("views.previousPeriodValue", "Previous period: {{value}}", { value: formatNumber(v.previous, { maximumFractionDigits: 2 }) })
+                      : undefined}
+                  />
+                )}
                 {v.progress !== undefined && v.progress !== null && <KpiProgress progress={v.progress} target={v.target ?? undefined} lowerIsBetter={spec.lower_is_better} />}
                 {v.sparkline && v.sparkline.length > 1 && <KpiSparkline points={v.sparkline} />}
                 {compare && spec.aggregate.kind !== "count" && (
@@ -442,17 +536,19 @@ export const WidgetCard = memo(function WidgetCard({
       if (result.data.points.length === 0) {
         return <div className="py-10 text-center text-xs text-fg-3">{t("views.noRows")}</div>;
       }
+      const action = widget.action && widget.action.kind !== "open_record" ? widget.action : undefined;
       return (
-        <Suspense fallback={<div className={fill ? "flex-1 min-h-[120px]" : "h-[240px]"} />}>
+        <Suspense fallback={<div className={bodyFill ? "flex-1 min-h-[120px]" : "h-[240px]"} />}>
           <ChartWidget
             chartType={spec.chart_type}
             points={result.data.points}
             height={240}
-            fill={fill}
+            title={widget.title}
+            fill={bodyFill}
             pngRef={chartPng}
-            onPointClick={widget.action && widget.action.kind !== "open_record"
-              ? (point) => act(point.key ?? point.label, undefined, point.label)
-              : undefined}
+            selectedValue={chartSelectedValue}
+            onPointClick={action ? (point) => act(point.key ?? point.label, undefined, point.label) : undefined}
+            onClearSelection={action?.kind === "set_param" ? () => onAction?.(action, null) : undefined}
           />
         </Suspense>
       );
@@ -478,6 +574,12 @@ export const WidgetCard = memo(function WidgetCard({
                   <Icon name="terminal" /> {t("dashboards.openInTerminal")}
                 </Button>
               )}
+              {rows.length > 0 && widgetEnvs.length === 1 && pluginActions.filter((action) => action.model === spec.model).map((action) => (
+                <Button key={action.key} size="sm" data-tip={action.label}
+                  onClick={() => action.run({ environment: { id: targetEnv.id, name: targetEnv.name }, model: spec.model, ids: rows.map((row) => row.id).filter((id): id is number => Number.isInteger(id)) })}>
+                  <Icon name={isIconName(action.icon) ? action.icon : "code"} /> {action.label}
+                </Button>
+              ))}
               {rows.length > 0 && (
                 <>
                   <Button size="sm" onClick={() => void doExport(rows, "csv")}>CSV</Button>
@@ -498,7 +600,7 @@ export const WidgetCard = memo(function WidgetCard({
               totalCount={result.data.total_count}
               onLoadMore={onLoadMore && !rows.some((r) => typeof r._environment === "string") ? tableLoadMore : undefined}
               environmentLabel={t("dashboards.environment")}
-              fill={fill}
+              fill={bodyFill}
               onRowClick={widget.action ? tableRowClick : undefined}
               onOpenRecord={targetEnv ? tableOpenRecord : undefined}
             />
@@ -517,14 +619,14 @@ export const WidgetCard = memo(function WidgetCard({
           rows={result.data.rows}
           columnTotals={result.data.column_totals}
           total={result.data.total}
-          fill={fill}
+          fill={bodyFill}
           onRowClick={widget.action && widget.action.kind !== "open_record" ? (row) => act(row.key, undefined, row.label) : undefined}
         />
       );
     }
 
     if (spec.kind === "text" && result.data.kind === "text") {
-      return <TextBlock content={result.data.content} fill={fill} />;
+      return <TextBlock content={result.data.content} fill={bodyFill} />;
     }
 
     if (spec.kind === "artifact" && result.data.kind === "artifact") {
@@ -541,7 +643,7 @@ export const WidgetCard = memo(function WidgetCard({
               {full ? t("dashboards.exitFullScreen") : t("dashboards.fullScreen")}
             </Button>
             {exportNote && <span className="text-ok">{exportNote}</span>}
-            <Button size="sm" onClick={() => void exportArtifact(html, datasets, environments).catch(() => setExportNote(t("dashboards.exportFailed")))}>
+            <Button size="sm" onClick={() => void exportArtifact(html, datasets, environments).catch(() => flashNote(t("dashboards.exportFailed")))}>
               {t("dashboards.exportHtml")}
             </Button>
           </div>
@@ -566,12 +668,14 @@ export const WidgetCard = memo(function WidgetCard({
               datasets={datasets}
               height={spec.height}
               environments={environments}
+              title={widget.title}
               fill={full || fill}
               onOpenRecord={openRecord}
               onOpenUrl={(url) => setPendingUrl((prev) => prev ?? url)}
               onQuery={artifactQuery}
               onCopy={artifactCopy}
-              onError={onArtifactError}
+              onError={(message) => { onArtifactError(message); if (spec.plugin) void ipc.pluginLog(spec.plugin, "error", message).catch(() => undefined); }}
+              onLog={spec.plugin ? (level, message) => void ipc.pluginLog(spec.plugin!, level, message).catch(() => undefined) : undefined}
               loadDocument={ipc.artifactDocumentUrl}
             />
           </div>
@@ -593,13 +697,41 @@ export const WidgetCard = memo(function WidgetCard({
     );
   }
 
-  // Without a header (outside edit mode) the title and buttons float on hover instead.
-  const headerHidden = Boolean(widget.hide_header) && !editable && !full;
-  const exportLabel = spec.kind === "chart" && exportNote ? <span className="text-2xs text-ok mr-1">{exportNote}</span> : null;
+  // Without a header the title and buttons float on hover instead; keep hide_header cards constant height across edit toggles.
+  const headerHidden = Boolean(widget.hide_header) && !full;
+  const exportLabel = (spec.kind === "chart" || spec.kind === "pivot") && exportNote ? <span className="text-2xs text-ok mr-1">{exportNote}</span> : null;
+  const canFullScreen = spec.kind === "chart" || spec.kind === "table" || spec.kind === "pivot";
   const viewTools = (
     <>
       {spec.kind === "chart" && result?.data?.kind === "chart" && result.data.points.length > 0 && (
-        <Button size="sm" variant="ghost" title={t("dashboards.copyPng")} aria-label={t("dashboards.copyPng")} onClick={copyPng}>PNG</Button>
+        <MoreMenu
+          label={tr("views.widgetExport", "Export")}
+          items={[
+            { label: t("dashboards.copyPng"), icon: "copy", run: copyPng },
+            { label: tr("views.savePng", "Save chart as PNG"), icon: "external", run: savePng },
+          ]}
+        />
+      )}
+      {spec.kind === "pivot" && result?.data?.kind === "pivot" && result.data.rows.length > 0 && (() => {
+        const pivotData = result.data;
+        return (
+          <MoreMenu
+            label={tr("views.widgetExport", "Export")}
+            items={[
+              { label: "CSV", icon: "external", run: () => void doExportPivot(pivotData, "csv") },
+              { label: "JSON", icon: "code", run: () => void doExportPivot(pivotData, "json") },
+            ]}
+          />
+        );
+      })()}
+      {canFullScreen && (
+        <IconButton
+          aria-label={full ? t("dashboards.exitFullScreen") : t("dashboards.fullScreen")}
+          title={full ? t("dashboards.exitFullScreen") : t("dashboards.fullScreen")}
+          onClick={() => setFull((v) => !v)}
+        >
+          <Icon name={full ? "x" : "external"} />
+        </IconButton>
       )}
       {spec.kind !== "markdown" && (
         <IconButton aria-label={t("dashboards.runWidget")} onClick={refresh} disabled={running}>
@@ -608,8 +740,31 @@ export const WidgetCard = memo(function WidgetCard({
       )}
     </>
   );
+  const dragHandle = (
+    <button
+      type="button"
+      className="cursor-grab active:cursor-grabbing text-fg-3 hover:text-fg bg-transparent border-0 p-0.5 flex items-center"
+      title={t("dashboards.dragWidget")}
+      aria-label={t("dashboards.dragWidget")}
+      data-drag-handle
+      {...sortable?.handle}
+    >
+      <Icon name={kindIcon} />
+    </button>
+  );
   const editTools = (
     <>
+      {widget.col_start != null && (
+        <button
+          type="button"
+          className="text-2xs mono px-1.5 py-0.5 rounded-sm border border-line bg-surface text-fg-3 hover:text-fg cursor-pointer"
+          title={tr("views.resetColumnStart", "Reset column position (auto-flow)")}
+          aria-label={tr("views.resetColumnStart", "Reset column position (auto-flow)")}
+          onClick={() => setLayout({ col_span: widget.col_span, height: widget.height, col_start: undefined })}
+        >
+          @{widget.col_start} ×
+        </button>
+      )}
       <button
         type="button"
         className="text-2xs mono px-1.5 py-0.5 rounded-sm border border-line bg-surface text-fg-3 hover:text-fg cursor-pointer"
@@ -632,34 +787,30 @@ export const WidgetCard = memo(function WidgetCard({
     <section
       ref={full ? undefined : (node) => { sortable?.setNodeRef(node); sectionRef.current = node; }}
       style={full ? undefined : style}
+      onPointerDown={full ? undefined : sortable?.onPointerDown}
       className={cx(
         full ? "h-full min-h-0" : "col-span-12 @min-[640px]:[grid-column:var(--gc-md)] @min-[960px]:[grid-column:var(--gc)]",
-        "group relative flex flex-col border border-line rounded-md bg-surface overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
+        "group relative flex flex-col border overflow-hidden [border-color:var(--widget-border)] [border-radius:var(--widget-radius)] [background:var(--widget-bg)] [box-shadow:var(--widget-shadow)]",
         drag !== null && "ring-2 ring-accent",
+        sortable && !full && "cursor-grab",
+        sortable?.dragging && "[&>*]:opacity-25 after:content-[''] after:absolute after:inset-0 after:rounded-md after:border-2 after:border-dashed after:border-accent after:bg-accent-soft",
       )}
       data-testid={`widget-card-${widget.id}`}
+      data-odx-widget={widget.id}
+      data-kind={spec.kind}
     >
+      {widgetCss && <style>{widgetCss}</style>}
       <div ref={full ? undefined : contentRef} className={cx("flex flex-col min-w-0", (full || fill) && "flex-1 min-h-0")}>
       {!headerHidden && (<>
       {/* In a narrow card the buttons wrap below the title instead of being cut off. */}
-      <header className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line bg-surface-2/60">
-        {editable ? (
-          <button
-            type="button"
-            className="cursor-grab active:cursor-grabbing text-fg-3 hover:text-fg bg-transparent border-0 p-0.5 flex items-center"
-            title={t("dashboards.dragWidget")}
-            aria-label={t("dashboards.dragWidget")}
-            {...sortable?.handle}
-          >
-            <Icon name={kindIcon} />
-          </button>
-        ) : (
+      <header data-part="header" className="flex flex-wrap items-center gap-2 px-3 py-2 border-b [border-color:var(--widget-border)] [background:var(--widget-header)]">
+        {editable ? dragHandle : (
           <span className="text-fg-3 p-0.5 flex items-center" aria-hidden="true"><Icon name={kindIcon} /></span>
         )}
         <div className="min-w-[80px] flex-1">
           {/* A long title takes the line and is cut (the tooltip has it whole); the chips then wrap below it. */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-            <h3 className="m-0 min-w-0 max-w-full text-sm font-semibold text-fg truncate" title={widget.title}>{widget.title}</h3>
+            <h3 data-part="title" className="m-0 min-w-0 max-w-full text-sm font-semibold [color:var(--widget-title)] normal-case tracking-normal truncate" title={widget.title}>{widget.title}</h3>
             {/* Markdown reads no data, so no environment. */}
             {spec.kind !== "markdown" && widgetEnvs.map((env) => (
               <Chip key={env.id} className="max-w-[140px]" title={env.name}><span className="truncate">{env.name}</span></Chip>
@@ -675,20 +826,27 @@ export const WidgetCard = memo(function WidgetCard({
         </div>
       </header>
       </>)}
-      <div className={cx("p-3 flex-1 min-w-0", (full || fill) && "min-h-0 flex flex-col", fill && "overflow-auto")}>
+      {/* While editing the card moves as a whole: its content takes no pointer, frames and charts included. */}
+      <div data-part="body" className={cx("p-3 flex-1 min-w-0", (full || fill) && "min-h-0 flex flex-col", fill && "overflow-auto", editable && !full && "pointer-events-none select-none")}>
         {renderBody()}
       </div>
       </div>
       {(headerHidden || (editable && !full)) && (
         // Edit buttons float on hover, so the header (and the card's height) is the same in both modes.
         <div className="absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 p-0.5 rounded-md border border-line bg-surface shadow-sm opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-          {exportLabel}
-          {viewTools}
+          {headerHidden && (
+            <>
+              {exportLabel}
+              {viewTools}
+              {editable && dragHandle}
+            </>
+          )}
           {editable && editTools}
         </div>
       )}
       {editable && !full && EDGES.map((edge) => {
         const horizontal = edge === "left" || edge === "right";
+        const currentHeight = shown.height ?? (autoRows ? heightFor(autoRows) : minHeight);
         return (
           <div
             key={edge}
@@ -697,7 +855,7 @@ export const WidgetCard = memo(function WidgetCard({
             aria-label={t(`dashboards.resizeEdge.${edge}`)}
             aria-valuemin={horizontal ? minSpan : minHeight}
             aria-valuemax={horizontal ? 12 : MAX_HEIGHT}
-            aria-valuenow={horizontal ? shown.col_span : Math.round(shown.height ?? sectionRef.current?.offsetHeight ?? minHeight)}
+            aria-valuenow={horizontal ? shown.col_span : Math.round(currentHeight)}
             tabIndex={0}
             className={cx("absolute z-10 hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none touch-none", EDGE_CLASSES[edge])}
             onPointerDown={startResize(edge)}
@@ -720,7 +878,7 @@ export const WidgetCard = memo(function WidgetCard({
         <Dialog.Root open onOpenChange={(open) => { if (!open) setFull(false); }}>
           <Dialog.Portal>
             <Dialog.Overlay className={dialogOverlay} />
-            <Dialog.Content className={`${dialogContent} w-[calc(100vw-32px)] h-[calc(100dvh-32px)] p-0`} aria-describedby={undefined}>
+            <Dialog.Content className={`${dialogContent} w-[calc(100vw-32px)] h-[calc(100dvh-32px)] p-0 [contain:paint]`} aria-describedby={undefined}>
               <Dialog.Title className="sr-only">{widget.title}</Dialog.Title>
               {card}
             </Dialog.Content>

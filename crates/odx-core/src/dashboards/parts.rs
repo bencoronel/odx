@@ -155,4 +155,11 @@ pub struct FieldInfo {
     pub relation: Option<String>,
     /// Stored fields can be grouped, sorted and summed; computed ones only read.
     pub stored: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub required: bool,
+    /// A selection field's choices: (value, label).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<(String, String)>>", optional))]
+    pub selection: Vec<(String, String)>,
 }

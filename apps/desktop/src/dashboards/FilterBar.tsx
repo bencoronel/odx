@@ -4,7 +4,7 @@ import { ipc, type DashboardParam, type ParamOption } from "../ipc";
 import { Icon } from "../Icon";
 import Select from "../Select";
 import { Button, Chip, IconButton, cx } from "../ui";
-import { DatePicker, DateRangePicker, MonthPicker } from "./DatePickers";
+import { ALL_DATE_RANGE, DatePicker, DateRangePicker, MonthPicker } from "./DatePickers";
 
 export type ParamValues = Record<string, unknown>;
 
@@ -13,7 +13,9 @@ export function currentMonth(today = new Date()): string {
 }
 
 export function shiftMonth(month: string, delta: number): string {
-  const [y, m] = month.split("-").map(Number);
+  const match = /^(\d{4})-(\d{2})$/.exec(month.trim());
+  const base = match ? { y: Number(match[1]), m: Number(match[2]) } : null;
+  const [y, m] = base && base.m >= 1 && base.m <= 12 ? [base.y, base.m] : currentMonth().split("-").map(Number);
   const index = y * 12 + (m - 1) + delta;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
@@ -30,12 +32,14 @@ function RecordPicker({
   dashboardId,
   param,
   value,
+  allValues,
   labels,
   onPick,
 }: {
   dashboardId: string;
   param: Extract<DashboardParam, { kind: "record" }>;
   value: unknown;
+  allValues: ParamValues;
   labels: Record<string, string>;
   onPick: (value: unknown, option?: ParamOption) => void;
 }) {
@@ -46,16 +50,18 @@ function RecordPicker({
   const [active, setActive] = useState(-1);
   const listId = useId();
   const request = useRef(0);
+  const paramsKey = JSON.stringify(allValues);
   useEffect(() => {
     if (!openList) return;
     const current = ++request.current;
     const timer = window.setTimeout(() => {
-      ipc.dashboardParamOptions(dashboardId, param.id, query)
+      ipc.dashboardParamOptions(dashboardId, param.id, query, allValues)
         .then((found) => { if (current === request.current) { setOptions(found); setActive(-1); } })
         .catch(() => { if (current === request.current) setOptions([]); });
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [dashboardId, param.id, query, openList]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dashboardId, param.id, query, openList, paramsKey]);
 
   const picked = asList(value);
   const choose = (option: ParamOption) => {
@@ -154,7 +160,11 @@ export function FilterBar({
   const labels = clickedLabels ? { ...clickedLabels, ...picked } : picked;
   const set = (id: string, value: unknown) => onChange({ ...values, [id]: value });
   const changed = params.some((p) => p.kind !== "month" && p.kind !== "date_range" && asList(values[p.id]).length > 0)
-    || params.some((p) => p.kind === "date_range" && values[p.id] !== undefined && values[p.id] !== null)
+    || params.some((p) => p.kind === "date_range" && (
+      p.default_preset
+        ? values[p.id] !== undefined
+        : values[p.id] !== undefined && values[p.id] !== null && values[p.id] !== "" && values[p.id] !== ALL_DATE_RANGE
+    ))
     || params.some((p) => p.kind === "month" && values[p.id] !== undefined && values[p.id] !== currentMonth());
 
   return (
@@ -216,6 +226,7 @@ export function FilterBar({
               dashboardId={dashboardId}
               param={p}
               value={values[p.id]}
+              allValues={values}
               labels={labels}
               onPick={(value, option) => {
                 if (option) setLabels((prev) => ({ ...prev, [option.value]: option.label }));

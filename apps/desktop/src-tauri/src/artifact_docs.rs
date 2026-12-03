@@ -1,7 +1,12 @@
 //! Artifact documents, served from their own `odx-artifact:` origin. A `srcdoc` frame inherits the
 //! app's CSP (`script-src 'self'`), which blocks every inline script an artifact has; a document
 //! from this scheme gets the artifact CSP instead.
-use std::{borrow::Cow, collections::VecDeque, sync::Mutex};
+use std::{
+    borrow::Cow,
+    collections::{VecDeque, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    sync::Mutex,
+};
 use tauri::http::{Response, StatusCode, header};
 
 pub const SCHEME: &str = "odx-artifact";
@@ -13,37 +18,59 @@ pub const MAX_DOC_BYTES: usize = 2_000_000;
 const ARTIFACT_CSP: &str =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:";
 
+struct StoredDoc {
+    id: String,
+    hash: u64,
+    html: String,
+}
+
+#[derive(Default)]
+struct ArtifactStore {
+    docs: VecDeque<StoredDoc>,
+    next: u64,
+    total_bytes: usize,
+}
+
 #[derive(Default)]
 pub struct ArtifactDocs {
-    docs: Mutex<VecDeque<(String, String)>>,
-    next: Mutex<u64>,
+    store: Mutex<ArtifactStore>,
+}
+
+fn hash_html(html: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    html.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl ArtifactDocs {
     /// Keeps a document and returns the id its frame loads. The same html again gets the same id
     /// (and becomes the most recently used), so a remounted frame reuses its document.
     pub fn put(&self, html: String) -> String {
+        let hash = hash_html(&html);
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = store
+            .docs
+            .iter()
+            .position(|kept| kept.hash == hash && kept.html == html)
+            && let Some(doc) = store.docs.remove(pos)
         {
-            let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(pos) = docs.iter().position(|(_, kept)| *kept == html)
-                && let Some(doc) = docs.remove(pos)
-            {
-                let id = doc.0.clone();
-                docs.push_back(doc);
-                return id;
-            }
+            let id = doc.id.clone();
+            store.docs.push_back(doc);
+            return id;
         }
-        let id = {
-            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-            *next += 1;
-            format!("doc-{next}")
-        };
-        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
-        docs.push_back((id.clone(), html));
-        let mut bytes: usize = docs.iter().map(|(_, html)| html.len()).sum();
-        while docs.len() > 1 && (docs.len() > MAX_DOCS || bytes > MAX_TOTAL_BYTES) {
-            if let Some((_, html)) = docs.pop_front() {
-                bytes -= html.len();
+        store.next += 1;
+        let id = format!("doc-{}", store.next);
+        store.total_bytes += html.len();
+        store.docs.push_back(StoredDoc {
+            id: id.clone(),
+            hash,
+            html,
+        });
+        while store.docs.len() > 1
+            && (store.docs.len() > MAX_DOCS || store.total_bytes > MAX_TOTAL_BYTES)
+        {
+            if let Some(removed) = store.docs.pop_front() {
+                store.total_bytes -= removed.html.len();
             }
         }
         id
@@ -51,11 +78,11 @@ impl ArtifactDocs {
 
     /// A document by id; reading it makes it the most recently used.
     fn get(&self, id: &str) -> Option<String> {
-        let mut docs = self.docs.lock().unwrap_or_else(|e| e.into_inner());
-        let pos = docs.iter().position(|(k, _)| k == id)?;
-        let doc = docs.remove(pos)?;
-        let html = doc.1.clone();
-        docs.push_back(doc);
+        let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let pos = store.docs.iter().position(|d| d.id == id)?;
+        let doc = store.docs.remove(pos)?;
+        let html = doc.html.clone();
+        store.docs.push_back(doc);
         Some(html)
     }
 
@@ -116,5 +143,27 @@ mod tests {
             docs.respond("/../etc/passwd").status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[test]
+    fn concurrent_puts_of_same_html_deduplicate_to_one_id() {
+        use std::sync::{Arc, Barrier};
+        let docs = Arc::new(ArtifactDocs::default());
+        let threads = 8;
+        let barrier = Arc::new(Barrier::new(threads));
+        let html = "<div>same artifact</div>".to_owned();
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let docs = Arc::clone(&docs);
+                let barrier = Arc::clone(&barrier);
+                let html = html.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    docs.put(html)
+                })
+            })
+            .collect();
+        let ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(ids.iter().all(|id| id == &ids[0]), "{ids:?}");
     }
 }

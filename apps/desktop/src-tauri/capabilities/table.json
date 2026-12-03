@@ -19,6 +19,7 @@
     "allow-table-window-take",
     "allow-shell-call",
     "allow-shell-export",
+    "allow-plugin-open",
     "allow-window-present",
     "allow-window-keep-above",
     "allow-window-keep-above-supported"

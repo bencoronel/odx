@@ -5,16 +5,20 @@ use super::{
     WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
     expr::Expr,
     params::ParamContext,
-    run::{RunOutcome, aggregate_spec, extract_group_label, extract_number, group_key, read_call},
+    run::{
+        DASHBOARD_POOL, RunOutcome, aggregate_spec, expand_dashboard_domain, extract_group_label,
+        extract_number, group_key, read_call, read_call_as,
+    },
     template::Template,
 };
 use crate::{
+    clients::ClientIdentity,
     error::{OdxError, Result},
     execution::Core,
-    tools::args::expand_domain_placeholders,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// Read groups a pivot asks for at most.
 const MAX_PIVOT_GROUPS: u32 = 2000;
@@ -38,7 +42,11 @@ fn bind_widget(widget: &DashboardWidget, ctx: &ParamContext) -> DashboardWidget 
 }
 
 /// Computed columns added to every table row, in order, so a column may use the ones before it.
-pub(super) fn with_columns(spec: &WidgetSpec, outcome: RunOutcome) -> RunOutcome {
+pub(super) fn with_columns(
+    spec: &WidgetSpec,
+    outcome: RunOutcome,
+    today: NaiveDate,
+) -> RunOutcome {
     let WidgetSpec::Table { columns, .. } = spec else {
         return outcome;
     };
@@ -57,7 +65,6 @@ pub(super) fn with_columns(spec: &WidgetSpec, outcome: RunOutcome) -> RunOutcome
     else {
         return Err("unexpected table result".into());
     };
-    let today = chrono::Local::now().date_naive();
     let compiled: Vec<_> = columns
         .iter()
         .map(|c| {
@@ -90,11 +97,10 @@ pub(super) fn with_columns(spec: &WidgetSpec, outcome: RunOutcome) -> RunOutcome
 }
 
 /// Each value's `target` (a number, or an expression over `value`, `previous` and `count`) and progress.
-fn apply_target(target: &Value, values: &mut [KpiValue]) {
+fn apply_target(target: &Value, values: &mut [KpiValue], today: NaiveDate) {
     let expr = target.as_str().and_then(|s| Expr::parse(s).ok());
     // A goal set from the period before has none when there is no period before (null reads as 0).
-    let needs_previous = target.as_str().is_some_and(|s| s.contains("previous"));
-    let today = chrono::Local::now().date_naive();
+    let needs_previous = expr.as_ref().is_some_and(|e| e.references_field("previous"));
     for v in values {
         let goal = match (target.as_f64(), &expr) {
             (Some(n), _) => Some(n),
@@ -245,6 +251,7 @@ impl Core {
         envs: &[WidgetEnvironment],
         ctx: &ParamContext,
         offset: u32,
+        client: Option<&ClientIdentity>,
     ) -> WidgetRunResult {
         let before = match &widget.spec {
             WidgetSpec::Kpi {
@@ -253,8 +260,9 @@ impl Core {
             } => ctx.previous(param),
             _ => None,
         };
+        let pool = tokio::sync::Semaphore::new(DASHBOARD_POOL);
         let bound = bind_widget(widget, ctx);
-        let current = self.execute_widget(&bound, envs, ctx, offset);
+        let current = self.execute_widget(&bound, envs, ctx, offset, client, &pool);
         let mut res = match &before {
             None => current.await,
             Some(before) => {
@@ -263,8 +271,16 @@ impl Core {
                 if let WidgetSpec::Kpi { sparkline, .. } = &mut plain.spec {
                     *sparkline = None;
                 }
-                let (mut res, prev) =
-                    tokio::join!(current, self.execute_widget(&plain, envs, before, 0));
+                let (mut res, prev) = tokio::join!(
+                    current,
+                    self.execute_widget(&plain, envs, before, 0, client, &pool)
+                );
+                for w in prev.warnings {
+                    res.warnings.push(format!("previous period: {w}"));
+                }
+                if let Some(err) = prev.error {
+                    res.warnings.push(format!("previous period: {err}"));
+                }
                 if let (
                     Some(WidgetRunData::Kpi { values }),
                     Some(WidgetRunData::Kpi { values: old }),
@@ -286,7 +302,7 @@ impl Core {
         } = &widget.spec
             && let Some(WidgetRunData::Kpi { values }) = res.data.as_mut()
         {
-            apply_target(target, values);
+            apply_target(target, values, ctx.today());
         }
         res
     }
@@ -295,7 +311,9 @@ impl Core {
         &self,
         environment_id: &str,
         spec: &WidgetSpec,
+        today: NaiveDate,
         now: DateTime<Utc>,
+        client: Option<&ClientIdentity>,
     ) -> RunOutcome {
         let WidgetSpec::Pivot {
             model,
@@ -315,7 +333,10 @@ impl Core {
             .chain((!columns.is_empty()).then_some(columns))
             .collect();
         let mut kwargs = Map::new();
-        kwargs.insert("domain".into(), expand_domain_placeholders(domain, now));
+        kwargs.insert(
+            "domain".into(),
+            expand_dashboard_domain(domain, today, now),
+        );
         kwargs.insert(
             "fields".into(),
             json!(agg.iter().map(|(e, _)| e.clone()).collect::<Vec<_>>()),
@@ -324,12 +345,13 @@ impl Core {
         kwargs.insert("lazy".into(), json!(false));
         kwargs.insert("limit".into(), json!(MAX_PIVOT_GROUPS));
         let res = self
-            .shell_call(read_call(
+            .shell_call(read_call_as(
                 environment_id,
                 model,
                 "read_group",
                 Vec::new(),
                 kwargs,
+                client,
             ))
             .await
             .map_err(|e| e.message)?;
@@ -363,6 +385,7 @@ impl Core {
         Ok((build_pivot(cells, limit as usize, avg), res.upstream_ms))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_text(
         &self,
         envs: &[WidgetEnvironment],
@@ -370,12 +393,24 @@ impl Core {
         template: &str,
         ctx: &ParamContext,
         now: DateTime<Utc>,
-    ) -> RunOutcome {
-        let tpl = Template::parse(template)?;
-        let (data, ms) = self.run_datasets(envs, datasets, now).await?;
-        let data = Value::Object(data.into_iter().collect());
-        let content = tpl.render(&data, ctx, chrono::Local::now().date_naive());
-        Ok((WidgetRunData::Text { content }, ms))
+        client: Option<&ClientIdentity>,
+        pool: &tokio::sync::Semaphore,
+    ) -> (RunOutcome, Vec<String>) {
+        let tpl = match Template::parse(template) {
+            Ok(t) => t,
+            Err(e) => return (Err(e), Vec::new()),
+        };
+        match self
+            .run_datasets(envs, datasets, ctx.today(), now, client, pool)
+            .await
+        {
+            Ok((data, ms, warnings)) => {
+                let data = Value::Object(data.into_iter().collect());
+                let content = tpl.render(&data, ctx, ctx.today());
+                (Ok((WidgetRunData::Text { content }, ms)), warnings)
+            }
+            Err(e) => (Err(e), Vec::new()),
+        }
     }
 
     /// Records a record parameter can take, by name search on its model and environment (read-only).
@@ -385,14 +420,31 @@ impl Core {
         param_id: &str,
         query: &str,
     ) -> Result<Vec<ParamOption>> {
-        let (model, environment_id, domain) = {
+        self.param_options_with_params(dashboard_id, param_id, query, &BTreeMap::new())
+            .await
+    }
+
+    /// Records a record parameter can take, expanding date placeholders and binding provided
+    /// parameters for cascading filters.
+    pub async fn param_options_with_params(
+        &self,
+        dashboard_id: &str,
+        param_id: &str,
+        query: &str,
+        params: &BTreeMap<String, Value>,
+    ) -> Result<Vec<ParamOption>> {
+        let (model, environment_id, domain, param_defs) = {
             let s = self.inner.lock().await;
             let data = s.vault()?.data();
-            let param = data
+            let dash = data
                 .dashboards
                 .iter()
                 .find(|d| d.id == dashboard_id)
-                .and_then(|d| d.params.iter().find(|p| p.id == param_id))
+                .ok_or_else(|| OdxError::Invalid("parameter not found".into()))?;
+            let param = dash
+                .params
+                .iter()
+                .find(|p| p.id == param_id)
                 .ok_or_else(|| OdxError::Invalid("parameter not found".into()))?;
             let ParamKind::Record {
                 model,
@@ -409,8 +461,13 @@ impl Core {
                 model.clone(),
                 data.environment(environment_id)?.id.clone(),
                 domain.clone(),
+                dash.params.clone(),
             )
         };
+        let today = chrono::Local::now().date_naive();
+        let now = Utc::now();
+        let ctx = ParamContext::new(&param_defs, params, today);
+        let domain = expand_dashboard_domain(&ctx.bind_domain(&domain), today, now);
         let query: String = query.chars().take(100).collect();
         let res = self
             .shell_call(read_call(
@@ -444,20 +501,29 @@ mod tests {
 
     #[test]
     fn kpi_targets_take_numbers_or_expressions() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
         let kpi = |value: f64, previous: Option<f64>| KpiValue {
             value,
             previous,
             ..KpiValue::default()
         };
         let mut values = vec![kpi(50.0, Some(100.0)), kpi(5.0, None)];
-        apply_target(&json!("previous * 1.1"), &mut values);
+        apply_target(&json!("previous * 1.1"), &mut values, today);
         assert!((values[0].target.unwrap() - 110.0).abs() < 1e-9);
         assert!((values[0].progress.unwrap() - 50.0 / 110.0).abs() < 1e-9);
         assert_eq!(values[1].target, None, "no previous: no goal");
-        apply_target(&json!(0), &mut values);
+        apply_target(&json!(0), &mut values, today);
         assert_eq!((values[1].target, values[1].progress), (Some(0.0), None));
-        apply_target(&json!(20), &mut values);
+        apply_target(&json!(20), &mut values, today);
         assert_eq!(values[1].progress, Some(0.25));
+
+        // Substring "previous" inside another identifier or string literal does not suppress target.
+        let mut no_prev = vec![kpi(25.0, None)];
+        apply_target(&json!("if(previous_goal > 0, previous_goal, 50)"), &mut no_prev, today);
+        assert_eq!(no_prev[0].target, Some(50.0));
+        let mut str_lit = vec![kpi(25.0, None)];
+        apply_target(&json!("if('previous' == 'x', 10, 100)"), &mut str_lit, today);
+        assert_eq!(str_lit[0].target, Some(100.0));
     }
 
     #[test]

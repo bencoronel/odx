@@ -5,7 +5,8 @@ import { formatDateTime, formatRelativeTime } from "./i18n/format";
 /** Run the countdown clock only while needed, and only while its page is on screen. */
 export function useNow(wanted: boolean, intervalMs = 1000): number {
   const [now, setNow] = useState(Date.now);
-  const active = wanted && usePageVisible();
+  const pageVisible = usePageVisible();
+  const active = wanted && pageVisible;
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());

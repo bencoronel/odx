@@ -1,0 +1,131 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import PluginPage from "./PluginPage";
+import { ipc, type Plugin } from "./ipc";
+import { setPendingApprovals, usePluginBadges, usePluginStatuses } from "./pluginHost";
+import { envFixture } from "./test/fixtures";
+
+type FrameProps = { onRequest?: (kind: string, payload: unknown) => Promise<unknown>; onLog?: (level: string, message: string) => void; events?: Record<string, unknown>; environments?: { id: string; name: string }[] };
+let frame: FrameProps = {};
+vi.mock("./dashboards/ArtifactFrame", () => ({ ArtifactFrame: (props: FrameProps) => { frame = props; return null; } }));
+vi.mock("./ipc", () => ({
+  ipc: {
+    pluginWrite: vi.fn(),
+    pluginLog: vi.fn().mockResolvedValue(undefined),
+    pluginFields: vi.fn().mockResolvedValue([{ name: "name", label: "Name", type: "char", stored: true, required: true }]),
+    pluginNotify: vi.fn().mockResolvedValue(undefined),
+    pluginCall: vi.fn().mockResolvedValue({ data: 5 }),
+    pluginSaveFile: vi.fn().mockResolvedValue("/home/u/Downloads/invoice.pdf"),
+    shellExport: vi.fn().mockResolvedValue("/home/u/Downloads/partners.csv"),
+  },
+}));
+
+const plugin: Plugin = {
+  id: "p1", name: "Bulk", description: "", icon: "code", html: "", permissions: ["odoo:read", "odoo:write"], models: ["res.partner"],
+  placements: ["page"], actions: [], hosts: [], enabled: true, code_updates: false, author: "Claude", updated_at: "2026-12-03T10:00:00Z",
+};
+const envs = [envFixture({ id: "e1", name: "Test", stage: "test" })];
+const page = () => render(<PluginPage plugin={plugin} envs={envs} openShell={() => undefined} />);
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+it("asks once for a batch of writes and runs them in order", async () => {
+  vi.mocked(ipc.pluginWrite).mockResolvedValueOnce({ data: true } as never).mockResolvedValueOnce({ data: 7 } as never);
+  page();
+  let result: Promise<unknown> = Promise.resolve();
+  act(() => {
+    result = frame.onRequest!("write_batch", [
+      { environment: "Test", model: "res.partner", method: "write", args: [[1], { name: "A" }] },
+      { environment: "Test", model: "res.partner", method: "create", args: [{ name: "B" }] },
+    ]);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Run 2 writes" }));
+  await expect(result).resolves.toEqual([true, 7]);
+  expect(vi.mocked(ipc.pluginWrite).mock.calls.map(([, call]) => call.method)).toEqual(["write", "create"]);
+});
+
+it("stops a batch at the first failure and says how many were applied", async () => {
+  vi.mocked(ipc.pluginWrite).mockResolvedValueOnce({ data: true } as never).mockRejectedValueOnce({ code: "app.invalid_input" });
+  page();
+  let result: Promise<unknown> = Promise.resolve();
+  act(() => {
+    result = frame.onRequest!("write_batch", [1, 2, 3].map((id) => ({ environment: "Test", model: "res.partner", method: "write", args: [[id], {}] })));
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Run 3 writes" }));
+  await expect(result).rejects.toThrow(/call 2 of 3 failed: .*; the 1 before it were applied/);
+  expect(ipc.pluginWrite).toHaveBeenCalledTimes(2);
+});
+
+it("refuses calls outside the plugin's models and logs why for plugin_logs", async () => {
+  page();
+  await expect(frame.onRequest!("write_batch", [{ environment: "Test", model: "res.users", method: "write" }])).rejects.toThrow("call 1: model must be one of the plugin's models");
+  await expect(frame.onRequest!("fields", { environment: "Test", model: "res.users" })).rejects.toThrow("model must be one");
+  await waitFor(() => expect(ipc.pluginLog).toHaveBeenCalledWith("p1", "warn", expect.stringContaining("write_batch: call 1")));
+  frame.onLog!("log", "rows 3");
+  await waitFor(() => expect(ipc.pluginLog).toHaveBeenCalledWith("p1", "log", "rows 3"));
+});
+
+it("keeps to its environments, calls read methods and hears approvals of its models", async () => {
+  const other = envFixture({ id: "e2", name: "Other", stage: "pro" });
+  setPendingApprovals([
+    { id: "a1", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "res.partner", method: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+    { id: "a2", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "sale.order", method: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+    { id: "a3", client_id: null, client_label: null, environment_id: "e2", environment_name: "Other", model: "res.partner", method: "unlink", args: [[1]], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+  ]);
+  render(<PluginPage plugin={{ ...plugin, environments: ["e1"] }} envs={[...envs, other]} openShell={() => undefined} />);
+  expect(frame.environments).toEqual([{ id: "e1", name: "Test" }]);
+  expect(frame.events?.approvals).toEqual([{ id: "a1", environment: { id: "e1", name: "Test" }, model: "res.partner", method: "write" }]);
+  await expect(frame.onRequest!("fields", { environment: "Other", model: "res.partner" })).rejects.toThrow("environment");
+  await expect(frame.onRequest!("call", { environment: "Test", model: "res.partner", method: "search_count", args: [[]] })).resolves.toBe(5);
+  expect(ipc.pluginCall).toHaveBeenCalledWith("p1", expect.objectContaining({ environment_id: "e1", method: "search_count" }));
+  await act(() => frame.onRequest!("save_file", { name: "invoice.pdf", content: "JVBERi0=", base64: true }));
+  expect(ipc.pluginSaveFile).toHaveBeenCalledWith("invoice.pdf", "JVBERi0=");
+  setPendingApprovals([]);
+});
+
+it("asks one write at a time, pauses after a no, and keeps hidden frames from taking over the window", async () => {
+  vi.mocked(ipc.pluginWrite).mockResolvedValue({ data: true } as never);
+  page();
+  const call = { environment: "Test", model: "res.partner", method: "write", args: [[1], {}] };
+  let first: Promise<unknown> = Promise.resolve();
+  let second: Promise<unknown> = Promise.resolve();
+  act(() => { first = frame.onRequest!("write", call); second = frame.onRequest!("write", call); });
+  await expect(second).rejects.toThrow("another write is waiting");
+  fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+  await expect(first).rejects.toThrow("declined");
+  await expect(frame.onRequest!("write", call)).rejects.toThrow("just declined");
+  cleanup();
+  render(<PluginPage plugin={plugin} envs={envs} openShell={() => undefined} context={{ background: true }} />);
+  await expect(frame.onRequest!("terminal", { environment: "Test" })).rejects.toThrow("page the user sees");
+});
+
+it("hands a tool's answer to the runner and shows a status bar item", async () => {
+  const onToolResult = vi.fn();
+  render(<PluginPage plugin={plugin} envs={envs} openShell={() => undefined} context={{ tool: { run: 7, name: "stock", input: { args: "1" } } }} onToolResult={onToolResult} />);
+  await expect(frame.onRequest!("tool_result", { run: 6, ok: true, value: 1 })).rejects.toThrow("no tool is running here");
+  await frame.onRequest!("tool_result", { run: 7, ok: true, value: [{ id: 1 }] });
+  expect(onToolResult).toHaveBeenCalledWith({ ok: true, value: [{ id: 1 }] });
+  function Status() { return <output data-testid="status">{usePluginStatuses().p1?.text ?? "none"}</output>; }
+  render(<Status />);
+  await expect(frame.onRequest!("status", { text: "x".repeat(61), tone: "ok" })).rejects.toThrow("60 characters");
+  await act(() => frame.onRequest!("status", { text: "Shopify ok", tone: "ok" }));
+  expect(screen.getByTestId("status").textContent).toBe("Shopify ok");
+  await act(() => frame.onRequest!("status", { text: null, tone: "neutral" }));
+  expect(screen.getByTestId("status").textContent).toBe("none");
+});
+
+it("reads fields, saves files, notifies at most every 10 s and sets its badge", async () => {
+  function Badge() { return <output data-testid="badge">{usePluginBadges().p1 ?? "none"}</output>; }
+  page();
+  render(<Badge />);
+  await expect(frame.onRequest!("fields", { environment: "Test", model: "res.partner" })).resolves.toEqual([expect.objectContaining({ name: "name", required: true })]);
+  expect(ipc.pluginFields).toHaveBeenCalledWith("p1", "e1", "res.partner");
+  await act(() => frame.onRequest!("save_file", { name: "partners.csv", content: "id\n1" }));
+  expect(ipc.shellExport).toHaveBeenCalledWith("partners.csv", "id\n1");
+  await frame.onRequest!("notify", { message: "3 stuck orders" });
+  await expect(frame.onRequest!("notify", { message: "again" })).rejects.toThrow("10 seconds");
+  expect(ipc.pluginNotify).toHaveBeenCalledOnce();
+  await act(() => frame.onRequest!("badge", { count: 3 }));
+  expect(screen.getByTestId("badge").textContent).toBe("3");
+  await act(() => frame.onRequest!("badge", { count: null }));
+  expect(screen.getByTestId("badge").textContent).toBe("none");
+});

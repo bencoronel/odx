@@ -1,11 +1,11 @@
 import PanelTitle, { chevron, panelToggle, useCollapsed } from "./PanelTitle";
 import SettingsTable from "./SettingsTable";
 import RulesPanel from "./RulesPanel";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ipc, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type ProxiesView, type Stage, type WriteMode } from "./ipc";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ipc, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type Stage, type WriteMode } from "./ipc";
 import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Icon } from "./Icon";
+import { Icon, isIconName } from "./Icon";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { EnvIcon } from "./EnvIcon";
 import SearchField from "./SearchField";
@@ -22,7 +22,7 @@ import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { formatDateTime } from "./i18n/format";
 import { loadTagColors, tagChipStyle, tagDotProps, tagTone, useTagColors } from "./tagColors";
 import { useWindowState, usePreventUnload } from "./windowState";
-import TagEditor, { sameTag, uniqueTags } from "./TagEditor";
+import TagEditor, { MAX_TAGS, sameTag, uniqueTags } from "./TagEditor";
 import EnvironmentFilters from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
 import { FloatingMenu, MenuItems, MoreMenu } from "./Menu";
@@ -44,7 +44,9 @@ function readPinned(): string[] {
   } catch { return []; }
 }
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef }: {
+const NO_PLUGINS: Plugin[] = [];
+
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -66,8 +68,15 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   openActivity?: (env: Environment) => void;
   changeMode: (env: Environment, mode: WriteMode) => void;
   draftRef?: { current: FormDraft | null };
+  /** Turned-on plugins placed on environments: one button each on the detail. */
+  plugins?: Plugin[];
+  openPlugin?: (id: string, env: Environment) => void;
+  /** Turned-on plugins with a tab on each environment, drawn by `renderPlugin`. */
+  tabPlugins?: Plugin[];
+  renderPlugin?: (plugin: Plugin, env: Environment) => ReactNode;
 }) {
   const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
   const [listWidth, setListWidth] = useListWidth("odx.environments.listWidth");
   const tagColors = useTagColors();
   useEffect(() => { loadTagColors().catch(() => undefined); }, []);
@@ -152,6 +161,20 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId, setSelectedId]);
   function select(id: string) { setCreating(false); setSelectedId(id); }
   const search = useRef<HTMLInputElement>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState<ReadonlySet<string>>(new Set());
+  const activeBulkMode = bulkMode && envs.length > 1 && !creating;
+  const exitBulk = useCallback(() => { setBulkMode(false); setBulkIds(new Set()); }, []);
+  const toggleBulkMode = () => { if (activeBulkMode) exitBulk(); else { setCreating(false); setBulkMode(true); } };
+  const toggleBulkId = (id: string) => setBulkIds((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; });
+  const bulkEnvs = useMemo(() => envs.filter((env) => bulkIds.has(env.id)), [envs, bulkIds]);
+  const allVisibleSelected = visible.length > 0 && visible.every((env) => bulkIds.has(env.id));
+  const selectAllVisible = () => setBulkIds((prev) => {
+    const next = new Set(prev);
+    if (allVisibleSelected) { for (const env of visible) next.delete(env.id); }
+    else { for (const env of visible) next.add(env.id); }
+    return next;
+  });
 
   const pinnedEnvs = useMemo(() => filtered ? [] : pinnedIds.map((id) => visible.find((env) => env.id === id)).filter((env): env is Environment => !!env), [filtered, pinnedIds, visible]);
   const unpinnedEnvs = useMemo(() => pinnedEnvs.length ? visible.filter((env) => !pinnedIds.includes(env.id)) : visible, [pinnedEnvs.length, visible, pinnedIds]);
@@ -201,14 +224,16 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     };
     setCreating(true);
   }
-  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} className="cv-row" aria-selected={!creating && env.id === selected?.id}
+  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} className="cv-row" aria-selected={activeBulkMode ? bulkIds.has(env.id) : (!creating && env.id === selected?.id)}
     // One tab stop; arrows move within the list.
     tabIndex={env.id === selected?.id || (env.id === shown[0]?.id && !shown.some((v) => v.id === selected?.id)) ? 0 : -1}
-    onClick={() => select(env.id)}
-    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(env.id); } }}
+    onClick={() => activeBulkMode ? toggleBulkId(env.id) : select(env.id)}
+    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activeBulkMode ? toggleBulkId(env.id) : select(env.id); } }}
     // Our own menu instead of the app-wide text menu.
-    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); select(env.id); setListMenu({ env, x: e.clientX, y: e.clientY }); }}
+    onContextMenu={(e) => { if (activeBulkMode) return; e.preventDefault(); e.stopPropagation(); select(env.id); setListMenu({ env, x: e.clientX, y: e.clientY }); }}
   >
+    {activeBulkMode && <input type="checkbox" tabIndex={-1} checked={bulkIds.has(env.id)} aria-label={env.name}
+      onClick={(e) => e.stopPropagation()} onChange={() => toggleBulkId(env.id)} />}
     {/* Read-only is the norm: only modes that can write get a dot, so it stands out. */}
     <span className={envAvatar()}><EnvIcon env={env} />{env.write_mode !== "read_only" && <StatusDot kind="badge" tone={modeTone[env.write_mode]} data-tip={t(modeLabels[env.write_mode] as "mode.readOnly")} />}</span>
     {/* Stage badge and tags share the name's line so every row has the same height. */}
@@ -287,21 +312,31 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter}
             problems={problemFilter} setProblems={setProblemFilter} problemCount={envs.filter(hasConnectionProblem).length} />
           {envs.length > 1 && <GroupByButton value={groupBy} onChange={changeGroupBy} />}
+          {envs.length > 1 && <Button size="sm" variant={activeBulkMode ? "accent" : "default"} aria-pressed={activeBulkMode} className="flex-none" onClick={toggleBulkMode}>{tr("environments.select", "Select")}</Button>}
           {openWritesCount > 0 && <OpenWritesButton envs={openWriteEnvs} select={select} close={closeOpenWrites && !busy ? () => setConfirmCloseWrites(true) : undefined} />}
           <Button size="sm" iconOnly className="flex-none" disabled={rechecking} onClick={() => void recheckAll()} aria-label={t("environments.checkAll")} data-tip={t("environments.checkAll")}><Icon name="refresh" className={rechecking ? "animate-spin" : undefined} /></Button>
           <Button variant="primary" size="sm" iconOnly className="flex-none" disabled={busy || creating} onClick={() => setCreating(true)} aria-label={t("environments.newEnvironment")} aria-keyshortcuts="Control+N" data-tip={`${t("environments.newEnvironment")} · Ctrl+N`}><Icon name="plus" /></Button>
         </div>
+        {activeBulkMode && <div className="flex items-center gap-2 pt-1.5 border-t border-line">
+          <Button size="sm" onClick={selectAllVisible}>
+            {allVisibleSelected
+              ? tr("environments.clearSelection", "Clear")
+              : tr("environments.selectAllCount", "Select all ({{count}})", { count: visible.length })}
+          </Button>
+          {bulkEnvs.length > 0 && <span className={countPill()}>{bulkEnvs.length}</span>}
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={exitBulk}>{t("common.cancel")}</Button>
+        </div>}
         {tagQuery !== null && <ul id="tag-suggestions" className="absolute z-20 top-[calc(100%-4px)] inset-x-2 max-h-[220px] overflow-auto p-0.75 border border-line-strong rounded-md bg-surface shadow-pop" role="listbox" aria-label={t("environments.tagFilter")}>
           {tagMatches.map((tag, i) => { const dot = tagDotProps(tagColors, tag); return <li key={tag} role="option" className={`${SUGGESTION} cursor-pointer hover:bg-accent-soft hover:text-fg aria-selected:bg-accent-soft aria-selected:text-fg`} aria-selected={i === Math.min(tagIndex, tagMatches.length - 1)} onMouseDown={(e) => { e.preventDefault(); addTagFilter(tag); }}>
             <span className={dot.className} style={dot.style} aria-hidden="true" />{tag}</li>; })}
           {tagMatches.length === 0 && <li className={`${SUGGESTION} cursor-default`}>{allTags.length ? t("environments.noMatches") : t("environments.noTagsYet")}</li>}
         </ul>}
       </div>
-      <ul className={envList} role="listbox" aria-label={t("environments.environments")} aria-keyshortcuts="Delete F2 Control+D" onKeyDown={(e) => {
+      <ul className={envList} role="listbox" aria-multiselectable={activeBulkMode || undefined} aria-label={t("environments.environments")} aria-keyshortcuts="Delete F2 Control+D" onKeyDown={(e) => {
         // Desktop list keys act on the focused environment: Delete, F2 to rename, Ctrl+D to duplicate.
         const command = e.ctrlKey || e.metaKey;
         const onOption = (e.target as HTMLElement).getAttribute("role") === "option";
-        const action: DetailAction | null = !onOption || e.altKey || e.shiftKey || creating ? null
+        const action: DetailAction | null = activeBulkMode || !onOption || e.altKey || e.shiftKey || creating ? null
           : e.key === "Delete" && !command ? "delete" : e.key === "F2" && !command ? "rename" : command && e.key.toLowerCase() === "d" ? "clone" : null;
         if (action) { e.preventDefault(); setDetailAction(action); return; }
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -310,7 +345,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
         if (!next) return;
         e.preventDefault();
         next.focus();
-        select(next.dataset.id!);
+        if (!activeBulkMode) select(next.dataset.id!);
       }}>
         {pinnedEnvs.length > 0 && <li key="__pinned__" role="group" aria-label={t("environments.pinnedSection")} className="block p-0 cursor-default hover:bg-transparent mb-1 pb-1 border-b border-line">
           <div className="flex items-center gap-1.5 pt-1 pr-1 pb-0.5 pl-2 text-fg-3 text-2xs font-semibold uppercase tracking-[.05em]">
@@ -352,9 +387,18 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     <section className={detailPane} ref={detailRef}>
       {creating && focusHint && <Banner tone="info" compact role="status"><Icon name="alert" />{t("environments.focusWhileCreating", { name: envs.find((env) => env.id === focusHint)?.name ?? "" })}</Banner>}
       {creating ? <EnvironmentForm busy={busy} tagSuggestions={allTags} projectSuggestions={allProjects} draftRef={draftRef} cancel={() => setCreating(false)} save={async (draft, tags, proxy, org) => { setSelectedId((await save(draft, tags, proxy, org)).id); }} />
+        : activeBulkMode ? (bulkEnvs.length > 0
+            ? <BulkActionsPanel envs={bulkEnvs} allTags={allTags} refresh={refresh} clear={() => setBulkIds(new Set())} cancel={exitBulk} />
+            : <div className={empty}>
+                <span className={emptyIcon()}><Icon name="check" /></span>
+                <h2>{tr("environments.bulk.emptyTitle", "Select environments")}</h2>
+                <p>{tr("environments.bulk.emptyHint", "Check one or more environments in the list to update their proxy, tags, or credentials together.")}</p>
+              </div>)
         : selected && <div className={wide ? "grid grid-cols-[minmax(0,760px)_minmax(360px,1fr)] items-start gap-1 min-w-0" : "contents"}><EnvironmentDetail key={selected.id} env={selected} pinned={pinnedIds.includes(selected.id)} togglePin={() => togglePin(selected.id)} addUser={() => void addUser(selected)} action={detailAction} actionHandled={() => setDetailAction(null)} busy={busy} pendingCount={pending.filter((p) => p.environment_id === selected.id).length} envNames={envs.map((e) => e.name)} allTags={allTags} allProjects={allProjects}
           refresh={refresh}
           openShell={() => openShell(selected)}
+          plugins={plugins} openPlugin={openPlugin && ((id) => openPlugin(id, selected))}
+          tabPlugins={renderPlugin ? tabPlugins : NO_PLUGINS} renderPlugin={renderPlugin && ((plugin) => renderPlugin(plugin, selected))}
           clone={async (name) => { setSelectedId((await clone(selected.id, name)).id); }}
           update={async (draft) => { await update(selected.id, draft); forgetHealth(selected.id); }}
           remove={() => remove(selected.id).then((ok) => { if (ok) forgetHealth(selected.id); return ok; })}
@@ -386,9 +430,9 @@ function draftFrom(env: Environment, changes: Partial<EnvironmentDraft>): Enviro
   return { name: env.name, url: env.url, database: env.database, login: env.login, secret: "", protocol: env.protocol as EnvironmentDraft["protocol"], context: env.context, ...changes };
 }
 
-type DetailTab = "general" | "contextHeaders" | "rules";
+type DetailTab = "general" | "contextHeaders" | "rules" | `plugin:${string}`;
 
-function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode }: {
+function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin }: {
   env: Environment;
   pinned: boolean;
   togglePin: () => void;
@@ -404,12 +448,20 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   allProjects: string[];
   clone: (name: string) => Promise<void>;
   openShell: () => void;
+  plugins?: Plugin[];
+  openPlugin?: (id: string) => void;
+  tabPlugins?: Plugin[];
+  renderPlugin?: (plugin: Plugin) => ReactNode;
   update: (draft: EnvironmentDraft) => Promise<void>;
   remove: () => Promise<boolean>;
   changeMode: (mode: WriteMode) => void;
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<DetailTab>("general");
+  const [openedTabs, setOpenedTabs] = useState<string[]>([]);
+  useEffect(() => { if (tab.startsWith("plugin:")) setOpenedTabs((list) => list.includes(tab.slice(7)) ? list : [...list, tab.slice(7)]); }, [tab]);
+  // A plugin turned off takes its tab with it.
+  useEffect(() => { if (tab.startsWith("plugin:") && !tabPlugins.some((plugin) => `plugin:${plugin.id}` === tab)) setTab("general"); }, [tab, tabPlugins]);
   const [contextCount, setContextCount] = useState(0);
   const [headersCount, setHeadersCount] = useState(0);
   const [rulesCount, setRulesCount] = useState(0);
@@ -461,6 +513,8 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
           </h2>
           <HealthChip env={env} />
           <Button size="sm" disabled={busy} onClick={openShell}><Icon name="terminal" />{t("environments.openShell")}</Button>
+          {openPlugin && plugins.map((plugin) => <Button key={plugin.id} size="sm" disabled={busy} onClick={() => openPlugin(plugin.id)}
+            data-tip={plugin.description || undefined}><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{plugin.name}</Button>)}
         </div>
         <div className="flex items-start gap-3 min-w-0">
           <div className="min-w-0 flex-1">
@@ -489,6 +543,11 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
           <Icon name={icon} className="size-3.5" /><span>{t(`environments.tabs.${id}`)}</span>
           {badge > 0 && <span className={countPill()} aria-hidden="true">{badge}</span>}
         </button>)}
+      {tabPlugins.map((plugin) => <button key={plugin.id} type="button"
+        className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-fg-2 text-sm whitespace-nowrap cursor-pointer hover:bg-hover hover:text-fg aria-[current=page]:bg-active aria-[current=page]:text-fg aria-[current=page]:font-medium aria-[current=page]:[&_.icon]:text-accent-text"
+        aria-current={tab === `plugin:${plugin.id}` ? "page" : undefined} onClick={() => setTab(`plugin:${plugin.id}`)}>
+        <Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} className="size-3.5" /><span>{plugin.name}</span>
+      </button>)}
     </nav>
 
     <div className="grid gap-3" hidden={tab !== "general"}>
@@ -510,6 +569,9 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
     <div className="grid gap-3" hidden={tab !== "rules"}>
       <RulesPanel env={env} onCount={setRulesCount} />
     </div>
+    {/* Drawn once opened, then kept: switching tabs does not restart the plugin. */}
+    {renderPlugin && tabPlugins.filter((plugin) => tab === `plugin:${plugin.id}` || openedTabs.includes(plugin.id)).map((plugin) =>
+      <div key={plugin.id} className="grid gap-3" hidden={tab !== `plugin:${plugin.id}`}>{renderPlugin(plugin)}</div>)}
 
     <ConfirmDialog
       open={cloneName !== null}
@@ -764,6 +826,194 @@ function ConnectionPanel({ env, busy, pendingCount, update }: { env: Environment
       {values && error && <div className={cx(panelBody, "border-t")}><Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
     </fieldset>}
   </form>;
+}
+
+function BulkActionsPanel({ envs, allTags, refresh, clear, cancel }: {
+  envs: Environment[];
+  allTags: string[];
+  refresh: () => Promise<void>;
+  clear: () => void;
+  cancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
+  const tagColors = useTagColors();
+  const [proxies, setProxies] = useState<ProxiesView | null>(null);
+  const [proxy, setProxy] = useState("inherit");
+  const [tagInput, setTagInput] = useState("");
+  const [login, setLogin] = useState("");
+  const [secret, setSecret] = useState("");
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<{ tone: "ok" | "warn" | "danger" | "info"; message: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    ipc.proxies().then((list) => { if (active) setProxies(list); }, () => { if (active) setProxies({ proxies: [], default: null }); });
+    return () => { active = false; };
+  }, []);
+
+  const selectedTags = useMemo(
+    () => uniqueTags(envs.flatMap((e) => e.tags)).sort((a, b) => a.localeCompare(b)),
+    [envs],
+  );
+
+  async function runBulk(fn: (env: Environment) => Promise<boolean>) {
+    if (running || envs.length === 0) return;
+    setRunning(true);
+    setResult(null);
+    let updated = 0;
+    let failed = 0;
+    let firstError: ErrorState = "";
+    try {
+      for (const env of envs) {
+        try {
+          if (await fn(env)) {
+            updated += 1;
+            forgetHealth(env.id);
+          }
+        } catch (reason) {
+          failed += 1;
+          if (!firstError) firstError = normalizeAppError(reason);
+        }
+      }
+      if (updated > 0) await refresh();
+      if (failed > 0 && updated === 0) {
+        setResult({ tone: "danger", message: formatAppError(firstError) });
+      } else if (failed > 0) {
+        setResult({
+          tone: "warn",
+          message: tr("environments.bulk.partial", "Updated {{updated}} environments; {{failed}} failed ({{error}}).", {
+            updated, failed, error: formatAppError(firstError),
+          }),
+        });
+      } else if (updated === 0) {
+        setResult({ tone: "info", message: tr("environments.bulk.noChanges", "No environments needed changes.") });
+      } else {
+        setResult({
+          tone: "ok",
+          message: updated === 1
+            ? tr("environments.bulk.updatedOne", "Updated 1 environment")
+            : tr("environments.bulk.updatedMany", "Updated {{count}} environments", { count: updated }),
+        });
+      }
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const applyProxy = () => runBulk(async (env) => {
+    await ipc.saveEnvironmentProxy(env.id, proxyChoice(proxy));
+    return true;
+  });
+
+  const addTag = async () => {
+    const tag = tagInput.trim();
+    if (!tag) return;
+    await runBulk(async (env) => {
+      if (env.tags.some((existing) => sameTag(existing, tag)) || env.tags.length >= MAX_TAGS) return false;
+      await ipc.setTags(env.id, [...env.tags, tag]);
+      return true;
+    });
+    setTagInput("");
+  };
+
+  const removeTag = (tag: string) => runBulk(async (env) => {
+    if (!env.tags.some((existing) => sameTag(existing, tag))) return false;
+    await ipc.setTags(env.id, env.tags.filter((existing) => !sameTag(existing, tag)));
+    return true;
+  });
+
+  const applyCredentials = async () => {
+    const nextLogin = login.trim();
+    if (!nextLogin && !secret) return;
+    await runBulk(async (env) => {
+      const effectiveLogin = nextLogin || env.login;
+      if (effectiveLogin === env.login && !secret) return false;
+      await ipc.updateEnvironment(env.id, draftFrom(env, { login: effectiveLogin, secret }));
+      return true;
+    });
+    setSecret("");
+  };
+
+  return <div className={detail} aria-label={tr("environments.bulk.title", "Bulk actions")}>
+    <header className={detailHeader}>
+      <span className={tile("accent")}><Icon name="rows" /></span>
+      <div className="min-w-0 flex-1 grid gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2>{tr("environments.bulk.selectedCount", envs.length === 1 ? "{{count}} environment selected" : "{{count}} environments selected", { count: envs.length })}</h2>
+          <span className="flex items-center gap-2 ml-auto">
+            <Button size="sm" variant="ghost" disabled={running} onClick={clear}>{tr("environments.clearSelection", "Clear")}</Button>
+            <Button size="sm" disabled={running} onClick={cancel}>{t("common.cancel")}</Button>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {envs.slice(0, 8).map((env) => <span key={env.id} className={chip()}>{env.name}</span>)}
+          {envs.length > 8 && <span className={chip()}>+{envs.length - 8}</span>}
+        </div>
+      </div>
+    </header>
+
+    {running && <Banner tone="info" role="status"><Icon name="refresh" className="animate-spin" />{tr("environments.bulk.applying", "Updating {{count}} environments…", { count: envs.length })}</Banner>}
+    {result && !running && <Banner tone={result.tone} role={result.tone === "danger" ? "alert" : "status"}><Icon name={result.tone === "ok" ? "check" : "alert"} />{result.message}</Banner>}
+
+    <section className={panel} aria-label={t("proxy.title")}>
+      <PanelHeader><h3>{t("proxy.title")}</h3></PanelHeader>
+      <div className={cx(panelBody, "flex flex-wrap items-end gap-3")}>
+        <label className={cx(field, "grow min-w-[200px]")}>
+          <span>{t("environments.environmentProxy")}</span>
+          {proxies
+            ? <Select label={t("environments.environmentProxy")} value={proxy} options={proxyOptions(proxies)} onChange={setProxy} disabled={running} />
+            : <span className="text-fg-3 text-sm">{t("common.loading")}</span>}
+        </label>
+        <Button variant="primary" disabled={running || !proxies} onClick={() => void applyProxy()}>{tr("environments.bulk.applyProxy", "Apply proxy")}</Button>
+      </div>
+    </section>
+
+    <form className={panel} aria-label={t("environments.tags")} onSubmit={(e) => { e.preventDefault(); void addTag(); }}>
+      <PanelHeader><h3>{t("environments.tags")}</h3></PanelHeader>
+      <div className={cx(panelBody, "grid gap-3")}>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className={cx(field, "grow min-w-[200px]")}>
+            <span>{t("environments.addTag")}</span>
+            <HeaderInput aria-label={t("environments.addTag")} maxLength={32} disabled={running} placeholder={t("environments.addTag")}
+              value={tagInput} suggestions={allTags} showAll onChange={setTagInput} onBlur={() => undefined} />
+          </label>
+          <Button type="submit" variant="primary" disabled={running || !tagInput.trim()}>{tr("environments.bulk.addTag", "Add tag")}</Button>
+        </div>
+        {selectedTags.length > 0 && <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-line">
+          <span className="text-xs text-fg-3 mr-1">{tr("environments.bulk.removeTagHint", "Remove from selected:")}</span>
+          {selectedTags.map((tag) => <span key={tag} className={chip({ token: true, tone: tagTone(tagColors, tag) })} style={tagChipStyle(tagColors, tag)}>
+            {tag}
+            <button type="button" disabled={running} aria-label={tr("environments.bulk.removeTag", "Remove tag {{tag}} from selected", { tag })} onClick={() => void removeTag(tag)}>
+              <Icon name="x" />
+            </button>
+          </span>)}
+        </div>}
+      </div>
+    </form>
+
+    <form className={panel} autoComplete="off" aria-label={t("environmentForm.credential")} onSubmit={(e) => { e.preventDefault(); void applyCredentials(); }}>
+      <PanelHeader><h3>{t("environmentForm.credential")}</h3></PanelHeader>
+      <div className={cx(panelBody, "grid gap-3")}>
+        <p className="text-xs text-fg-3">{tr("environments.bulk.credentialsHint", "Leave a field blank to keep each environment's current value.")}</p>
+        <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+          <label className={field}>
+            <span>{t("environmentForm.user")}</span>
+            <input type="text" aria-label={t("environmentForm.user")} autoComplete="off" disabled={running}
+              placeholder={tr("environments.bulk.keepCurrent", "Keep current")} value={login} onChange={(e) => setLogin(e.target.value)} />
+          </label>
+          <label className={field}>
+            <span>{t("environmentForm.apiKey")}</span>
+            <input type="password" aria-label={t("environmentForm.apiKey")} autoComplete="new-password" disabled={running}
+              placeholder={tr("environments.bulk.keepCurrent", "Keep current")} value={secret} onChange={(e) => setSecret(e.target.value)} />
+          </label>
+        </div>
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" disabled={running || (!login.trim() && !secret)}>{tr("environments.bulk.updateCredentials", "Update credentials")}</Button>
+        </div>
+      </div>
+    </form>
+  </div>;
 }
 
 export default memo(EnvironmentsPage);
