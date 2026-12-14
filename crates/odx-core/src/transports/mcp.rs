@@ -21,7 +21,7 @@ use tokio::{
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 /// Revision negotiated by `initialize`; the server answers with it whatever the client requested.
 pub const LEGACY_PROTOCOL_VERSION: &str = "2025-06-18";
-const INSTRUCTIONS: &str = "Odx provides named Odoo environments. Start with envs. Writes follow each environment's mode and may await human approval; deletes always require approval. In meta, upstream_ms is the whole call as Odx handled it; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once.";
+const INSTRUCTIONS: &str = "Odx provides named Odoo environments. Start with envs. Writes follow each environment's mode and may await human approval; deletes always require approval. When performing multiple write operations in approval mode, use batch_write to queue them all at once (or call write/create/unlink/call with wait_approval=false), then wait for all pending approvals in one call with approval_status(ids=[...], wait_seconds=300). In meta, upstream_ms is the whole call as Odx handled it; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once.";
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
