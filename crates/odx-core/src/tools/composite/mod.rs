@@ -91,14 +91,14 @@ fn int_list(v: &Value) -> Vec<i64> {
 }
 
 /// read_group groupby: field or field:granularity.
-fn valid_groupby(spec: &str) -> bool {
+pub(crate) fn valid_groupby(spec: &str) -> bool {
     match spec.split_once(':') {
         None => is_identifier(spec, false),
         Some((f, g)) => is_identifier(f, false) && is_identifier(g, false),
     }
 }
 /// read_group fields: field, field:aggregate or name:aggregate(field).
-fn valid_aggregate(spec: &str) -> bool {
+pub(crate) fn valid_aggregate(spec: &str) -> bool {
     match spec.split_once(':') {
         None => is_identifier(spec, false),
         Some((name, agg)) => {
