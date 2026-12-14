@@ -85,3 +85,30 @@ it("selects cells, columns and rows instead of text and copies a cell as its val
 it("exports negative numbers as numbers and formula-like text as text", () => {
   expect(toCsv({ columns: ["amount", "note"], rows: [[-150.5, "-1+1"]] })).toBe("﻿amount,note\r\n-150.5,'-1+1");
 });
+
+it("runs plugin actions for the table's model with the ids of every row, or of the selected rows", () => {
+  const run = vi.fn<(ids: number[]) => void>();
+  const action = { key: "p:track", label: "Track", icon: "code" as const, model: "stock.picking", run };
+  render(<CellActions.Provider value={{ fields: () => undefined, recordActions: [action, { ...action, key: "p:other", label: "Other", model: "res.partner" }] }}>
+    <TableBlock table={{ ...rowsTable([{ id: 3, name: "A" }, { id: 5, name: "B" }]), model: "stock.picking" }} expanded={false} onToggle={() => undefined} />
+  </CellActions.Provider>);
+  expect(screen.queryByRole("button", { name: "Other" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Track" }));
+  expect(run).toHaveBeenLastCalledWith([3, 5]);
+  fireEvent.mouseDown(screen.getByText("B"));
+  fireEvent.click(screen.getByRole("button", { name: "Track" }));
+  expect(run).toHaveBeenLastCalledWith([5]);
+});
+
+it("formats amounts like the totals row, but not ids or references", async () => {
+  const writeText = clipboard();
+  show([{ id: 1234, partner_id: 5678, year: 2024, amount: 1290 }, { id: 1235, partner_id: 5679, year: 2025, amount: 320.5 }]);
+  const cells = [...document.querySelectorAll("tbody td:not(.term-row-head)")].map((td) => td.textContent);
+  // A column of whole numbers (counts, years) stays raw; one with decimals is an amount throughout.
+  expect(cells).toEqual(["1234", "5678", "2024", "1,290", "1235", "5679", "2025", "320.5"]);
+  expect(document.querySelector("tfoot")?.textContent).toContain("1,610.5");
+  // Copying keeps the raw value.
+  fireEvent.keyDown(document.querySelector(".term-scroll")!, { key: "End", ctrlKey: true });
+  fireEvent.keyDown(document.querySelector(".term-scroll")!, { key: "c" });
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("320.5"));
+});

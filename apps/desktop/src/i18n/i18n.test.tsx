@@ -16,6 +16,13 @@ it("uses English by default and preserves a saved language", () => {
   expect(resolveLanguage(null)).toBe("en");
 });
 
+it("follows the system language on first run without overriding a saved choice", () => {
+  expect(resolveLanguage(null, ["es-ES", "en"])).toBe("es");
+  expect(resolveLanguage(null, ["fr-FR", "es"])).toBe("es");
+  expect(resolveLanguage(null, ["fr-FR"])).toBe("en");
+  expect(resolveLanguage("en", ["es-ES"])).toBe("en");
+});
+
 it("keeps catalog keys and interpolation variables aligned", () => {
   const entries = (value: object, prefix = ""): [string, string[]][] => Object.entries(value).flatMap(([key, child]) =>
     typeof child === "string" ? [[prefix + key, (child.match(/{{[^}]+}}/g) ?? []).sort()]] : entries(child, `${prefix}${key}.`));

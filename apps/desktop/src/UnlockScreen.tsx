@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import icon from "../src-tauri/icons/icon.png";
 import { Icon } from "./Icon";
 import { useTranslation } from "react-i18next";
 import { formatAppError, type ErrorState } from "./appError";
@@ -43,7 +44,8 @@ export default function UnlockScreen({ status, busy, error, retry, submit, reset
   const strength = passwordStrength(password);
   const described = [creating && "unlock-password-help", capsLock && "unlock-caps", formError && "unlock-error"].filter(Boolean).join(" ") || undefined;
 
-  return <main className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-4 px-4 py-6 [background:radial-gradient(600px_300px_at_50%_0%,var(--accent-soft),transparent_70%),var(--bg)] [&_input::-webkit-caps-lock-indicator]:hidden [&_input::-webkit-caps-lock-indicator]:appearance-none [&_input::-webkit-caps-lock-indicator]:content-none">
+  return <main className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center gap-4 px-4 py-6 [background:radial-gradient(600px_360px_at_50%_45%,var(--accent-soft),transparent_70%),var(--bg)] [&_input::-webkit-caps-lock-indicator]:hidden [&_input::-webkit-caps-lock-indicator]:appearance-none [&_input::-webkit-caps-lock-indicator]:content-none">
+    <img src={icon} alt="" className="size-12" />
     {/* unlock-panel: a hook for the visual tests. */}
     <section className="unlock-panel grid gap-[18px] w-[min(360px,100%)] p-[22px] border border-line rounded-xl bg-surface shadow-pop" aria-busy={busy || (loading && !error)}>
       {loading ? <div className="grid justify-items-center gap-2.5 py-3" role="status">

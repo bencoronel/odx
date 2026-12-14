@@ -1,6 +1,6 @@
-import { renderHook, act } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
-import { useListWidth } from "./ListResizer";
+import { renderHook, act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ListResizer, useListWidth } from "./ListResizer";
 
 const key = "odx.test.listWidth";
 afterEach(() => localStorage.removeItem(key));
@@ -17,4 +17,11 @@ it("follows the window until the user picks a width", () => {
   act(() => result.current[1](360));
   act(() => setWindow(1280));
   expect(result.current[0]).toBe(360);
+});
+
+it("grows a detail panel when its handle moves left", () => {
+  const setWidth = vi.fn();
+  render(<ListResizer detail width={400} setWidth={setWidth} label="Resize" />);
+  fireEvent.keyDown(screen.getByRole("separator", { name: "Resize" }), { key: "ArrowLeft" });
+  expect(setWidth).toHaveBeenCalledWith(416);
 });

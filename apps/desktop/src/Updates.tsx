@@ -8,7 +8,7 @@ import { Icon } from "./Icon";
 import { formatAppError, normalizeAppError } from "./appError";
 import { ipc } from "./ipc";
 import { flushShellSessions } from "./shellFlush";
-import { Button, IconButton, PanelHeader, banner, panel, settingRow } from "./ui";
+import { Button, IconButton, PanelHeader, panel, settingRow, toast } from "./ui";
 
 type Found = { update: Update; installable: boolean; bundle: BundleType | null };
 
@@ -82,11 +82,11 @@ export function UpdateNotice() {
   }, []);
   // Dismissing hides this version only; a newer one shows again.
   if (!found || dismissed === found.update.version) return null;
-  return <div className="flex flex-none flex-col pb-2.5"><div className={banner({ tone: "info", page: true })} role="status">
+  return <div className={toast({ tone: "info" })} role="status">
     <Icon name="refresh" /><span className="grow">{t("updates.available", { version: found.update.version })}</span>
     <UpdateAction found={found} />
     <IconButton size="sm" aria-label={t("common.close")} onClick={() => setDismissed(found.update.version)}><Icon name="x" /></IconButton>
-  </div></div>;
+  </div>;
 }
 
 /** Settings panel: current version and a manual check. */

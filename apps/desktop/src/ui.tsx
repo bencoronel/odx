@@ -61,7 +61,7 @@ export function Segmented({ className, ...props }: ComponentProps<"div">) {
   return <div className={cx("inline-flex gap-0.5 p-0.5 border border-line rounded-md bg-surface-2", className)} {...props} />;
 }
 export function Segment({ className, type = "button", ...props }: ComponentProps<"button">) {
-  return <button type={type} className={cx("inline-flex items-center gap-1.5 h-[22px] px-2.5 rounded-sm text-fg-2 text-sm cursor-pointer enabled:hover:text-fg disabled:opacity-55 disabled:cursor-default aria-pressed:bg-surface aria-pressed:text-fg aria-pressed:shadow-[var(--shadow-sm),0_0_0_1px_var(--border)] [&_.icon]:size-[13px]", className)} {...props} />;
+  return <button type={type} className={cx("inline-flex items-center gap-1.5 h-[22px] px-2.5 rounded-sm text-fg-2 text-sm cursor-pointer enabled:hover:text-fg disabled:opacity-55 disabled:cursor-default aria-pressed:bg-accent-soft aria-pressed:text-accent-text aria-pressed:shadow-[0_0_0_1px_var(--accent)] [&_.icon]:size-[13px]", className)} {...props} />;
 }
 
 /** A label above its control; every direct <span> child gets the label's look. */
@@ -118,6 +118,10 @@ export function Banner({ tone, compact, page, className, ...props }: BannerStyle
   return <p className={cx(banner({ tone, compact, page }), className)} {...props} />;
 }
 
+/** A dismissible notice in the window's bottom-right stack (App renders the stack). */
+const toastIcons = { danger: "border-l-danger [&>.icon]:text-danger", ok: "border-l-ok [&>.icon]:text-ok", warn: "border-l-warn [&>.icon]:text-warn", info: "border-l-info [&>.icon]:text-info" };
+export const toast = ({ tone }: { tone: keyof typeof toastIcons }) => cx("pointer-events-auto flex items-center gap-2 w-[380px] max-w-full py-2 pr-2 pl-3 border border-line border-l-[3px] rounded-lg bg-surface text-fg-2 shadow-pop text-sm wrap-anywhere animate-[arrive_.25s_ease-out] [&>.icon]:flex-none", toastIcons[tone]);
+
 /** Cards. Popups inside (mode picker, warnings, header suggestions) need the card not to clip them. */
 export const panel = "border border-line rounded-lg bg-surface overflow-hidden has-[.mode-select,.title-warn,.header-input]:overflow-visible";
 export function PanelHeader({ className, ...props }: ComponentProps<"header">) {
@@ -149,7 +153,10 @@ export const listEmpty = "grid justify-items-center gap-1 px-4 py-7 text-fg-3 te
 export const listEmptyIcon = "grid place-items-center size-9 mb-1.5 rounded-[10px] bg-surface-2 text-fg-3 [&_.icon]:size-4";
 /** Hidden tooltips near the edge must not add a horizontal scrollbar. */
 export const detailPane = "detail-pane min-w-0 overflow-x-hidden overflow-y-auto";
-export const detail = "detail @container grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0 max-w-[760px] px-5 pt-4 pb-6 has-[.headers-table]:pb-[104px]";
+const detailBase = "detail @container grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0 px-5 pt-4 pb-6 has-[.headers-table]:pb-[104px]";
+export const detail = `${detailBase} max-w-[760px]`;
+/** A detail pane that uses the whole width (dashboards). */
+export const detailWide = detailBase;
 export const detailHeader = "detail-header flex flex-wrap items-center gap-x-3 gap-y-2 pb-1";
 
 export const filterBadge = "absolute -top-[5px] -right-[5px] grid place-items-center min-w-3.5 h-3.5 px-[3px] rounded-[7px] bg-accent text-accent-fg text-3xs font-semibold";
@@ -175,6 +182,7 @@ export const termMenuDetail = "min-w-0 truncate text-fg-3 font-sans text-xs";
 export const contextMenu = "fixed z-1000 grid min-w-[190px] p-[3px] border border-line-strong rounded-md bg-surface shadow-pop [&_button]:flex [&_button]:items-center [&_button]:justify-between [&_button]:gap-4 [&_button]:h-[26px] [&_button]:px-2 [&_button]:rounded-sm [&_button:not(.text-danger,:disabled)]:text-fg [&_button]:text-sm [&_button]:text-left [&_button]:cursor-pointer [&_button:hover:not(:disabled)]:bg-hover [&_button:focus-visible]:bg-hover [&_button:disabled:not(.text-danger)]:text-fg-3 [&_button:disabled]:cursor-default [&_kbd]:border-0 [&_kbd]:bg-transparent [&_kbd]:p-0 [&_kbd]:text-fg-3 [&_kbd]:text-xs [&_hr]:mx-1 [&_hr]:my-[3px] [&_hr]:border-line";
 export const moreMenu = "fixed z-120 grid min-w-[200px] p-[3px] border border-line-strong rounded-md bg-surface shadow-pop [&_button]:flex [&_button]:items-center [&_button]:gap-2 [&_button]:h-[30px] [&_button]:px-2 [&_button]:rounded-sm [&_button:not(.text-danger)]:text-fg-2 [&_button]:text-sm [&_button]:text-left [&_button]:cursor-pointer [&_button:is(:hover,:focus-visible)]:bg-hover [&_button:not(.text-danger):is(:hover,:focus-visible)]:text-fg [&_.icon]:size-3.5";
 
-export const appWindow = "h-dvh flex flex-col overflow-hidden rounded-[10px] bg-bg border border-line transition-[border-color] duration-150 [:root[data-window-focused]:not([data-window-filled])_&]:border-line-strong [:root[data-window-filled]_&]:rounded-none [:root[data-window-filled]_&]:border-transparent";
+// clip-path as well as the radius: WebKit drops a rounded overflow clip on animated layers such as a theme's background.
+export const appWindow = "relative isolate h-dvh flex flex-col overflow-hidden rounded-[10px] [clip-path:inset(0_round_10px)] bg-bg border border-line transition-[border-color] duration-150 [:root[data-window-focused]:not([data-window-filled])_&]:border-line-strong [:root[data-window-filled]_&]:rounded-none [:root[data-window-filled]_&]:[clip-path:none] [:root[data-window-filled]_&]:border-transparent";
 /** Sidebar and Settings navigation; the label <span> gets `flex-1 max-md:hidden` so narrow windows show icons only. */
 export const navItem = "flex items-center gap-[9px] w-full h-7 px-2 rounded-md text-fg-2 text-base text-left cursor-pointer enabled:hover:bg-hover enabled:hover:text-fg aria-[current=page]:bg-active aria-[current=page]:text-fg aria-[current=page]:font-medium aria-[current=page]:[&_.icon]:text-accent-text disabled:opacity-55 disabled:cursor-default max-md:relative max-md:justify-center max-md:p-0";

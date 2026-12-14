@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentsPage from "./EnvironmentsPage";
 import { ROOM_FOR_ACTIVITY } from "./EnvironmentActivity";
+import { forgetHealth } from "./HealthChip";
 import { ipc, type Environment, type ActivityEvent, type Pending } from "./ipc";
 import { envFixture, envNamed } from "./test/fixtures";
 import { execFileSync } from "node:child_process";
@@ -12,7 +13,7 @@ vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environment
 // Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
 const health = vi.hoisted(() => new Map<string, string>());
 vi.mock("./HealthChip", () => ({
-  HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
+  HealthChip: () => null, HealthDot: () => null, HealthProblem: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
   hasConnectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
 }));
 afterEach(() => {
@@ -58,6 +59,10 @@ function withProps(props: Props) {
   return <EnvironmentsPage refresh={vi.fn().mockResolvedValue(undefined)} envs={[env]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} {...props} />;
 }
 const dialog = () => screen.getByRole("alertdialog");
+function selectMultiple() {
+  fireEvent.click(screen.getByRole("button", { name: "List actions" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "List actions" })).getByRole("menuitem", { name: "Select multiple" }));
+}
 /** Clone and delete live in the "More actions" menu. */
 function menuAction(name: string) {
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -305,9 +310,22 @@ it("adds tag filters from the search with # and from the list, and removes them 
   expect(screen.getByRole("status").textContent).toContain("1 of 2 environments");
   fireEvent.keyDown(search, { key: "Backspace" });
   expect(within(list).getAllByRole("option")).toHaveLength(2);
-  fireEvent.click(within(within(list).getAllByRole("option")[0]).getByText("prod"));
-  expect(screen.getByRole("button", { name: "Remove filter prod" })).toBeTruthy();
-  expect(within(list).getAllByRole("option")).toHaveLength(1);
+  // A tag in a row selects the row; it does not filter.
+  fireEvent.click(within(within(list).getAllByRole("option")[1]).getByText("staging"));
+  expect(within(list).getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Remove filter staging" })).toBeNull();
+  expect(within(list).getAllByRole("option")).toHaveLength(2);
+});
+
+it("says when the filters hide the selected environment and clears them from there", () => {
+  const a: Environment = { ...env, id: "a", name: "Alpha" };
+  const b: Environment = { ...env, id: "b", name: "Beta" };
+  render(withProps({ envs: [a, b], focusId: "a" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Filter environments" }), { target: { value: "beta" } });
+  expect(screen.getByText("Alpha is hidden by the current filters.")).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" }).at(-1)!);
+  expect(screen.queryByText("Alpha is hidden by the current filters.")).toBeNull();
+  expect(screen.getAllByRole("option")).toHaveLength(2);
 });
 
 it("filters by tags and edits the selected environment's tags", async () => {
@@ -343,6 +361,24 @@ it("filters by tags and edits the selected environment's tags", async () => {
   await waitFor(() => expect(refresh).toHaveBeenCalled());
 });
 
+it("shows the row tags that fit whole and counts the rest", () => {
+  const saved = HTMLElement.prototype.getBoundingClientRect;
+  // Each tag is 30px wide with 3px gaps in a 70px box at x=100: two fit.
+  const inTags = (el: HTMLElement) => !!el.parentElement?.classList.contains("flex-wrap") && el.parentElement.parentElement?.tagName === "SPAN";
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const left = inTags(this) ? 100 + [...this.parentElement!.children].indexOf(this) * 33 : 100;
+    const width = inTags(this) ? 30 : this.classList.contains("flex-wrap") ? 70 : 0;
+    return { left, right: left + width, top: 0, bottom: 16, width, height: 16, x: left, y: 0, toJSON: () => ({}) } as DOMRect;
+  };
+  try {
+    render(withProps({ envs: [{ ...env, tags: ["a", "b", "c", "d"] }] }));
+    const more = within(screen.getByRole("option")).getByText("+2");
+    expect(more.getAttribute("data-tip")).toBe("c, d");
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = saved;
+  }
+});
+
 it("summarizes and clears filters, shows host and tags, and moves with arrow keys", () => {
   const envs: Environment[] = ["Gamma", "Alpha", "Beta"].map((name) => ({ ...env, id: name, name, url: `https://${name.toLowerCase()}.example.test`, tags: name === "Beta" ? ["a", "b", "c", "d"] : [] }));
   render(withProps({ envs }));
@@ -350,7 +386,7 @@ it("summarizes and clears filters, shows host and tags, and moves with arrow key
   const options = () => within(list).getAllByRole("option");
   expect(options().map((o) => o.querySelector("strong")!.textContent)).toEqual(["Alpha", "Beta", "Gamma"]);
   expect(options()[1].textContent).toContain("beta.example.test · fixture-db");
-  expect(options()[1].textContent).toContain("+1");
+  expect(options()[1].textContent).toContain("abcd");
   expect(options().map((o) => o.tabIndex)).toEqual([0, -1, -1]);
   options()[0].focus();
   fireEvent.keyDown(options()[0], { key: "ArrowDown" });
@@ -663,4 +699,111 @@ it("shows recent activity only when the details keep their full width and the co
     if (width) Object.defineProperty(HTMLElement.prototype, "clientWidth", width);
     globalThis.ResizeObserver = observer;
   }
+});
+
+it("toggles bulk selection mode when multiple environments exist and keeps single-select uncluttered", () => {
+  const { rerender } = render(withProps({ envs: [env] }));
+  fireEvent.click(screen.getByRole("button", { name: "List actions" }));
+  expect(screen.queryByRole("menuitem", { name: "Select multiple" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu", { name: "List actions" }), { key: "Escape" });
+
+  const a: Environment = { ...env, id: "a", name: "Alpha" };
+  const b: Environment = { ...env, id: "b", name: "Beta" };
+  const c: Environment = { ...env, id: "c", name: "Gamma" };
+  rerender(withProps({ envs: [a, b, c] }));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+
+  selectMultiple();
+  expect(screen.getByRole("button", { name: "Select all (3)" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+  expect(screen.getByRole("heading", { name: "Select environments" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Select all (3)" }));
+  expect(screen.getByRole("heading", { name: "3 environments selected" })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Clear" }).length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "3 environments selected" })).toBeNull();
+});
+
+it("selects multiple environments and applies bulk tags, proxy, and credentials", async () => {
+  const a: Environment = { ...env, id: "a", name: "Alpha", login: "alpha@test", tags: ["existing"] };
+  const b: Environment = { ...env, id: "b", name: "Beta", login: "beta@test", tags: ["existing", "legacy"] };
+  const c: Environment = { ...env, id: "c", name: "Gamma", login: "gamma@test", tags: [] };
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const updateEnvironment = vi.fn().mockResolvedValue(env);
+  vi.mocked(ipc.proxies).mockResolvedValue({ proxies: [office, vpn], default: "office" });
+  vi.mocked(ipc.setTags).mockClear();
+  vi.mocked(ipc.saveEnvironmentProxy).mockClear();
+  vi.mocked(forgetHealth).mockClear();
+  Object.assign(ipc, { updateEnvironment });
+
+  render(withProps({ envs: [a, b, c], refresh }));
+  selectMultiple();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Beta" }));
+  expect(screen.getByRole("heading", { name: "2 environments selected" })).toBeTruthy();
+
+  // Add tag across selected environments.
+  const tagInput = screen.getByRole("combobox", { name: "Add tag" });
+  fireEvent.change(tagInput, { target: { value: "critical" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  await waitFor(() => expect(ipc.setTags).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(ipc.setTags).mock.calls).toEqual([
+    ["a", ["existing", "critical"]],
+    ["b", ["existing", "legacy", "critical"]],
+  ]);
+  expect(forgetHealth).toHaveBeenCalledWith("a");
+  expect(forgetHealth).toHaveBeenCalledWith("b");
+  expect(refresh).toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("Updated 2 environments");
+
+  // Remove existing tag only from environments that have it.
+  vi.mocked(ipc.setTags).mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Remove tag legacy from selected" }));
+  await waitFor(() => expect(ipc.setTags).toHaveBeenCalledTimes(1));
+  expect(ipc.setTags).toHaveBeenCalledWith("b", ["existing"]);
+  expect(screen.getByRole("status").textContent).toContain("Updated 1 environment");
+
+  // Change proxy across selected environments.
+  const proxyCombo = await screen.findByRole("combobox", { name: "Environment proxy" });
+  fireEvent.click(proxyCombo);
+  fireEvent.mouseDown(screen.getByRole("option", { name: "VPN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply proxy" }));
+  await waitFor(() => expect(ipc.saveEnvironmentProxy).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(ipc.saveEnvironmentProxy).mock.calls).toEqual([
+    ["a", { mode: "profile", id: "vpn" }],
+    ["b", { mode: "profile", id: "vpn" }],
+  ]);
+
+  // Update credentials leaving User blank (preserves each env's login).
+  const secretInput = screen.getByLabelText("API key or password") as HTMLInputElement;
+  fireEvent.change(secretInput, { target: { value: "bulk-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
+  await waitFor(() => expect(updateEnvironment).toHaveBeenCalledTimes(2));
+  expect(updateEnvironment.mock.calls[0]).toEqual(["a", expect.objectContaining({ login: "alpha@test", secret: "bulk-secret" })]);
+  expect(updateEnvironment.mock.calls[1]).toEqual(["b", expect.objectContaining({ login: "beta@test", secret: "bulk-secret" })]);
+  expect(secretInput.value).toBe("");
+  vi.mocked(ipc.proxies).mockResolvedValue({ proxies: [], default: null });
+});
+
+it("asks before bulk-updating credentials of environments with pending requests", async () => {
+  const a: Environment = { ...env, id: "a", name: "Alpha" };
+  const b: Environment = { ...env, id: "b", name: "Beta" };
+  const updateEnvironment = vi.fn().mockResolvedValue(env);
+  Object.assign(ipc, { updateEnvironment });
+  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "b", environment_name: "Beta", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
+  render(withProps({ envs: [a, b], pending }));
+  selectMultiple();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Beta" }));
+  fireEvent.change(screen.getByLabelText("API key or password"), { target: { value: "bulk-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
+  const confirm = await screen.findByRole("alertdialog");
+  expect(confirm.textContent).toContain("There is 1 pending approval");
+  expect(updateEnvironment).not.toHaveBeenCalled();
+  fireEvent.click(within(confirm).getByRole("button", { name: "Save and revoke" }));
+  await waitFor(() => expect(updateEnvironment).toHaveBeenCalledTimes(2));
 });

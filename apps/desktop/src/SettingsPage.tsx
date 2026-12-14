@@ -17,17 +17,10 @@ import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { usePreventUnload, type Theme } from "./windowState";
 import { loadEnvironmentDefaults, saveEnvironmentDefaults, type EnvironmentDefaults, type FormDraft } from "./EnvironmentForm";
 import { SHELL_FONT, clampShellFont, readShellFont, writeShellFont } from "./prefs";
-import { Banner, Button, PanelHeader, Props, Segment, Segmented, panel, panelBody, settingRow } from "./ui";
+import { Banner, Button, PanelHeader, Props, panel, panelBody, settingRow } from "./ui";
+import { PluginsPanel, ThemePicker } from "./Extensions";
+import type { Plugin, Theme as SavedTheme } from "./ipc";
 
-
-function ThemeSelector({ theme, change }: { theme: Theme; change: (theme: Theme) => void }) {
-  const { t } = useTranslation();
-  return <Segmented role="group" aria-label={t("settingsPage.themeLabel")}>
-    <Segment aria-pressed={theme === "light"} onClick={() => change("light")}><Icon name="sun" />{t("settingsPage.light")}</Segment>
-    <Segment aria-pressed={theme === "dark"} onClick={() => change("dark")}><Icon name="moon" />{t("settingsPage.dark")}</Segment>
-    <Segment aria-pressed={theme === "system"} onClick={() => change("system")}><Icon name="monitor" />{t("settingsPage.system")}</Segment>
-  </Segmented>;
-}
 
 function TerminalFontRow() {
   const { t } = useTranslation();
@@ -49,14 +42,21 @@ function TerminalFontRow() {
   </div>;
 }
 
-function SettingsPage({ theme, setTheme, busy, pendingCount, onContextSaved, onHeadersSaved, onConfigureEnvironment, lock, changePassword }: {
+const noop = () => undefined;
+
+function SettingsPage({ theme, setTheme, savedThemes = null, plugins = null, reloadExtensions = noop, busy, pendingCount, onContextSaved, onHeadersSaved, onConfigureEnvironment, onEnvironmentSaved, lock, changePassword }: {
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  /** Saved themes and plugins; null until loaded. */
+  savedThemes?: SavedTheme[] | null;
+  plugins?: Plugin[] | null;
+  reloadExtensions?: () => void;
   busy: boolean;
   pendingCount: number;
   onContextSaved: () => Promise<void>;
   onHeadersSaved: () => Promise<void>;
   onConfigureEnvironment?: (draft: FormDraft) => void;
+  onEnvironmentSaved?: () => Promise<void> | void;
   lock: () => void;
   changePassword: (current: string, next: string) => Promise<void>;
 }) {
@@ -79,10 +79,10 @@ function SettingsPage({ theme, setTheme, busy, pendingCount, onContextSaved, onH
         <section className={panel}>
           <PanelHeader><h3>{t("settingsPage.appearance")}</h3></PanelHeader>
           <div className={settingRow}><strong>{t("settings.language.label")}</strong><LanguageSelect className="w-[260px] max-sm:w-full" /></div>
-          <div className={settingRow}><strong>{t("settingsPage.theme")}</strong><ThemeSelector theme={theme} change={setTheme} /></div>
           <TerminalFontRow />
+          <ThemePicker theme={theme} change={setTheme} saved={savedThemes} reload={reloadExtensions} />
         </section>
-        <TeamBundlePanel onConfigureEnvironment={onConfigureEnvironment} />
+        <TeamBundlePanel onConfigureEnvironment={onConfigureEnvironment} onEnvironmentSaved={onEnvironmentSaved} onExtensionsChanged={reloadExtensions} />
         <UpdatesPanel />
       </section>
       <section {...section("connection")}>
@@ -96,6 +96,10 @@ function SettingsPage({ theme, setTheme, busy, pendingCount, onContextSaved, onH
         {title("execution")}
         <LimitsPanel />
         <FixedLimits />
+      </section>
+      <section {...section("plugins")}>
+        {title("plugins")}
+        <PluginsPanel plugins={plugins} reload={reloadExtensions} />
       </section>
       <section {...section("security")}>
         {title("security")}
@@ -127,7 +131,7 @@ function EnvironmentDefaultsPanel() {
 
 const sections = [
   ["general", "settingsPage.general", "settings"], ["connection", "settingsPage.odooConnection", "plug"],
-  ["execution", "settingsPage.limitsTab", "activity"], ["security", "settingsPage.security", "shield"],
+  ["execution", "settingsPage.limitsTab", "activity"], ["plugins", "plugins.title", "code"], ["security", "settingsPage.security", "shield"],
 ] as const satisfies readonly (readonly [string, string, IconName])[];
 type SectionId = typeof sections[number][0];
 

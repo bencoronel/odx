@@ -385,6 +385,23 @@ it("reorders tabs by dragging them, within the pinned or unpinned group", async 
   expect(names()).toEqual(["B", "A"]);
 });
 
+it("lists recent commands with no sessions and reruns one in its environment", async () => {
+  vi.mocked(ipc.shellHistory).mockResolvedValue([
+    { at: "2026-01-01T00:00:00Z", environment: "B", command: "count res.partner" },
+    { at: "2026-01-02T00:00:00Z", environment: "gone", command: "whoami" },
+    { at: "2026-01-03T00:00:00Z", environment: "B", command: "count res.partner" },
+    { at: "2026-01-04T00:00:00Z", environment: "B", command: "res.partner.search_read([])" },
+    { at: "2026-01-05T00:00:00Z", environment: "B", command: "!!" },
+  ]);
+  render(<ShellPage envs={envs} />);
+  const list = await screen.findByRole("list", { name: "Recent commands" });
+  // Only environments that still exist, each command once, and no line that failed as an unknown command.
+  expect(within(list).getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(within(list).getByRole("button"));
+  await connectedTo("B");
+  await waitFor(() => expect(ipc.shell).toHaveBeenCalledWith(expect.objectContaining({ method: "search_count" })));
+});
+
 it("searches history backwards with Ctrl+R like bash", async () => {
   vi.mocked(ipc.shellHistory).mockResolvedValue([
     { at: "2026-01-01T00:00:00Z", command: "count res.partner" } as HistoryEntry,

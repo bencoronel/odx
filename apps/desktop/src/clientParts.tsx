@@ -4,6 +4,7 @@ import { Icon } from "./Icon";
 import { modeLabels, modeTone } from "./ModeSelect";
 import { StageBadge } from "./StageBadge";
 import CopyButton from "./CopyButton";
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { groupByHost } from "./hosts";
 import { Banner, Button, Chip, Segment, Segmented, StatusDot, button, cx, envAvatar, field } from "./ui";
@@ -32,7 +33,7 @@ export function Snippet({ text }: { text: string }) {
   </div>;
 }
 
-export function ScopeFields({ scope, change, envs }: { scope: Scope; change: (scope: Scope) => void; envs: Environment[] }) {
+export function ScopeFields({ scope, change, envs, openEnvironment }: { scope: Scope; change: (scope: Scope) => void; envs: Environment[]; openEnvironment?: (id: string) => void }) {
   const { t } = useTranslation();
   const { allEnvs, selected, caps } = scope;
   const writes = caps.includes("odoo:write-request");
@@ -75,6 +76,11 @@ export function ScopeFields({ scope, change, envs }: { scope: Scope; change: (sc
         })}
       </Segmented>
     </div>
-    {risky.length > 0 && <Banner tone="warn" compact role="status"><Icon name="alert" />{t("clients.unattended", { names: risky.map((env) => env.name).join(", ") })}</Banner>}
+    {risky.length > 0 && <Banner tone="warn" compact role="status"><Icon name="alert" /><span>{(() => {
+      // Split the sentence at {{names}} so each name can be a link to its environment.
+      const [before, after] = t("clients.unattended", { names: "\0" }).split("\0");
+      return <>{before}{risky.map((env, index) => <Fragment key={env.id}>{index > 0 && ", "}{openEnvironment
+        ? <button type="button" className="font-medium underline underline-offset-2 cursor-pointer hover:text-fg" onClick={() => openEnvironment(env.id)}>{env.name}</button> : env.name}</Fragment>)}{after}</>;
+    })()}</span></Banner>}
   </>;
 }

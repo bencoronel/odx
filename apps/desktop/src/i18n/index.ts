@@ -19,14 +19,15 @@ declare module "i18next" {
   }
 }
 
-export function resolveLanguage(stored: string | null): Language {
-  return languages.includes(stored as Language) ? stored as Language : "en";
+/** A stored choice wins; without one, the first supported system language (`es-ES` -> `es`), else English. */
+export function resolveLanguage(stored: string | null, system: readonly string[] = []): Language {
+  return [stored, ...system.map((tag) => tag.split("-")[0].toLowerCase())].find((tag): tag is Language => languages.includes(tag as Language)) ?? "en";
 }
 
 function initialLanguage(): Language {
   let stored: string | null = null;
   try { stored = localStorage.getItem(languageStorageKey); } catch { /* Storage can be unavailable. */ }
-  return resolveLanguage(stored);
+  return resolveLanguage(stored, typeof navigator === "undefined" ? [] : navigator.languages ?? []);
 }
 
 export const i18n = createInstance();

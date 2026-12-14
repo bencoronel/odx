@@ -129,6 +129,9 @@ it("locking from the sidebar drops pending work and navigation and shows the unl
     vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
   });
   fireEvent.click(screen.getByRole("button", { name: "Lock vault" }));
+  // Pending approvals would be revoked: locking asks first.
+  expect(ipc.lock).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Lock" }));
   await screen.findByRole("heading", { name: "Vault locked" });
   expect(ipc.lock).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("navigation", { name: "Main navigation" })).toBeNull();
@@ -140,7 +143,7 @@ it("moves between sections with Ctrl+1…6 keeping the service status", async ()
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByText(/MCP active/);
   const before = bar().textContent;
-  for (const [key, name] of [["4", "Views"], ["5", "MCP"], ["2", "Approvals"], ["7", "Settings"], ["6", "Activity"], ["1", "Environments"]]) {
+  for (const [key, name] of [["4", "Dashboards"], ["5", "MCP"], ["2", "Approvals"], ["7", "Settings"], ["6", "Activity"], ["1", "Environments"]]) {
     fireEvent.keyDown(window, { key, ctrlKey: true });
     await waitFor(() => expect(screen.getByRole("button", { name }).getAttribute("aria-current")).toBe("page"));
     expect(bar().textContent).toBe(before);
@@ -229,6 +232,20 @@ it("confirms an unlink approval and closes the dialog at once", async () => {
   expect((screen.getByRole("button", { name: "Processing…" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+
+it("asks before approving a write on a production environment", async () => {
+  vi.mocked(ipc.environments).mockResolvedValue([{ id: "e", name: "A", url: "https://a.test", database: "a", login: "u", protocol: "auto", context: {}, write_mode: "approval", write_until: null, has_secret: true, tags: [], stage: "pro" }]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
+  localStorage.setItem("odx.page", "approvals");
+  render(<App />);
+  vi.mocked(ipc.decide).mockResolvedValue(undefined);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(ipc.decide).not.toHaveBeenCalled();
+  expect(dialog.textContent).toContain("Production environment (PRO)");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Confirm send" }));
+  await waitFor(() => expect(ipc.decide).toHaveBeenCalledWith("p1", true));
+});
 
 it("rejects a selected batch after one confirmation, with a reason for the agent", async () => {
   const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });

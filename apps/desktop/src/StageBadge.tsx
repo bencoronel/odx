@@ -60,7 +60,7 @@ export function StagePicker({ value, disabled, onChange }: {
       disabled={disabled}
       aria-checked={value === option.value}
       aria-pressed={value === option.value}
-      className={option.value && value === option.value ? cx(tones[stageTone[option.value]], "text-tone!") : undefined}
+      className={option.value && value === option.value ? cx(tones[stageTone[option.value]], "text-tone! bg-tone-soft! shadow-[0_0_0_1px_var(--tone)]!") : undefined}
       onClick={() => onChange(option.value)}
     >{option.label}</Segment>)}
   </Segmented>;

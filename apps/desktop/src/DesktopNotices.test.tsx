@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { DesktopNoticeList } from "./DesktopNotices";
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); });
 
 it("shows nothing when tray and notifications work", () => {
   const { container } = render(<DesktopNoticeList status={{ tray: true, tray_error: null, notifications_error: null }} />);
@@ -15,4 +15,14 @@ it("warns visibly without a usable tray and when notifications are unavailable",
   expect(notices[0]).not.toContain("no StatusNotifierWatcher");
   expect(notices[1]).toContain("appear only in Approvals and the status bar");
   expect(notices[1]).not.toContain("no server");
+});
+
+it("hides a dismissed notice, also on the next launch", () => {
+  const status = { tray: false, tray_error: null, notifications_error: null };
+  render(<DesktopNoticeList status={status} />);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("status")).toBeNull();
+  cleanup();
+  render(<DesktopNoticeList status={status} />);
+  expect(screen.queryByRole("status")).toBeNull();
 });

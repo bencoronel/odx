@@ -100,7 +100,7 @@ export default function Select<T extends string>({
       onClick={() => open ? setOpen(false) : show()}
       onBlur={() => setOpen(false)}
       onKeyDown={onKeyDown}
-    >{options.find((option) => option.value === value)?.label ?? value}</button>
+    >{/* Its own box: text cut on a flex button would run under the chevron. */}<span className="min-w-0 truncate">{options.find((option) => option.value === value)?.label ?? value}</span></button>
     {open && placement && createPortal(
       <div ref={menu} id={listId} className="select-menu fixed z-120 overflow-auto p-[3px] border border-line-strong rounded-md bg-surface shadow-pop" role="listbox" aria-label={label} style={{ top: placement.top ?? "auto", bottom: placement.bottom ?? "auto", left: placement.left, width: placement.width, maxHeight: placement.maxHeight }}>
         {options.map((option, index) => <div

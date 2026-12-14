@@ -5,7 +5,7 @@ const KEYWORDS = new Set(["True", "False", "None", "true", "false", "null"]);
 const OPERATORS = new Set(["=", "!=", "<", ">", "<=", ">=", "in", "not in", "like", "ilike", "=like", "=ilike", "child_of", "parent_of", "&", "|", "!"]);
 
 /** Tokenize without losing spaces, strings, numbers, words or punctuation. */
-const PIECE = /(\s+)|('(?:\\.|[^'\\])*'?|"(?:\\.|[^"\\])*"?)|(-?\d+(?:\.\d+)?)|(\$[A-Za-z_]\w*|[A-Za-z_\\][\w.\\-]*|!(?:!|\d+)|-{1,2}[\w-]+)|([[\](){}:,])|(.)/g;
+const PIECE = /(\s+)|('(?:\\.|[^'\\])*'?|"(?:\\.|[^"\\])*"?)|(-?\d+(?:\.\d+)?)|(\$[A-Za-z_]\w*|\\\?|[A-Za-z_\\][\w.\\-]*|!(?:!|\d+)|-{1,2}[\w-]+)|([[\](){}:,])|(.)/g;
 
 /** Presentation only; commands.ts parses the command. `aliases` are valid first words. */
 export function highlight(line: string, aliases: readonly string[] = []): ReactNode[] {

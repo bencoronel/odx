@@ -327,3 +327,102 @@ it("creates a field rule from a write, with its effective context, and approves 
   fireEvent.click(screen.getAllByRole("option")[1], { detail: 1 });
   expect(screen.queryByRole("button", { name: "Create rule" })).toBeNull();
 });
+
+it("shows visible checkboxes, Select all/Clear toggle, and 1-click Approve all / Reject all when multiple requests are visible", () => {
+  const decideMany = vi.fn();
+  const pending = [
+    request("a", "write", [[1], { name: "A" }]),
+    request("b", "write", [[2], { name: "B" }]),
+    request("old", "write", [[3], { name: "C" }], {}, -1000),
+  ];
+  const view = page(pending, new Set(), vi.fn(), vi.fn(), decideMany);
+  const selectAll = () => screen.getByRole("checkbox", { name: /Select all|Clear/ }) as HTMLInputElement;
+  expect(selectAll().checked).toBe(false);
+  // Quick Approve all skips expired; Reject all includes all ready.
+  fireEvent.click(screen.getByRole("button", { name: "Approve all (2)" }));
+  expect(ids(decideMany.mock.calls)).toEqual(["a", "b"]);
+  expect(decideMany.mock.calls.at(-1)![1]).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Reject all (3)" }));
+  expect(ids(decideMany.mock.calls)).toEqual(["a", "b", "old"]);
+  expect(decideMany.mock.calls.at(-1)![1]).toBe(false);
+
+  // Row checkboxes pick items without needing Ctrl/Shift.
+  fireEvent.click(screen.getAllByRole("checkbox")[1]);
+  fireEvent.click(screen.getAllByRole("checkbox")[2]);
+  expect(screen.getByText("2 requests selected")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Approve (2)" }));
+  expect(ids(decideMany.mock.calls)).toEqual(["a", "b"]);
+
+  // Select all / Clear toggle.
+  fireEvent.click(selectAll());
+  expect(screen.queryByText(/requests selected/)).toBeNull();
+  fireEvent.click(selectAll());
+  expect(screen.getByText("3 requests selected")).toBeTruthy();
+  expect(selectAll().checked).toBe(true);
+  fireEvent.click(selectAll());
+  expect(screen.queryByText(/requests selected/)).toBeNull();
+
+  // Hidden when only 1 request is visible.
+  view.rerender(<Harness envs={[]} deciding={new Set()} decide={vi.fn()} decideMany={decideMany} openInShell={vi.fn()} pending={[pending[0]]} />);
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+it("shows compact field previews in BatchDetail and readable values + inline record IDs in ApprovalDetails", () => {
+  const pending = [
+    request("w1", "write", [[42, 43], { active: true, archived: false, parent_id: null, partner_id: [7, "Acme"], tags: ["vip", "eu"], note: "hello" }]),
+    request("c1", "create", [[{ name: "First" }, { name: "Second" }]]),
+  ];
+  page(pending);
+  // Single view shows inline record IDs and formatted values.
+  expect(screen.getByText("#42, #43")).toBeTruthy();
+  expect(screen.getByRole("rowheader", { name: "active" }).nextElementSibling!.textContent).toContain("Yes");
+  expect(screen.getByRole("rowheader", { name: "active" }).nextElementSibling!.textContent).toContain("true");
+  expect(screen.getByRole("rowheader", { name: "archived" }).nextElementSibling!.textContent).toContain("No");
+  expect(screen.getByRole("rowheader", { name: "archived" }).nextElementSibling!.textContent).toContain("unset");
+  expect(screen.getByRole("rowheader", { name: "parent_id" }).nextElementSibling!.textContent).toContain("unset");
+  expect(screen.getByRole("rowheader", { name: "parent_id" }).nextElementSibling!.textContent).toContain("null");
+  expect(screen.getByRole("rowheader", { name: "partner_id" }).nextElementSibling!.textContent).toContain("Acme");
+  expect(screen.getByRole("rowheader", { name: "partner_id" }).nextElementSibling!.textContent).toContain("#7");
+  expect(screen.getByRole("rowheader", { name: "tags" }).nextElementSibling!.textContent).toContain("vip");
+
+  // Select all to inspect BatchDetail change previews and expand >4 fields.
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+  expect(screen.getByText("Changes")).toBeTruthy();
+  expect(screen.getByText("Acme (#7)")).toBeTruthy();
+  const expand = screen.getByRole("button", { name: "+2" });
+  expect(expand.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(expand);
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("rowheader", { name: "note" }).nextElementSibling!.textContent).toBe("hello");
+});
+
+it("reads the target records once to show their names and current → new values", async () => {
+  const { ipc } = await import("./ipc");
+  const shell = vi.spyOn(ipc, "shell").mockResolvedValue({ data: [{ id: 7, display_name: "Ana López", name: "Ana", email: "a@x" }, { id: 8, display_name: "Bea", name: "Bea", email: "a@x" }], write: false, upstream_ms: 1, upstream_bytes: 1 });
+  page([request("names", "write", [[7, 8], { name: "Zoe", email: "z@x" }])]);
+  await vi.waitFor(() => expect(screen.getByText("Ana López")).toBeTruthy());
+  expect(shell).toHaveBeenCalledTimes(1);
+  expect(shell).toHaveBeenCalledWith(expect.objectContaining({ model: "res.partner", method: "read", args: [[7, 8], ["display_name", "name", "email"]], confirmed: false }));
+  const cells = (field: string) => [...screen.getByRole("rowheader", { name: field }).parentElement!.querySelectorAll("td")].map((td) => td.textContent);
+  expect(cells("name")).toEqual(["Varies", "Zoe"]);
+  expect(cells("email")).toEqual(["a@x", "z@x"]);
+  shell.mockRestore();
+});
+
+it("marks an unlink as destructive, with the records it deletes, and counts time down without the operation color", () => {
+  page([request("del", "unlink", [[3, 4]], {}, 90_000)]);
+  expect(screen.getByRole("note").textContent).toContain("Approving permanently deletes these 2 records");
+  expect(screen.getByRole("button", { name: "Approve" }).className).toContain("bg-danger");
+  const timers = screen.getAllByText("in 1 min");
+  expect(timers.length).toBe(2);
+  expect(timers[0].parentElement!.className).toContain("tone-warn");
+});
+
+it("collapses a decided row before removing it", async () => {
+  const pending = [request("a", "write", []), request("b", "write", [])];
+  const view = page(pending);
+  view.rerender(<Harness envs={[]} deciding={new Set()} decide={vi.fn()} decideMany={vi.fn()} openInShell={vi.fn()} pending={[pending[1]]} />);
+  expect(document.querySelectorAll("li[aria-hidden=true]")).toHaveLength(1);
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await vi.waitFor(() => expect(document.querySelectorAll("li[aria-hidden=true]")).toHaveLength(0));
+});

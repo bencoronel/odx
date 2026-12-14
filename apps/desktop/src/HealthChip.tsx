@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { protocolLabels } from "./EnvironmentForm";
-import { StatusDot } from "./ui";
+import { Banner, Button, StatusDot } from "./ui";
 
 type Entry = { report?: Health; error?: AppError; at: number; checking?: boolean };
 const FRESH_MS = 60_000;
@@ -92,12 +92,39 @@ function describe(entry: Entry | undefined, t: (key: HealthKey, options?: { stat
   return { report, checking, tone, title, label, detail, help };
 }
 
+/** Why the last check failed, empty when it did not. */
+function errorText(entry: Entry | undefined) {
+  const report = entry?.report;
+  if (report?.status === "ok") return "";
+  return report?.error_code
+    ? formatAppError({ code: report.error_code, params: report.error_params ?? undefined, detail: report.error ?? undefined })
+    : report?.error ?? (entry?.error ? formatAppError(entry.error) : "");
+}
+
 /** Compact environment health indicator. */
 export function HealthDot({ env }: { env: Environment }) {
   const { t } = useTranslation();
   const entry = useHealth(env, true);
   const { tone, title, label, detail } = describe(entry, t);
-  return <span className={`size-[7px] ml-auto flex-none rounded-full tone-${tone} ${tone === "neutral" ? "bg-line-strong" : "bg-tone"}${entry?.checking ? " pulse animate-pulse" : ""}`} data-tip={[title, [label !== title ? label : "", detail].filter(Boolean).join(" · ")].filter(Boolean).join("\n")} aria-label={t("health.connectionLabel", { title, label })} />;
+  return <span className={`size-[7px] ml-auto flex-none rounded-full tone-${tone} ${tone === "neutral" ? "bg-line-strong" : "bg-tone"}${entry?.checking ? " pulse animate-pulse" : ""}`} data-tip={[title, [label !== title ? label : "", detail].filter(Boolean).join(" · "), errorText(entry)].filter(Boolean).join("\n")} aria-label={t("health.connectionLabel", { title, label })} />;
+}
+
+/** The last check failed: what went wrong, a retry and where to fix it. Nothing otherwise. */
+export function HealthProblem({ env }: { env: Environment }) {
+  const { t } = useTranslation();
+  const entry = useHealth(env, false);
+  const { report, title, label, help } = describe(entry, t);
+  if (!entry || (report ? report.status === "ok" : !entry.error)) return null;
+  const error = errorText(entry);
+  return <Banner tone="danger" role="status"><Icon name="alert" />
+    <span className="grid gap-0.5 min-w-0 flex-1">
+      <strong>{label !== title ? `${title} · ${label}` : title}</strong>
+      {help && <span>{help}</span>}
+      {error && <span className="font-mono text-xs wrap-anywhere">{error}</span>}
+      <span className="text-fg-2">{t("health.reviewConnection")}</span>
+    </span>
+    <Button size="sm" className="flex-none" disabled={entry.checking} onClick={() => void checkHealth(env)}><Icon name="refresh" className={entry.checking ? "animate-spin" : undefined} />{t("health.retry")}</Button>
+  </Banner>;
 }
 
 export function HealthChip({ env }: { env: Environment }) {
@@ -105,9 +132,7 @@ export function HealthChip({ env }: { env: Environment }) {
   const entry = useHealth(env, true);
   const { report, tone, title, label, detail, help } = describe(entry, t);
   const checking = !!entry?.checking;
-  const error = report?.error_code
-    ? formatAppError({ code: report.error_code, params: report.error_params ?? undefined, detail: report.error ?? undefined })
-    : report?.error ?? (entry?.error ? formatAppError(entry.error) : "");
+  const error = errorText(entry);
   const when = entry?.at ? formatDateTime(new Date(entry.at), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 
   return <button type="button" className={`tone-${tone} relative inline-flex items-center gap-1.5 h-6 px-[9px] flex-none border border-tone/35 rounded-full bg-tone-soft text-tone text-xs font-medium whitespace-nowrap cursor-pointer enabled:hover:border-tone disabled:cursor-progress`} disabled={checking} aria-describedby={`health-tip-${env.id}`} aria-label={t("health.stateLabel", { title, label, detail: detail ? `, ${detail}` : "", retry: t("health.retry") })} onClick={() => void checkHealth(env)}>
@@ -119,7 +144,7 @@ export function HealthChip({ env }: { env: Environment }) {
       {(label !== title || detail) && <span className="font-mono text-fg">{[label !== title ? label : "", detail].filter(Boolean).join(" · ")}</span>}
       {report?.protocol && protocolLabels[report.protocol] && <span>{t(protocolLabels[report.protocol] as "environmentForm.protocols.auto")}</span>}
       {help && <span>{help}</span>}
-      {error && report?.status !== "ok" && <span className="font-mono text-fg-3 text-2xs wrap-anywhere">{error}</span>}
+      {error && <span className="font-mono text-fg-3 text-2xs wrap-anywhere">{error}</span>}
       {when && <span className="text-fg-3">{t("health.checkedAt", { time: when })}</span>}
     </span>
   </button>;

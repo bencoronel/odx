@@ -29,9 +29,11 @@ type Props = Omit<ComponentProps<"input">, "value" | "onChange" | "onBlur"> & {
   onChange: (value: string) => void;
   /** Receives a chosen suggestion instead of `onChange`. */
   onPick?: (value: string) => void;
+  /** A label shown beside each suggestion (and searched too), e.g. a field's name for its technical name. */
+  details?: Record<string, string>;
   onBlur: () => void;
 };
-export default function HeaderInput({ value, suggestions, disabledSuggestions = [], caseSensitive = false, showAll = false, dropdown = false, className, onChange, onPick, onBlur, ...props }: Props) {
+export default function HeaderInput({ value, suggestions, disabledSuggestions = [], caseSensitive = false, showAll = false, dropdown = false, className, onChange, onPick, onBlur, details, ...props }: Props) {
   const { t } = useTranslation();
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -42,7 +44,7 @@ export default function HeaderInput({ value, suggestions, disabledSuggestions = 
   const matches = browseAll
     ? suggestions
     : value.trim()
-      ? suggestions.filter((s) => s.toLowerCase().includes(value.toLowerCase()) && (caseSensitive ? s !== value : s.toLowerCase() !== value.toLowerCase()))
+      ? suggestions.filter((s) => (s.toLowerCase().includes(value.toLowerCase()) || !!details?.[s]?.toLowerCase().includes(value.toLowerCase())) && (caseSensitive ? s !== value : s.toLowerCase() !== value.toLowerCase()))
       : showAll ? suggestions : [];
   const disabled = (suggestion: string) => disabledSuggestions.includes(suggestion.toLowerCase());
   const selectable = matches.map((s, i) => disabled(s) ? -1 : i).filter((i) => i >= 0);
@@ -67,7 +69,7 @@ export default function HeaderInput({ value, suggestions, disabledSuggestions = 
           setActive(next);
         } else if (e.key === "Enter" && expanded && active >= 0 && active < matches.length) {
           e.preventDefault(); e.stopPropagation(); choose(matches[active]);
-        }
+        } else props.onKeyDown?.(e);
       }} />
     {hasDropdown && <button type="button" tabIndex={-1} aria-hidden="true"
       className="absolute right-1.5 top-1/2 -translate-y-1/2 h-5 px-1.5 inline-flex items-center gap-1 rounded bg-ok-soft text-ok text-2xs font-medium cursor-pointer hover:bg-hover transition-colors"
@@ -83,7 +85,7 @@ export default function HeaderInput({ value, suggestions, disabledSuggestions = 
       {matches.map((suggestion, index) => <li key={suggestion} id={`${id}-${index}`} role="option" aria-label={suggestion} aria-description={disabled(suggestion) ? t("headerInput.managedAutomatically") : undefined} aria-selected={index === active} aria-disabled={disabled(suggestion)} className="h-[26px] leading-[26px] aria-disabled:opacity-45 aria-disabled:cursor-default"
         onMouseEnter={() => { if (!disabled(suggestion)) setActive(index); }} onMouseDown={(e) => { e.preventDefault(); choose(suggestion); }}>
         <span className={cx(termMenuValue, "overflow-hidden text-ellipsis font-mono")}>{suggestion}</span>
-        {disabled(suggestion) && <span className={termMenuDetail}>{t("headerInput.managedAutomatically")}</span>}
+        {disabled(suggestion) ? <span className={termMenuDetail}>{t("headerInput.managedAutomatically")}</span> : details?.[suggestion] && <span className={termMenuDetail}>{details[suggestion]}</span>}
       </li>)}
     </ul>}
   </div>;

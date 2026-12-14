@@ -9,12 +9,13 @@ import { relativeTime, useNow } from "./time";
 import { usePreventUnload } from "./windowState";
 import { Banner, Button, PanelHeader, Segment, Segmented, StatusDot, banner, cx, panel, panelBody, settingRow } from "./ui";
 
-function McpLocalPage({ clients, services, envs, busy, update }: {
+function McpLocalPage({ clients, services, envs, busy, update, openEnvironment }: {
   clients: Client[];
   services: ServiceStatus | null;
   envs: Environment[];
   busy: boolean;
   update: (id: string, ...client: Parameters<SaveClient>) => Promise<void>;
+  openEnvironment?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const local = clients.find((client) => client.local_stdio);
@@ -27,7 +28,7 @@ function McpLocalPage({ clients, services, envs, busy, update }: {
     {!used && connect}
     {local && <Connections connections={services?.connections.filter((connection) => connection.client_id === local.id) ?? []} />}
     {/* Remount after each save so the form starts from the stored permissions. */}
-    {local && <Permissions key={[local.all_environments, ...local.environment_ids, ...local.capabilities].join()} local={local} envs={envs} busy={busy}
+    {local && <Permissions key={[local.all_environments, ...local.environment_ids, ...local.capabilities].join()} local={local} envs={envs} busy={busy} openEnvironment={openEnvironment}
       save={(ids, caps) => update(local.id, local.label, ids, caps)} />}
     {used && connect}
   </div></div>;
@@ -55,11 +56,11 @@ function Connections({ connections }: { connections: McpConnection[] }) {
     <PanelHeader><h3 id="mcp-connections-title">{t("mcpLocal.connections")}</h3></PanelHeader>
     {connections.map((connection) => <div key={connection.id} className={settingRow}>
       <div>
-        <strong className="truncate" title={connection.cwd ?? undefined}>{connection.cwd ?? t("mcpLocal.unknownAgent")}</strong>
-        <span className="mt-px text-fg-3 text-sm truncate" title={connection.command ?? undefined}>{[connection.command, connection.pid != null && `PID ${connection.pid}`,
+        <strong className="truncate" title={connection.command ?? undefined}>{connection.command ? agentLabel(connection.command) : t("mcpLocal.unknownAgent")}</strong>
+        <span className="mt-px text-fg-3 text-sm truncate" title={connection.cwd ?? undefined}>{[connection.cwd, connection.pid != null && `PID ${connection.pid}`,
           t("mcpLocal.calls", { count: connection.calls }), t("mcpLocal.since", { time: formatDateTime(new Date(connection.since), { hour: "2-digit", minute: "2-digit" }) })].filter(Boolean).join(" · ")}</span>
       </div>
-      <Button size="sm" disabled={closing.includes(connection.id)} data-tip={t("mcpLocal.disconnectHint")} onClick={() => {
+      <Button size="sm" variant="dangerGhost" disabled={closing.includes(connection.id)} data-tip={t("mcpLocal.disconnectHint")} onClick={() => {
         setClosing((ids) => [...ids, connection.id]);
         setError("");
         ipc.mcpDisconnect(connection.id).catch((reason) => {
@@ -72,10 +73,11 @@ function Connections({ connections }: { connections: McpConnection[] }) {
   </section>;
 }
 
-function Permissions({ local, envs, busy, save }: {
+function Permissions({ local, envs, busy, save, openEnvironment }: {
   local: Client;
   envs: Environment[];
   busy: boolean;
+  openEnvironment?: (id: string) => void;
   save: (environmentIds: string[] | null, capabilities: Client["capabilities"]) => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -100,7 +102,7 @@ function Permissions({ local, envs, busy, save }: {
     </PanelHeader>
     <fieldset className={cx(panelBody, "grid gap-2.5")} disabled={locked}>
       {envs.length === 0 && <Banner tone="warn" compact><Icon name="alert" />{t("clients.noEnvironmentsYet")}</Banner>}
-      <ScopeFields scope={scope} change={setScope} envs={envs} />
+      <ScopeFields scope={scope} change={setScope} envs={envs} openEnvironment={openEnvironment} />
       {changed && <p className="text-fg-3 text-sm">{t("mcpLocal.saveRevokes")}</p>}
       {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
     </fieldset>
@@ -112,6 +114,8 @@ function mcpLaunchCommand(services: ServiceStatus) {
   return [services.connector_command, ...services.connector_args].map(quote).join(" ");
 }
 const agents: Agent[] = ["claude", "codex"];
+/** "claude --resume" -> "Claude Code"; any other executable shows its own name. */
+const agentLabel = (command: string) => { const bin = command.trim().split(/\s+/)[0].split(/[\\/]/).pop()!.replace(/\.exe$/i, ""); return bin === "claude" || bin === "codex" ? targets[bin].label : bin; };
 const targets = {
   claude: { label: "Claude Code", text: (s: ServiceStatus) => `claude mcp add --transport stdio --scope user ${s.mcp_name} -- ${mcpLaunchCommand(s)}` },
   // Codex starts MCP servers with a reduced environment; the connector needs XDG_RUNTIME_DIR to find the app socket.

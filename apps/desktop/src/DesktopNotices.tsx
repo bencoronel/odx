@@ -4,22 +4,23 @@ import { listen } from "@tauri-apps/api/event";
 import { Icon } from "./Icon";
 import { UpdateNotice } from "./Updates";
 import { useTranslation } from "react-i18next";
-import { banner } from "./ui";
+import { IconButton, toast } from "./ui";
+import { readDismissedNotices, writeDismissedNotices } from "./prefs";
 
 import type { DesktopStatus } from "./bindings/DesktopStatus";
 export type { DesktopStatus };
 
-/** Report unavailable tray or notifications. */
+/** Report unavailable tray or notifications, once: a dismissed notice stays hidden on later launches. */
 export function DesktopNoticeList({ status }: { status: DesktopStatus | null }) {
   const { t } = useTranslation();
+  const [dismissed, setDismissed] = useState(readDismissedNotices);
   if (!status) return null;
-  const notices: string[] = [];
-  if (!status.tray) notices.push(t("desktop.trayUnavailable"));
-  if (status.notifications_error) notices.push(t("desktop.notificationsUnavailable"));
-  if (!notices.length) return null;
-  return <div className="flex flex-none flex-col pb-2.5">
-    {notices.map((text) => <div key={text} className={banner({ tone: "info", page: true })} role="status"><Icon name="alert" /><span className="grow">{text}</span></div>)}
-  </div>;
+  const notices: [string, string][] = [];
+  if (!status.tray) notices.push(["tray", t("desktop.trayUnavailable")]);
+  if (status.notifications_error) notices.push(["notifications", t("desktop.notificationsUnavailable")]);
+  const dismiss = (key: string) => { const next = [...dismissed, key]; writeDismissedNotices(next); setDismissed(next); };
+  return <>{notices.filter(([key]) => !dismissed.includes(key)).map(([key, text]) => <div key={key} className={toast({ tone: "info" })} role="status"><Icon name="alert" /><span className="grow">{text}</span>
+    <IconButton size="sm" aria-label={t("common.close")} onClick={() => dismiss(key)}><Icon name="x" /></IconButton></div>)}</>;
 }
 
 export default function DesktopNotices() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CommandError, parse, shellCommand, tokenize, type OdooCall } from "./commands";
+import { CommandError, odooEquivalent, parse, shellCommand, tokenize, type OdooCall } from "./commands";
 import { parseIds, parseLiteral } from "./literal";
 
 describe("literales", () => {
@@ -153,4 +153,19 @@ it("copies commands the Terminal parses back into the same call, without the con
     const { context: _context, ...kwargs } = item.kwargs as Record<string, unknown>;
     expect(parse(text)).toMatchObject({ kind: "call", call: { model: item.model, method: item.method, args: item.args, kwargs } });
   }
+});
+
+describe("Odoo method syntax", () => {
+  it("suggests the equivalent command", () => {
+    expect(odooEquivalent(`sale.order.search_read([('state','=','sale')], ['name', 'amount_total'])`)).toBe(`search sale.order -d [["state","=","sale"]] -f name,amount_total`);
+    expect(odooEquivalent(`sale.order.search_read([], ['name'])`)).toBe("search sale.order -f name");
+    expect(odooEquivalent(`res.partner.search_count([])`)).toBe("count res.partner");
+    expect(odooEquivalent(`res.partner.read([1, 2], ['name'])`)).toBe("read res.partner 1,2 -f name");
+    expect(odooEquivalent(`res.partner.name_search('ada')`)).toBe(`name res.partner "ada"`);
+    expect(odooEquivalent(`sale.order.read_group([], ['amount_total'], ['state'])`)).toBe("read_group sale.order state -f amount_total");
+    expect(odooEquivalent(`res.partner.search_read(fields=['name'])`)).toBe("search res.partner");
+    expect(odooEquivalent(`sale.order.action_confirm([7])`)).toBe("call sale.order action_confirm [[7]] {}");
+    expect(odooEquivalent("frobnicate x")).toBeNull();
+    expect(() => parse(`sale.order.search_read([], ['name'])`)).toThrow(/search sale\.order -f name/);
+  });
 });

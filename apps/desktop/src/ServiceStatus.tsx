@@ -1,9 +1,11 @@
 import type { Service, ServiceStatus as Services } from "./ipc";
-import { Icon } from "./Icon";
+import { Icon, isIconName } from "./Icon";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
 import { formatAppError } from "./appError";
-import { StatusDot, type Tone } from "./ui";
+import { StatusDot, cx, tones, type Tone } from "./ui";
+import { usePluginStatuses } from "./pluginHost";
+import type { Plugin } from "./ipc";
 
 /** Vault state from `vault_status`. */
 export type VaultState = "loading" | "absent" | "locked" | "unlocked" | string;
@@ -32,7 +34,7 @@ function ServiceItem({ label, service, unlocked, open, count, details = [] }: { 
 }
 
 /** Keep the status bar mounted across navigation. */
-export default function ServiceStatus({ vault, services, pending = 0, openWrites = 0, openWriteNames = [], openMcp, openApprovals, openOpenWrites }: {
+export default function ServiceStatus({ vault, services, pending = 0, openWrites = 0, openWriteNames = [], openMcp, openApprovals, openOpenWrites, plugins = [], openPlugin }: {
   vault: VaultState;
   services: Services | null;
   pending?: number;
@@ -42,18 +44,25 @@ export default function ServiceStatus({ vault, services, pending = 0, openWrites
   openMcp?: () => void;
   openApprovals?: () => void;
   openOpenWrites?: () => void;
+  /** Turned-on plugins: the ones that set a status (`odx.status`) show it, and a click opens them. */
+  plugins?: Plugin[];
+  openPlugin?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const unlocked = vault === "unlocked";
-  return <footer className="h-6 flex-[0_0_24px] flex items-center gap-0.5 px-1.5 bg-chrome border-t border-line text-fg-3 text-xs select-none" aria-label={t("service.statusLabel")}>
+  const statuses = usePluginStatuses();
+  // The wrapper's paint containment keeps a theme's zone CSS (which cannot select it) inside the bar.
+  return <div className="flex-[0_0_24px] [contain:paint]"><footer data-odx-zone="statusbar" className="h-6 flex items-center gap-0.5 px-1.5 [background:var(--statusbar-bg)] border-t border-line text-fg-3 text-xs select-none" aria-label={t("service.statusLabel")}>
     {unlocked && services && <ServiceItem label="MCP" service={services.mcp} unlocked={unlocked} open={openMcp}
       count={unlocked ? services.connections.length : undefined}
       details={services.connections.length ? services.connections.map((c) => t("service.connectionSince", { client: c.cwd ?? c.client_label ?? t("common.deletedClient"), time: formatDateTime(new Date(c.since), { hour: "2-digit", minute: "2-digit" }) })
         + (c.calls ? ` · ${t("mcpLocal.calls", { count: c.calls })}` : "")) : [t("service.noConnector")]} />}
+    {unlocked && plugins.filter((plugin) => statuses[plugin.id]).map((plugin) => <button key={plugin.id} className={cx(item, button, tones[statuses[plugin.id].tone], "text-tone")}
+      data-tip={plugin.name} onClick={() => openPlugin?.(plugin.id)}><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{statuses[plugin.id].text}</button>)}
     {unlocked ? <span className="ml-auto inline-flex items-center gap-1">
       {openWrites > 0 && <button className={`${item} ${button} text-warn`} data-tip={[t("service.openWritesTip"), ...openWriteNames].join("\n")} onClick={openOpenWrites}><Icon name="pencil" />{t("service.openWrites", { count: openWrites })}</button>}
       <button className={`${item} ${button} ${pending ? "text-warn" : "hover:text-fg"}`} onClick={openApprovals}><Icon name="check" />{pending ? t("service.pendingApprovals", { count: pending }) : t("service.noPendingApprovals")}</button>
     </span>
       : <span className={`${item} h-full`}>{t("service.unlockToAccess")}</span>}
-  </footer>;
+  </footer></div>;
 }

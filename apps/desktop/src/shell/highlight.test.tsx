@@ -27,5 +27,6 @@ describe("highlighting", () => {
     expect(classOf("frobnicate x", "frobnicate")).toBe("hl-err");
     expect(classOf("!!", "!!")).toBe("hl-cmd");
     expect(classOf("!12", "!12")).toBe("hl-cmd");
+    expect(classOf("\\?", "\\?")).toBe("hl-cmd");
   });
 });

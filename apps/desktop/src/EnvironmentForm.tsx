@@ -22,6 +22,11 @@ export function urlError(url: string): ErrorState | null {
   return { code: "validation.environment.url_invalid" };
 }
 
+/** Name used while the field is blank: the database, else the URL's host. */
+export function suggestedName(values: Pick<ConnectionValues, "url" | "database">) {
+  return values.database.trim() || (urlError(values.url) ? "" : new URL(values.url.trim()).host);
+}
+
 export function connectionComplete(values: ConnectionValues, secretRequired: boolean) {
   return !!(values.name.trim() && values.url.trim() && values.database.trim() && values.login.trim() && (!secretRequired || values.secret));
 }
@@ -55,19 +60,14 @@ function ConnectionFields({ idPrefix, values, change, autoFocus, databases, load
 }) {
   const { t } = useTranslation();
   const set = (key: keyof ConnectionValues) => (event: ChangeEvent<HTMLInputElement>) => change({ ...values, [key]: event.target.value });
-  // Suggest the host as a sensible default name if left blank when leaving the URL.
-  const suggestName = () => { if (!values.name.trim() && !urlError(values.url)) change({ ...values, name: new URL(values.url.trim()).host }); };
   const section = (title: string, body: ReactNode) => <section className={panel}>
     <PanelHeader><h3>{title}</h3></PanelHeader>
     <div className={cx(panelBody, "grid grid-cols-2 gap-x-3.5 gap-y-3 max-sm:grid-cols-1 pt-3.5 pb-3.5")}>{body}</div>
   </section>;
+  // Connection first: the name is proposed from it and used while left blank.
   return <>
-    {section(t("environmentForm.identityTitle"), <>
-      <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.name")}</span><input id={`${idPrefix}-name`} autoFocus={autoFocus} required maxLength={200} value={values.name} placeholder={t("environmentForm.namePlaceholder")} onChange={set("name")} /></label>
-      {children}
-    </>)}
     {section(t("environmentForm.connection"), <>
-      <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.odooUrl")}</span><input id={`${idPrefix}-url`} type="url" required value={values.url} placeholder="https://odoo.example.com" onChange={set("url")} onBlur={suggestName} /></label>
+      <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.odooUrl")}</span><input id={`${idPrefix}-url`} autoFocus={autoFocus} type="url" required value={values.url} placeholder="https://odoo.example.com" onChange={set("url")} /></label>
       <div className={cx(field, "col-span-2 max-sm:col-auto")}><span id={`${idPrefix}-database-label`}>{t("common.database")}</span>
         <span className="flex items-center gap-2">
           <span className="grow min-w-0"><HeaderInput id={`${idPrefix}-database`} aria-labelledby={`${idPrefix}-database-label`} required value={values.database} suggestions={databases ?? []} showAll dropdown caseSensitive
@@ -83,6 +83,10 @@ function ConnectionFields({ idPrefix, values, change, autoFocus, databases, load
       </div>
       <label className={field}><span>{t("environmentForm.user")}</span><input id={`${idPrefix}-login`} required autoComplete="off" value={values.login} onChange={set("login")} /></label>
       <label className={field}><span>{t("environmentForm.apiKey")}</span><input id={`${idPrefix}-secret`} type="password" required autoComplete="new-password" value={values.secret} onChange={set("secret")} /></label>
+    </>)}
+    {section(t("environmentForm.identityTitle"), <>
+      <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.name")}</span><input id={`${idPrefix}-name`} maxLength={200} value={values.name} placeholder={suggestedName(values) || t("environmentForm.namePlaceholder")} onChange={set("name")} /></label>
+      {children}
     </>)}
     <section className={panel}>
       <button type="button" className="w-full flex items-center justify-between gap-3 px-4 h-9 bg-transparent border-0 text-left cursor-pointer hover:bg-hover/60 transition-colors"
@@ -157,7 +161,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const latestUrl = useRef("");
   latestUrl.current = values.url.trim();
-  const draft = (): EnvironmentDraft => ({ name: values.name.trim(), url: values.url.trim(), database: values.database.trim(), login: values.login.trim(), secret: values.secret, protocol: values.protocol, context: {} });
+  const draft = (): EnvironmentDraft => ({ name: values.name.trim() || suggestedName(values), url: values.url.trim(), database: values.database.trim(), login: values.login.trim(), secret: values.secret, protocol: values.protocol, context: {} });
   const change = (next: ConnectionValues) => {
     setValues(next);
     setTest(null);
@@ -189,9 +193,8 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
     if (invalidUrl) { setError(invalidUrl); return; }
     setTesting(true);
     const asked = tested;
-    // The name is irrelevant to the connection, but the draft requires one.
     try {
-      const report = await ipc.checkDraft({ ...draft(), name: draft().name || "draft" }, proxyChoice(proxy));
+      const report = await ipc.checkDraft(draft(), proxyChoice(proxy));
       if (latestTested.current !== asked) return;
       setTest(report);
       if (report.status === "ok") loadDatabases();
@@ -240,7 +243,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
       <Button disabled={busy || testing || !canTest} onClick={() => void testConnection()} data-tip={canTest ? undefined : t("environmentForm.testNeeds")}>{testing ? <Icon name="refresh" className="animate-spin" /> : <Icon name="plug" />}{t("environmentForm.testConnection")}</Button>
       <span className="grow" />
       <Button disabled={busy} onClick={cancel}>{t("common.cancel")}</Button>
-      <Button type="submit" variant="primary" disabled={busy}>{busy ? t("common.saving") : t("environmentForm.createAction")}</Button>
+      <Button type="submit" variant="primary" disabled={busy || !canTest} data-tip={canTest ? undefined : t("environmentForm.createNeeds")}>{busy ? t("common.saving") : t("environmentForm.createAction")}</Button>
     </footer>
   </form>;
 }

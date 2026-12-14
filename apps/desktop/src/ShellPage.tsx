@@ -4,7 +4,9 @@ import { ipc, type AgentRequest, type Environment, type HistoryEntry, type Saved
 import { highlight } from "./shell/highlight";
 import { EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
-import { isIds, isM2o, saveTable, type ExportFormat, type Link, type Table } from "./table";
+import { isIds, isM2o, rowsTable, saveTable, type ExportFormat, type Link, type Table } from "./table";
+import type { PluginRecordAction } from "./pluginHost";
+import type { ToolResult } from "./PluginPage";
 import { CellActions, TableBlock } from "./TableBlock";
 import { CommandError, META, VERBS, expandAlias, needsOdoo, parse, searchCall, substitute, unfinished, type Command, type OdooCall } from "./shell/commands";
 import { completions, type Completion } from "./shell/complete";
@@ -38,12 +40,18 @@ type Menu = Completion & { index: number };
 
 const size = (bytes: number) => bytes < 1024 ? `${formatNumber(bytes)} B` : `${formatNumber(bytes / 1024, { maximumFractionDigits: 1 })} KB`;
 
-function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView }: {
+/** A plugin tool typed as a command: `name rest of line`. */
+export type PluginCommand = { name: string; description: string; run: (args: string, environment: { id: string; name: string } | null) => Promise<ToolResult> };
+
+function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView, recordActions, pluginCommands }: {
   /** `command` runs once connected to `connectTo`. */
   envs: Environment[]; connectTo?: string | null; command?: string | null; onConnectHandled?: () => void; visible?: boolean;
   /** Requests from MCP agents (terminal_run, show); each is answered through ipc.agentReply and then reported handled. */
   agentRequests?: AgentRequest[]; onAgentHandled?: (id: number) => void;
   onSaveAsView?: (draft: SavedViewDraft) => void;
+  /** Plugin actions under tables; each gets the tab's environment with the rows' ids. */
+  recordActions?: ShellRecordAction[];
+  pluginCommands?: PluginCommand[];
 }) {
   const { t } = useTranslation();
   const [tabs, setTabs] = useWindowState<ShellTab[]>("shell.tabs", () => [], (tabs) => tabs.map((tab) => ({
@@ -141,6 +149,15 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     setPicking({ left: rect?.left ?? 8, top: (rect?.bottom ?? 40) + 4 });
   };
   const openWith = (env: Environment) => { setPicking(null); add(env); };
+  // With no sessions, the latest commands reopen in their environment.
+  const [recent, setRecent] = useState<HistoryEntry[]>([]);
+  const idle = loaded && !tabs.length;
+  useEffect(() => { if (idle) void Promise.resolve(ipc.shellHistory()).then((history) => setRecent(history ?? [])).catch(() => undefined); }, [idle]);
+  const envOf = (name: string | null) => name ? envs.find((e) => e.name.toLowerCase() === name.toLowerCase()) : undefined;
+  // History keeps every line typed, unknown ones too; offer only lines that start with a command (as the highlighter judges).
+  // Not !! or !N: they expand against today's history, not the one they were typed in.
+  const known = (command: string) => { const head = command.trim().split(/\s+/)[0]; return META.includes(head) || VERBS.includes(head) || head in aliases; };
+  const replay = [...new Map([...recent].reverse().filter((entry) => envOf(entry.environment) && known(entry.command)).map((entry) => [`${entry.environment}\n${entry.command}`, entry])).values()].slice(0, 5);
   // A requested environment reuses a tab of that environment (the active one first), else opens one. The command
   // queues in that tab until it is connected. Waits for saved tabs, since a restore changes the active tab.
   useEffect(() => {
@@ -216,6 +233,8 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     const all = [...tabs];
     for (const request of agentRequests) {
       onAgentHandled?.(request.id);
+      // App runs plugin tools itself; none reach here.
+      if (request.kind === "plugintool") continue;
       if (request.kind === "show") {
         if (all.some((tab) => tab.id === request.terminal)) { setActiveId(request.terminal); void ipc.agentReply(request.id); }
         else void ipc.agentReply(request.id, undefined, `no terminal ${request.terminal}`);
@@ -339,8 +358,15 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     {loaded && !tabs.length && <div className={cx(empty, "shell-empty")}>
       <span className={emptyIcon()}><Icon name="terminal" /></span>
       <h2>{t("shell.noSessions")}</h2>
+      <p>{t("shell.emptyHint")}</p>
       {envs.length ? <Button variant="primary" aria-haspopup="menu" aria-expanded={!!picking} onClick={(event) => picking ? setPicking(null) : pick(event.currentTarget)}><Icon name="plus" />{t("shell.newSession")}</Button>
         : <p>{t("shell.noEnvironments")}</p>}
+      {replay.length > 0 && <ul className="flex flex-col gap-0.5 mt-2 w-full max-w-[560px] text-left" aria-label={t("shell.recentCommands")}>
+        {replay.map((entry) => <li key={`${entry.environment}\n${entry.command}`}><button type="button" className="flex items-center gap-2 w-full px-2 py-1 rounded-md cursor-pointer hover:bg-hover focus-visible:bg-hover" data-tip={t("shell.runRecent", { env: entry.environment })}
+          onClick={() => { const tab = add(envOf(entry.environment)!); tab.runs = [{ command: entry.command }]; }}>
+          <code className="flex-1 min-w-0 truncate font-mono text-xs">{highlight(entry.command, Object.keys(aliases))}</code><span className="flex-none text-fg-3 text-xs">{entry.environment}</span>
+        </button></li>)}
+      </ul>}
     </div>}
     {picking && <EnvironmentMenu envs={envs} at={picking} choose={openWith} close={closePicker} />}
     {tabMenu && (() => {
@@ -365,20 +391,24 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     {tabs.map((tab) => <div className="flex flex-1 min-h-0 min-w-0" key={tab.id} role="tabpanel" id={`shell-panel-${tab.id}`}
       aria-labelledby={`shell-tab-${tab.id}`} hidden={activeId !== tab.id}>
       <ShellSession tab={tab} envs={envs} active={visible && activeId === tab.id} onChange={refreshTabs} onPersist={persist} saveFailed={saveFailed} fontSize={fontSize} setFontSize={setFontSize}
-        aliases={aliases} setAliases={setAliases} onSaveAsView={onSaveAsView}
+        aliases={aliases} setAliases={setAliases} onSaveAsView={onSaveAsView} recordActions={recordActions} pluginCommands={pluginCommands}
         queued={tab.runs?.length ?? 0} />
     </div>)}
   </div>;
 }
 
 // `tab` keeps its identity while the session mutates it; the session re-renders from its own state.
-const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued }: {
+export type ShellRecordAction = PluginRecordAction;
+
+const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued, recordActions, pluginCommands }: {
   tab: ShellTab; envs: Environment[]; active: boolean; onChange: () => void; onPersist: () => void; saveFailed: boolean;
   /** How many commands wait in `tab.runs`; a change wakes the session to run them. */
   queued: number;
   fontSize: number; setFontSize: (size: number) => void;
   aliases: Record<string, string>; setAliases: (update: (aliases: Record<string, string>) => Record<string, string>) => void;
   onSaveAsView?: (draft: SavedViewDraft) => void;
+  recordActions?: ShellRecordAction[];
+  pluginCommands?: PluginCommand[];
 }) {
   const { t } = useTranslation();
   const mounted = useRef(true);
@@ -875,6 +905,21 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
       });
       void ipc.shellHistoryAdd(entry.command, entry.environment ?? undefined).catch(() => undefined);
     }
+    // A plugin's tool, unless the word is a built-in verb or an alias: it runs hidden and its answer prints here.
+    const head = line.trim().split(/\s+/)[0];
+    const pluginCommand = !VERBS.includes(head) && !Object.hasOwn(aliases, head) ? pluginCommands?.find((item) => item.name === head) : undefined;
+    if (pluginCommand) {
+      const env = tab.session.env;
+      const result = await pluginCommand.run(line.trim().slice(head.length).trim(), env ? { id: env.id, name: env.name } : null);
+      if (!mounted.current) return;
+      if (!result.ok) return text("error", result.error);
+      const value = result.value;
+      if (typeof value === "string") return text("text", value);
+      if (Array.isArray(value) && value.length && value.every((row) => row && typeof row === "object" && !Array.isArray(row))) {
+        return print({ kind: "table", expanded: false, table: rowsTable(value as Record<string, unknown>[]), footer: t("shell.row", { count: value.length }) });
+      }
+      return text("text", JSON.stringify(value, null, 2));
+    }
     let command: Command | null;
     const previous = tab.session.previous;
     let expanded: string;
@@ -1020,6 +1065,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     fields: (model: string) => (sess.env ? sess.fields[`${sess.env.id}:${model}`] : undefined),
     connected: !!sess.env,
     aliases,
+    plugins: pluginCommands,
   });
 
   // Shared with autocompletion: once loaded for a model, both use the same fields.
@@ -1185,7 +1231,9 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     const where = `${tabEnv?.name ?? tab.envName}${tabEnv ? ` (${tabEnv.database})` : ""}`;
     const title = [where, source?.text ?? table.model].filter(Boolean).join(" - ");
     // With the environment and session context, the window can repeat the read to add a column, and nothing more.
-    void ipc.openTableWindow({ table, footer, fields: table.model ? tableFields(table.model) : undefined, title, envId: tab.envId, context: tab.session.context }, title).catch(() => undefined);
+    // The window can only ask the main window to open these plugins on rows of this model.
+    const actions = recordActions?.filter((action) => action.model === table.model).map(({ plugin, action, label, icon, model }) => ({ plugin, action, label, icon, model }));
+    void ipc.openTableWindow({ table, footer, fields: table.model ? tableFields(table.model) : undefined, title, envId: tab.envId, context: tab.session.context, actions }, title).catch(() => undefined);
   } };
   const aliasNames = useMemo(() => Object.keys(aliases), [aliases]);
   const sessionActions = useMemo(() => ({
@@ -1218,8 +1266,9 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     insert: (command) => latest.current.insert(command),
     // The window gets the table with what describes it (field labels and types); it shares nothing else with the session.
     popOut: (table, footer) => latest.current.popOut(table, footer), aliases: aliasNames,
+    recordActions: recordActions?.map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView]);
+  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions]);
   const toggle = useCallback((id: number) => update((s) => ({
     ...s, entries: s.entries.map((e) => e.id === id && e.kind === "table" ? { ...e, expanded: !e.expanded } : e),
     // eslint-disable-next-line react-hooks/exhaustive-deps

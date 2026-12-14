@@ -9,15 +9,18 @@ import { ipc } from "./ipc";
 import { TooltipLayer } from "./TooltipLayer";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { storedTheme } from "./windowState";
+import { applyTheme, resolveTheme } from "./themes";
 import SearchField from "./SearchField";
-import { Icon } from "./Icon";
+import { Icon, isIconName } from "./Icon";
 import { useDismiss } from "./ContextMenu";
 import { MoreMenu } from "./Menu";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { IconButton, Segment, Segmented, appWindow, cx, empty, filterCount, filterOption, filterOptions, searchIcon, searchInput } from "./ui";
 
 /** `envId` and `context` let the window repeat its read to add a column; it can do nothing else with them. */
-type Payload = { table: Table; footer?: string; fields?: Field[]; title?: string; envId?: string; context?: Record<string, unknown> };
+type Payload = { table: Table; footer?: string; fields?: Field[]; title?: string; envId?: string; context?: Record<string, unknown>;
+  /** Plugin actions for the table's model: a click asks the main window to open the plugin on these rows. */
+  actions?: { plugin: string; action: string; label: string; icon: string; model: string }[] };
 // Taken once per window (the app hands each window its own table, once), outside React so StrictMode cannot ask twice.
 const taken = invoke<Payload | null>("table_window_take").catch(() => null);
 const copies = { TSV: toTsv, JSON: toJson, Markdown: toMarkdown };
@@ -36,11 +39,8 @@ export default function TableWindow() {
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   useLayoutEffect(() => {
     void taken.then((taken) => { setPayload(taken); setData(taken?.table ?? null); });
-    // Same theme as the main window's preference.
-    const stored = storedTheme();
-    const theme = stored !== "system" ? stored : window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
+    // Same theme as the main window: saved themes come from what it last applied.
+    applyTheme(resolveTheme(storedTheme(), null, !!window.matchMedia?.("(prefers-color-scheme: light)").matches));
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -83,7 +83,9 @@ export default function TableWindow() {
     } catch (reason) { say(formatAppError(normalizeAppError(reason) as ErrorState), true); }
   }
   const fetchable = !!data?.call && FETCHABLE.includes(data.call.method) && Array.isArray(data.call.kwargs.fields) && !!payload?.envId;
-  const cellActions = useMemo(() => ({ fields: () => payload?.fields }), [payload]);
+  const cellActions = useMemo(() => ({ fields: () => payload?.fields,
+    recordActions: payload?.actions?.map((item) => ({ key: `${item.plugin}:${item.action}`, label: item.label, icon: isIconName(item.icon) ? item.icon : "code" as const, model: item.model,
+      run: (ids: number[]) => void invoke("plugin_open", { id: item.plugin, action: item.action, model: item.model, ids, environmentId: payload.envId ?? null }).catch(() => undefined) })) }), [payload]);
   // The table element is kept while only the filter box changes, so typing does not re-run the table's render.
   const block = useMemo(() => table && data && payload ? <TableBlock table={table} expanded={expanded} onToggle={() => setExpanded(!expanded)} bare
     headerEnd={<ColumnPicker columns={data.columns} hidden={hidden} fields={fetchable ? payload.fields ?? [] : []}

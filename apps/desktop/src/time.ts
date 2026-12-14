@@ -5,7 +5,8 @@ import { formatDateTime, formatRelativeTime } from "./i18n/format";
 /** Run the countdown clock only while needed, and only while its page is on screen. */
 export function useNow(wanted: boolean, intervalMs = 1000): number {
   const [now, setNow] = useState(Date.now);
-  const active = wanted && usePageVisible();
+  const pageVisible = usePageVisible();
+  const active = wanted && pageVisible;
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());
@@ -27,9 +28,11 @@ export function formatRemaining(ms: number, units: { hour: string; minute: strin
 /** Relative time for recent events; date for older events. */
 export function relativeTime(iso: string, now = Date.now()): string {
   const elapsed = Math.max(0, (now - Date.parse(iso)) / 1000);
-  if (elapsed < 60) return formatRelativeTime(-Math.round(elapsed), "second");
-  if (elapsed < 3600) return formatRelativeTime(-Math.round(elapsed / 60), "minute");
-  if (elapsed < 86400) return formatRelativeTime(-Math.round(elapsed / 3600), "hour");
-  if (elapsed < 30 * 86400) return formatRelativeTime(-Math.round(elapsed / 86400), "day");
+  // Pick the unit by the rounded value, so 59.5 minutes reads "1 hour ago", never "60 minutes ago".
+  const seconds = Math.round(elapsed), minutes = Math.round(elapsed / 60), hours = Math.round(elapsed / 3600), days = Math.round(elapsed / 86400);
+  if (seconds < 60) return formatRelativeTime(-seconds, "second");
+  if (minutes < 60) return formatRelativeTime(-minutes, "minute");
+  if (hours < 24) return formatRelativeTime(-hours, "hour");
+  if (days < 30) return formatRelativeTime(-days, "day");
   return formatDateTime(new Date(iso), { day: "2-digit", month: "2-digit", year: "numeric" });
 }

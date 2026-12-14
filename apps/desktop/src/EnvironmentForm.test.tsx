@@ -6,7 +6,7 @@ import { ipc, type Health } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
 vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn() }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
+vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, HealthProblem: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); localStorage.removeItem("odx.collapsed.connection"); });
 
 it("creates with automatic detection without opening advanced options", async () => {
@@ -60,13 +60,15 @@ it("changes the protocol when editing the connection", async () => {
 it("loads databases on request, tests without a name, suggests the name and saves tags", async () => {
   const save = vi.fn().mockResolvedValue(undefined);
   render(<EnvironmentForm busy={false} tagSuggestions={["Cliente A"]} save={save} cancel={vi.fn()} />);
-  const name = screen.getByLabelText(/^Name/);
-  expect(document.activeElement).toBe(name);
   const url = screen.getByLabelText(/^Odoo URL/);
+  expect(document.activeElement).toBe(url);
+  const create = screen.getByRole("button", { name: "Create environment" }) as HTMLButtonElement;
+  expect(create.disabled).toBe(true);
   fireEvent.change(url, { target: { value: "https://odoo.example.test" } });
   fireEvent.blur(url);
-  // Leaving the URL suggests a name but sends nothing.
-  expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe("odoo.example.test");
+  // The URL proposes a name without typing it or sending anything.
+  expect(screen.getByLabelText<HTMLInputElement>(/^Name/).value).toBe("");
+  expect(screen.getByLabelText<HTMLInputElement>(/^Name/).placeholder).toBe("odoo.example.test");
   expect(ipc.databases).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Load databases from the server" }));
   await vi.waitFor(() => expect(ipc.databases).toHaveBeenCalledWith("https://odoo.example.test"));
@@ -76,16 +78,15 @@ it("loads databases on request, tests without a name, suggests the name and save
   expect((database as HTMLInputElement).value).toBe("staging");
   // Free text is still accepted.
   fireEvent.change(database, { target: { value: "other-db" } });
-  fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "" } });
+  expect(screen.getByLabelText<HTMLInputElement>(/^Name/).placeholder).toBe("other-db");
   for (const [label, value] of [[/^User/, "user"], [/^API key or password/, "fixture-secret"]] as const) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
   vi.mocked(ipc.checkDraft).mockResolvedValueOnce({ environment_id: "draft", status: "ok", server_version: "17.0", latency_ms: 42 } as Health);
   fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
   expect((await screen.findByRole("status")).textContent).toContain("Odoo 17.0 · 42 ms");
-  expect(ipc.checkDraft).toHaveBeenCalledWith(expect.objectContaining({ name: "draft", database: "other-db", secret: "fixture-secret" }), { mode: "inherit" });
-  // Without a name, Create lets the browser flag the missing field instead of staying disabled.
-  const create = screen.getByRole("button", { name: "Create environment" }) as HTMLButtonElement;
+  expect(ipc.checkDraft).toHaveBeenCalledWith(expect.objectContaining({ name: "other-db", database: "other-db", secret: "fixture-secret" }), { mode: "inherit" });
+  // Complete without a name: Create uses the proposed one unless one is typed.
   expect(create.disabled).toBe(false);
   fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Dev" } });
   fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));

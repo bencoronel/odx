@@ -211,6 +211,30 @@ export function expandAlias(line: string, aliases: Record<string, string>): stri
 }
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
+/** The Terminal command for Odoo method syntax (`sale.order.search_read([], ['name'])`); args it cannot read
+ * (keyword arguments, expressions) are left out. */
+export function odooEquivalent(line: string): string | null {
+  const m = /^([a-z_][a-z0-9_]*(?:\.[a-z0-9_]+)*)\.([a-z_][a-z0-9_]*)\(([\s\S]*)\)$/.exec(line);
+  if (!m) return null;
+  const [, model, method, inner] = m;
+  let args: unknown[] = [];
+  try { args = inner.trim() ? parseLiteral(`[${inner}]`) as unknown[] : []; } catch { args = []; }
+  const json = JSON.stringify;
+  const domain = Array.isArray(args[0]) && args[0].length ? ` -d ${json(args[0])}` : "";
+  const list = (value: unknown) => Array.isArray(value) && value.length && value.every((f) => typeof f === "string") ? value.join(",") : "";
+  const fields = (value: unknown) => list(value) ? ` -f ${list(value)}` : "";
+  const ids = Array.isArray(args[0]) && args[0].length && args[0].every(Number.isInteger) ? args[0].join(",") : typeof args[0] === "number" ? String(args[0]) : "";
+  switch (method) {
+    case "search_read": return `search ${model}${domain}${fields(args[1])}`;
+    case "search": return `search ${model}${domain}`;
+    case "search_count": return `count ${model}${domain}`;
+    case "read": return `read ${model}${ids ? ` ${ids}` : ""}${fields(args[1])}`;
+    case "name_search": return `name ${model}${typeof args[0] === "string" && args[0] ? ` ${json(args[0])}` : ""}`;
+    case "read_group": return `read_group ${model}${list(args[2]) ? ` ${list(args[2])}` : ""}${domain}${fields(args[1])}`;
+    default: return shellCommand({ model, method, args, kwargs: {} });
+  }
+}
+
 export function parse(line: string): Command | null {
   const tokens = tokenize(line.trim());
   if (!tokens.length) return null;
@@ -367,7 +391,9 @@ export function parse(line: string): Command | null {
       if (rest.length > 4) throw new CommandError(i18n.t("shell.errors.tooManyArguments"));
       return { kind: "call", display: "value", call: { model: m, method, args, kwargs: kwargs as Record<string, unknown> } };
     }
-    default:
-      throw new CommandError(i18n.t("shell.errors.unknownCommand", { command: head }));
+    default: {
+      const odoo = odooEquivalent(line.trim());
+      throw new CommandError(odoo ? i18n.t("shell.errors.odooSyntax", { command: odoo }) : i18n.t("shell.errors.unknownCommand", { command: head }));
+    }
   }
 }

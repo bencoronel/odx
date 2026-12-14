@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import CopyButton from "./CopyButton";
 import { highlight } from "./shell/highlight";
 import type { Field } from "./shell/complete";
@@ -25,7 +25,11 @@ export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolea
   /** Open the table in a window of its own. */
   popOut?: (table: Table, footer?: string) => void;
   /** Alias names, so commands in table cells highlight like typed ones. */
-  aliases?: string[] } | null>(null);
+  aliases?: string[];
+  /** Plugin actions for tables of their model; each gets the ids of the selected rows, or of every row. */
+  recordActions?: RecordAction[] } | null>(null);
+
+export type RecordAction = { key: string; label: string; icon: IconName; model: string; run: (ids: number[]) => void };
 
 /** `pos` ("row:column") and `active` support keyboard navigation; `pin` keeps the column visible when scrolling sideways. */
 /** How a value reads once its field is known: selection labels, datetimes in local time, booleans as marks.
@@ -57,10 +61,15 @@ function fieldNamed(fields: Field[] | undefined, name: string): Field | undefine
 /** `t` comes from the row: a translation hook per cell would subscribe tens of thousands of times. */
 type T = TFunction;
 /** `edges`: the selection's outline on this cell (inset shadows on the sides that border unselected cells). */
-function Cell({ t, value, column, model, row, pos, active, selected, edges, pin }: { t: T; value: unknown; column: string; model?: string; row: Record<string, unknown>; pos?: string; active?: boolean; selected?: boolean; edges?: string; pin?: boolean }) {
+function Cell({ t, value, column, model, row, pos, active, selected, edges, pin, fractional }: { t: T; value: unknown; column: string; model?: string; row: Record<string, unknown>; pos?: string; active?: boolean; selected?: boolean; edges?: string; pin?: boolean; fractional?: boolean }) {
   const actions = useContext(CellActions);
-  const typed = typedValue(value, model ? fieldNamed(actions?.fields(model), column) : undefined);
-  const text = typed?.text ?? cellText(value);
+  const field = model ? fieldNamed(actions?.fields(model), column) : undefined;
+  const typed = typedValue(value, field);
+  // Amounts read like the totals row; ids, counts, years and references stay as Odoo has them.
+  // Without field types, a column is an amount when any of its values has decimals.
+  const amountish = field ? field.type === "float" || field.type === "monetary" : fractional ?? !Number.isInteger(value);
+  const amount = !typed && typeof value === "number" && amountish && column !== "id" && !column.endsWith("_id") ? formatNumber(value, { maximumFractionDigits: 20 }) : null;
+  const text = typed?.text ?? amount ?? cellText(value);
   const dim = !typed && (value === false || value === null || value === undefined || (Array.isArray(value) && !value.length));
   const short = text.length > 80 ? `${text.slice(0, 80)}…` : text;
   const className = `${dim ? "dim" : ""} ${typeof value === "number" ? "num" : ""} ${typed?.className ?? ""} ${pin ? "pin" : ""}`;
@@ -79,7 +88,7 @@ function Cell({ t, value, column, model, row, pos, active, selected, edges, pin 
     <button type="button" className="cursor-pointer hover:underline hover:decoration-dotted [text-align:inherit]" tabIndex={-1} data-tip={t("shell.inspectValue")}
       onDoubleClick={() => inspect(`${model ? `${model} ` : ""}${row.id !== undefined ? `${cellText(row.id)} · ` : ""}${column}`, value)}>{short}</button>
   </td>;
-  return <td className={className} {...cell} data-tip={typed?.tip ?? (short !== text ? text : undefined)}>{short}</td>;
+  return <td className={className} {...cell} data-tip={typed?.tip ?? (short !== text || (amount !== null && amount !== String(value)) ? cellText(value) : undefined)}>{short}</td>;
 }
 
 /** Rows a table draws in the output before "show all". */
@@ -90,8 +99,8 @@ const CHUNK = 25;
 
 /** One body row. Memoized: moving the cursor or growing a selection re-renders the rows it touches, not every row. `selected` is
  * the selection's cells, only for rows it touches (or borders); `activeC` the cursor's column when it is in this row, else -1. */
-const TableRow = memo(function TableRow({ row, i, columns, model, pinned, code, aliases, endCell, activeC, selected, onRowHead }: {
-  row: unknown[]; i: number; columns: string[]; model?: string; pinned: boolean; code?: number[]; aliases?: string[]; endCell: boolean;
+const TableRow = memo(function TableRow({ row, i, columns, model, pinned, code, aliases, endCell, activeC, selected, onRowHead, fractional }: {
+  row: unknown[]; i: number; columns: string[]; model?: string; pinned: boolean; code?: number[]; aliases?: string[]; endCell: boolean; fractional: boolean[];
   activeC: number; selected: Set<string> | null; onRowHead: (r: number, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void;
 }) {
   const { t } = useTranslation();
@@ -105,8 +114,9 @@ const TableRow = memo(function TableRow({ row, i, columns, model, pinned, code, 
     return [!has(i - 1, c) && `inset 0 1px 0 ${line}`, !has(i, c + 1) && `inset -1px 0 0 ${line}`, !has(i + 1, c) && `inset 0 -1px 0 ${line}`, !has(i, c - 1) && `inset 1px 0 0 ${line}`]
       .filter(Boolean).join(", ") || undefined;
   };
-  return <tr>
-    <td className="term-row-head" data-selected={(!!selected && columns.every((_, c) => selected.has(`${i}:${c}`))) || undefined} onMouseDown={(event) => { if (event.button !== 0) return; event.preventDefault(); onRowHead(i, event); }}>{i + 1}</td>
+  // With an id column the row number repeats it: it only shows on hover, where the gutter selects the row.
+  return <tr className="group">
+    <td className="term-row-head" data-selected={(!!selected && columns.every((_, c) => selected.has(`${i}:${c}`))) || undefined} onMouseDown={(event) => { if (event.button !== 0) return; event.preventDefault(); onRowHead(i, event); }}>{columns.includes("id") ? <span className="opacity-0 group-hover:opacity-100">{i + 1}</span> : i + 1}</td>
     {row.map((v, j) => {
       const pos = `${i}:${j}`;
       const on = activeC === j;
@@ -116,7 +126,7 @@ const TableRow = memo(function TableRow({ row, i, columns, model, pinned, code, 
         ? <td key={j} data-cell={pos} data-active={on || undefined} data-selected={picked || undefined} style={edges ? { boxShadow: edges } : undefined}>{actions?.insert
           ? <button type="button" className="underline-offset-2 cursor-pointer hover:underline [text-align:inherit]" tabIndex={-1} data-tip={t("shell.editCommand")} onDoubleClick={() => actions.insert?.(String(v))}>{highlight(String(v), aliases)}</button>
           : highlight(String(v), aliases)}</td>
-        : <Cell key={j} t={t} value={v} column={columns[j]} model={model} row={values} pos={pos} active={on} selected={picked} edges={edges} pin={pinned && j === 0} />;
+        : <Cell key={j} t={t} value={v} column={columns[j]} model={model} row={values} pos={pos} active={on} selected={picked} edges={edges} pin={pinned && j === 0} fractional={fractional[j]} />;
     })}{endCell && <td className="term-header-end" />}</tr>;
 });
 
@@ -158,6 +168,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
     if (empty(x) || empty(y)) return Number(empty(x)) - Number(empty(y));
     return sort.desc ? compareCells(y, x) : compareCells(x, y);
   }), [table.rows, sort]);
+  const fractional = useMemo(() => table.columns.map((_, j) => table.rows.some((row) => typeof row[j] === "number" && !Number.isInteger(row[j]))), [table]);
   // The output draws the first rows until asked for all: a long session keeps a small page to scroll. Sorting, totals,
   // copying and exporting use every row; the table window (bare) draws them all.
   // shortcut: find-in-output only sees drawn rows; "show all" makes the rest searchable.
@@ -303,7 +314,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
             <Icon name={sort?.column === j && sort.desc ? "caretDown" : "caretUp"} className={sort?.column === j ? "on" : undefined} />
           </button>
         </th>)}{headerEnd && <th className="term-header-end">{headerEnd}</th>}</tr></thead>
-          <tbody>{shown.map((row, i) => <TableRow key={i} row={row} i={i} columns={table.columns} model={table.model} pinned={pinned} code={table.code} aliases={aliases} endCell={!!headerEnd}
+          <tbody>{shown.map((row, i) => <TableRow key={i} row={row} i={i} columns={table.columns} fractional={fractional} model={table.model} pinned={pinned} code={table.code} aliases={aliases} endCell={!!headerEnd}
             activeC={active?.r === i && (keyboard || single) ? active.c : -1}
             selected={selection && (selectedRows.has(i - 1) || selectedRows.has(i) || selectedRows.has(i + 1)) ? selection.cells : null} onRowHead={onRowHead} />)}</tbody>
           {totalsShown && <tfoot><tr><td className="term-row-head" aria-label={t("shell.total")}>Σ</td>{totalsShown.map((total, j) => <td key={j} className={[pinned && j === 0 && "pin", total && "num"].filter(Boolean).join(" ") || undefined}>
@@ -317,11 +328,23 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
       <span className="inline-flex flex-none items-center gap-1.5 select-none">
         <button type="button" className="term-copy" aria-label={t(expanded ? "shell.collapseTable" : "shell.expandTable")} data-tip={t(expanded ? "shell.collapseTable" : "shell.expandTable")}
           aria-pressed={expanded} onClick={onToggle}><Icon name={expanded ? "table" : "rows"} /></button>
+        {table.model && <RecordActionButtons model={table.model} ids={() => {
+          const at = table.columns.indexOf("id");
+          const picked = selectedRows.size ? [...selectedRows].sort((a, b) => a - b).map((r) => rows[r]).filter(Boolean) : rows;
+          return at < 0 ? [] : picked.map((row) => row[at]).filter((id): id is number => Number.isInteger(id));
+        }} hasIds={table.columns.includes("id")} />}
         {actions?.popOut && <button type="button" className="term-copy" aria-label={t("shell.openInWindow")} data-tip={t("shell.openInWindow")} onClick={() => actions.popOut?.(table, footer)}><Icon name="external" /></button>}
         <CopyTable table={{ ...table, rows }} />
       </span>
     </div>}
   </div>;
+}
+
+function RecordActionButtons({ model, ids, hasIds }: { model: string; ids: () => number[]; hasIds: boolean }) {
+  const actions = useContext(CellActions);
+  const mine = hasIds ? actions?.recordActions?.filter((action) => action.model === model) ?? [] : [];
+  return <>{mine.map((action) => <button key={action.key} type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
+    data-tip={action.label} onClick={() => { const list = ids(); if (list.length) action.run(list); }}><Icon name={action.icon} />{action.label}</button>)}</>;
 }
 
 const menuItem = "h-6 px-2 rounded-sm text-fg font-sans text-xs text-left cursor-pointer hover:bg-accent-soft focus-visible:bg-accent-soft";

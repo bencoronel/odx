@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import CommandPalette from "./CommandPalette";
-import type { Environment } from "./ipc";
+import type { Dashboard, Environment } from "./ipc";
 import { envFixture } from "./test/fixtures";
 
 afterEach(cleanup);
@@ -10,8 +10,21 @@ const envs = [
   envFixture({ id: "p", name: "Production", url: "https://erp.example.test", database: "prod", login: "fixture", protocol: "json2", tags: ["customer"] }),
   envFixture({ id: "s", name: "Staging", url: "https://staging.test", database: "stage", login: "fixture", protocol: "json2", write_mode: "approval" }),
 ];
+const sampleDashboards: Dashboard[] = [
+  {
+    id: "dash-ops",
+    name: "Acme Operations",
+    description: "Daily invoice monitoring",
+    tags: ["acme", "finance"],
+    pages: [],
+    params: [],
+    widgets: [],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
 
-function Harness(props: { setPage: () => void; showEnvironment: () => void; openShell: (env: Environment) => void; lock: () => void }) {
+function Harness(props: { setPage: () => void; showEnvironment: () => void; openShell: (env: Environment) => void; lock: () => void; dashboards?: Dashboard[]; onOpenDashboard?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   return <CommandPalette open={open} setOpen={setOpen} envs={envs} {...props} />;
 }
@@ -66,5 +79,18 @@ it("leaves Ctrl+K alone while a confirmation dialog is open and ignores other mo
   cleanup();
   render(<Harness setPage={vi.fn()} showEnvironment={vi.fn()} openShell={vi.fn()} lock={vi.fn()} />);
   fireEvent.keyDown(window, { key: "K", ctrlKey: true, shiftKey: true });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("lists dashboards, filters them by name or tag, and navigates on selection", () => {
+  const onOpenDashboard = vi.fn();
+  render(<Harness setPage={vi.fn()} showEnvironment={vi.fn()} openShell={vi.fn()} lock={vi.fn()} dashboards={sampleDashboards} onOpenDashboard={onOpenDashboard} />);
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  expect(screen.getByRole("option", { name: "Acme Operations" })).toBeTruthy();
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "finance" } });
+  expect(screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"))).toEqual(["Acme Operations"]);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onOpenDashboard).toHaveBeenCalledWith("dash-ops");
   expect(screen.queryByRole("dialog")).toBeNull();
 });

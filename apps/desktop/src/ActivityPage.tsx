@@ -1,11 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ListResizer, useListWidth } from "./ListResizer";
 import CopyButton from "./CopyButton";
 import { jsonNodes, jsonTextNodes } from "./json";
 import { rowsTable, saveTable, type ExportFormat } from "./table";
 import { ipc, type AuditDetails, type AuditPayload, type ActivityCursor, type ActivityEvent, type ActivityFilter, type ActivityPage as Page, type Environment, type Client, type Stage } from "./ipc";
 import { Icon } from "./Icon";
 import SearchField from "./SearchField";
-import { ListResizer, useListWidth } from "./ListResizer";
 import { STAGES, StageBadge, stageShortLabel } from "./StageBadge";
 import { MoreMenu } from "./Menu";
 import { useTranslation } from "react-i18next";
@@ -17,7 +17,7 @@ import { usePageVisible, useOnShow } from "./pageVisibility";
 import { useFillIn } from "./fillIn";
 import { useDismiss } from "./ContextMenu";
 import { modalOpen } from "./modal";
-import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, envListText, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, outcomes, split } from "./ui";
+import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, outcomes, split, tones } from "./ui";
 
 /** Ten core pages; past this, narrow the filters instead of growing an unvirtualized list. */
 const MAX_EVENTS = 1000;
@@ -38,6 +38,13 @@ export function replayCommand(event: ActivityEvent, request: AuditPayload | null
     return typeof call?.model === "string" && typeof call?.method === "string" ? shellCommand(call) : null;
   } catch { return null; }
 }
+
+/** Table columns shared by the header and every row: time, operation, environment, client, outcome. */
+// Narrow windows drop the client column (cells marked CLIENT_CELL) so the rest keeps readable widths.
+const COLUMNS = "grid grid-cols-[92px_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_112px] max-md:grid-cols-[72px_minmax(0,2fr)_minmax(0,1.2fr)_96px] gap-2.5";
+const CLIENT_CELL = "max-md:hidden";
+/** An icon beside the tone, so outcomes do not rely on color alone. */
+const OUTCOME_ICONS: Partial<Record<string, "check" | "x" | "alert" | "clock" | "spinner">> = { succeeded: "check", attempted: "spinner", pending: "clock", failed: "alert", uncertain: "alert", rejected: "x", denied: "x", expired: "clock" };
 
 const PAYLOAD_CODE = "code max-h-[420px] overflow-auto px-3 py-2.5 bg-surface-2 text-fg text-sm leading-[1.55] whitespace-pre-wrap wrap-anywhere border border-line";
 const CELL_LINK = "cursor-pointer underline decoration-dotted decoration-transparent underline-offset-3 hover:text-accent-text hover:decoration-current";
@@ -95,7 +102,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
         <p className="mt-px mb-0.5 flex flex-wrap items-center gap-1.5 text-fg-3 text-sm">
           {event.environment_name
             ? <button type="button" className={cx(CELL_LINK, "inline-flex items-center gap-1.5")} data-tip={t("activity.filterBy", { name: event.environment_name })} onClick={() => filterBy({ environment_id: event.environment_id })}><StageBadge stage={stage} compact /><span>{event.environment_name}</span></button>
-            : t("activity.deleted")}
+            : t(event.environment_id ? "activity.deleted" : "activity.plugin")}
           <span>·</span>
           {event.client_id
             ? <button type="button" className={CELL_LINK} data-tip={t("activity.filterBy", { name: event.client_label ?? t("activity.thisClient") })} onClick={() => filterBy({ client_id: event.client_id! }, event.client_label)}>{event.client_label ?? t("activity.revoked")}</button>
@@ -193,17 +200,13 @@ const ActivityRow = memo(function ActivityRow({ event, index, day, selected, sta
   const yesterday = sameDay(at, new Date(now - 86_400_000));
   return <>
     {day && <li role="presentation" className="sticky -top-1 z-1 block px-2 pt-2 pb-1 rounded-none bg-bg text-fg-3 text-xs font-semibold cursor-default">{today ? t("activity.today") : yesterday ? t("activity.yesterday") : formatDateTime(at, { day: "numeric", month: "short", year: at.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric" })}</li>}
-    <li role="option" data-index={index} aria-selected={selected} tabIndex={selected ? 0 : -1} className="activity-item" onClick={() => select(keyOf(event, index))}>
-      <code className={cx(method(methodTone(name, event.write)), methodColumn)} data-tip={name}><span>{name}</span></code>
-      <span className={envListText}>
-        <strong className="mono">{model}</strong>
-        <small className="flex items-center gap-1"><StageBadge stage={stage} compact /><span className="truncate">{event.environment_name ?? t("activity.deleted")} · {event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span></small>
-      </span>
-      <span className="inline-flex flex-none items-center gap-1.5 ml-auto text-fg-3 text-xs tabular-nums">
-        <StatusDot tone={outcome.tone} data-tip={outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label} />
-        {/* Today reads best as elapsed time; older days already have their header. */}
-        <time dateTime={event.at} data-tip={formatDateTime(at, { dateStyle: "medium", timeStyle: "medium" })}>{today ? relativeTime(event.at, now) : formatDateTime(at, { hour: "2-digit", minute: "2-digit" })}</time>
-      </span>
+    <li role="option" data-index={index} aria-selected={selected} tabIndex={selected ? 0 : -1} className={cx("activity-item", COLUMNS)} onClick={() => select(keyOf(event, index))}>
+      {/* Today reads best as elapsed time; older days already have their header. */}
+      <time className="truncate text-fg-3 text-xs tabular-nums" dateTime={event.at} data-tip={formatDateTime(at, { dateStyle: "medium", timeStyle: "medium" })}>{today ? relativeTime(event.at, now) : formatDateTime(at, { hour: "2-digit", minute: "2-digit" })}</time>
+      <span className="flex items-center gap-2 min-w-0"><code className={cx(method(methodTone(name, event.write)), methodColumn)} data-tip={name}><span>{name}</span></code><strong className="mono truncate font-medium text-fg">{model}</strong></span>
+      <span className="flex items-center gap-1 min-w-0 text-fg-2 text-sm"><StageBadge stage={stage} compact /><span className="truncate">{event.environment_name ?? t(event.environment_id ? "activity.deleted" : "activity.plugin")}</span></span>
+      <span className={cx(CLIENT_CELL, "truncate text-fg-2 text-sm")}>{event.client_id ? event.client_label ?? t("activity.revoked") : t("approvals.local")}</span>
+      <span className={cx(tones[outcome.tone], "flex items-center gap-1 min-w-0 text-tone text-xs font-medium")}>{OUTCOME_ICONS[event.outcome] ? <Icon name={OUTCOME_ICONS[event.outcome]!} /> : <StatusDot tone={outcome.tone} />}<span className="truncate">{outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label}</span></span>
     </li>
   </>;
 });
@@ -216,8 +219,8 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   /** Repeat a recorded read in the Terminal, connected to its environment. */
   openInShell?: (env: string, command: string) => void;
 }) {
+  const [detailWidth, setDetailWidth] = useListWidth("odx.activity.detailWidth");
   const { t } = useTranslation();
-  const [listWidth, setListWidth] = useListWidth("odx.activity.listWidth");
   const [filter, setFilter] = useState<Filter>(() => initialEnvironment ? { environment_id: initialEnvironment } : {});
   const [reload, setReload] = useState(0);
   const [q, setQ] = useState("");
@@ -371,9 +374,10 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
     <h2>{t("activity.emptyTitle")}</h2>
   </div>;
 
-  return <div className={split} style={{ "--list-w": `${listWidth}px` } as CSSProperties}>
+  // The list is a full-width table; the detail is a resizable side panel.
+  return <div className={cx(split, "max-md:grid-cols-[minmax(0,1fr)_minmax(0,40%)]! max-sm:grid-cols-1!")} style={{ "--list-w": `calc(100% - min(${detailWidth}px, 50%))` } as CSSProperties}>
     <aside className={listPane} aria-label={t("activity.listLabel")}>
-      <ListResizer width={listWidth} setWidth={setListWidth} label={t("activity.resizeList")} />
+      <ListResizer detail width={detailWidth} setWidth={setDetailWidth} label={t("activity.resizeDetail")} />
       <div className={listToolbar}>
         <div className="flex items-center gap-2">
           <SearchField className="grow min-w-0" inputRef={search} value={q} onChange={setQ} label={t("activity.searchLabel")} placeholder={chips.length ? "" : t("activity.searchPlaceholder")} shortcut
@@ -390,6 +394,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
         {error && <Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
         {exportNote && <Banner tone="ok" compact role="status"><Icon name="check" />{exportNote}</Banner>}
       </div>
+      <div className={cx(COLUMNS, "px-3 py-1.5 border-b border-line text-fg-3 text-xs font-semibold")} aria-hidden="true"><span>{t("activity.time")}</span><span>{t("activity.operation")}</span><span>{t("common.environment")}</span><span className={CLIENT_CELL}>{t("activity.client")}</span><span>{t("activity.outcome")}</span></div>
       {fresh > 0 && <button type="button" className="inline-flex items-center justify-center gap-1.5 mx-2 mt-1.5 px-2.5 py-1 border border-accent rounded-full bg-accent-soft text-accent-text text-xs cursor-pointer" onClick={() => { show(incoming!); if (list.current) list.current.scrollTop = 0; }}><Icon name="caretUp" />{t("activity.newEvents", { count: fresh })}</button>}
       <ul className={envList} role="listbox" aria-label={t("activity.listLabel")} ref={list}
         onScroll={(e) => { if (incoming && e.currentTarget.scrollTop <= 4) show(incoming); }}

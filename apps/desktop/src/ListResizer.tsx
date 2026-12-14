@@ -21,18 +21,19 @@ export function useListWidth(storageKey: string): [number, (width: number, persi
   }];
 }
 
-/** Drag, arrow keys or double-click (reset) to resize the list. */
-export function ListResizer({ width, setWidth, label }: { width: number; setWidth: (width: number, persist?: boolean) => void; label: string }) {
+/** Drag, arrow keys or double-click (reset) to resize the list. `detail`: `width` is the panel on the right of the handle, so it grows leftwards. */
+export function ListResizer({ width, setWidth, label, detail = false }: { width: number; setWidth: (width: number, persist?: boolean) => void; label: string; detail?: boolean }) {
+  const sign = detail ? -1 : 1;
   return <div className="absolute z-3 inset-y-0 -right-1 w-[7px] cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-[3px] after:w-px after:bg-transparent after:transition-colors after:duration-120 focus-visible:outline-none focus-visible:after:left-0.5 focus-visible:after:w-[3px] focus-visible:after:bg-accent max-sm:hidden" role="separator" aria-orientation="vertical" tabIndex={0}
     aria-label={label} aria-valuemin={LIST_WIDTH.min} aria-valuemax={LIST_WIDTH.max} aria-valuenow={width}
     onPointerDown={(e) => {
       e.preventDefault();
       const handle = e.currentTarget;
-      const start = e.clientX - width;
+      const start = e.clientX - sign * width;
       handle.setPointerCapture(e.pointerId);
       let last = width;
       // Save once on release, not on every pointer move.
-      const move = (event: PointerEvent) => { last = event.clientX - start; setWidth(last, false); };
+      const move = (event: PointerEvent) => { last = sign * (event.clientX - start); setWidth(last, false); };
       const stop = () => { setWidth(last); handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", stop); handle.removeEventListener("pointercancel", stop); };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", stop);
@@ -41,8 +42,8 @@ export function ListResizer({ width, setWidth, label }: { width: number; setWidt
     onDoubleClick={() => setWidth(fitted())}
     onKeyDown={(e) => {
       const step = e.shiftKey ? 64 : 16;
-      if (e.key === "ArrowLeft") setWidth(width - step);
-      else if (e.key === "ArrowRight") setWidth(width + step);
+      if (e.key === "ArrowLeft") setWidth(width - sign * step);
+      else if (e.key === "ArrowRight") setWidth(width + sign * step);
       else if (e.key === "Home") setWidth(LIST_WIDTH.min);
       else if (e.key === "End") setWidth(LIST_WIDTH.max);
       else return;

@@ -1,11 +1,13 @@
-import type { CSSProperties } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 
 export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "arrow" | "shield"
-  | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner";
+  | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner" | "calendar" | "tick";
 
 const paths: Record<IconName, string> = {
   server: "M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01",
   check: "M9 12l2 2 4-4 M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z",
+  // A plain check mark: "check" is a shield.
+  tick: "M5 12l5 5 9-10",
   clients: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87",
   activity: "M3 12h4l3-8 4 16 3-8h4",
   settings: "M4 6h9 M17 6h3 M4 12h3 M11 12h9 M4 18h11 M19 18h1 M15 4v4 M9 10v4 M17 16v4",
@@ -44,8 +46,23 @@ const paths: Record<IconName, string> = {
   spinner: "M12 3a9 9 0 1 0 9 9",
   pin: "M9 3h6 M10 3v6l-4 5h12l-4-5V3 M12 14v7",
   monitor: "M3 4h18v12H3z M8 20h8 M12 16v4",
+  calendar: "M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4",
 };
 
+/** A name from a plugin or another outside source that this set can draw. */
+export const isIconName = (name: string): name is IconName => Object.hasOwn(paths, name);
+
+// The applied theme's own drawings, by icon name (validated as path data by the core).
+let themed: Record<string, string> = {};
+const listeners = new Set<() => void>();
+export function setThemeIcons(icons: Record<string, string> | undefined) {
+  themed = icons ?? {};
+  for (const listener of listeners) listener();
+}
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+const themedIcons = () => themed;
+
 export function Icon({ name, className, style }: { name: IconName; className?: string; style?: CSSProperties }) {
-  return <svg className={className ? `icon ${className}` : "icon"} style={style} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+  const icons = useSyncExternalStore(subscribe, themedIcons);
+  return <svg className={className ? `icon ${className}` : "icon"} style={{ strokeWidth: "var(--icon-stroke, 1.75)", ...style }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name] ?? paths[name]} /></svg>;
 }

@@ -35,7 +35,7 @@ it("summarises connected agents and last use without token actions", () => {
   expect(screen.getByRole("status", { name: "Local MCP status" }).textContent).toBe("2 agents connected · 5 minutes ago");
   const rows = within(screen.getByRole("region", { name: "Open connections" })).getAllByRole("button", { name: "Disconnect" });
   expect(rows).toHaveLength(2);
-  expect(screen.getByText("~/fixture/project").nextElementSibling!.textContent).toMatch(/^claude --resume · PID 4242 · 3 calls · since /);
+  expect(within(screen.getByRole("region", { name: "Open connections" })).getByText("Claude Code").nextElementSibling!.textContent).toMatch(/^~\/fixture\/project · PID 4242 · 3 calls · since /);
   expect(screen.getByText("Unknown agent").nextElementSibling!.textContent).toMatch(/^0 calls · since /);
   expect(document.body.textContent).not.toContain("ODX_TOKEN");
   for (const name of ["Replace token", "Revoke", "New HTTP client"]) expect(screen.queryByRole("button", { name })).toBeNull();
@@ -154,6 +154,15 @@ it("warns where write requests run without approval, for the whole scope or per 
   fireEvent.click(screen.getByRole("radio", { name: "Selected only" }));
   expect(within(screen.getByRole("checkbox", { name: /^A/ }).closest("label")!).getByText("No approval")).toBeTruthy();
   expect(screen.queryByText(/in A\./)).toBeNull();
+});
+
+it("links each environment named in the no-approval warning to that environment", () => {
+  const openEnvironment = vi.fn();
+  const live = envs.map((env) => ({ ...env, write_mode: "permanent" as const }));
+  render(<Page clients={[{ ...profile, capabilities: ["odoo:read", "odoo:write-request"] }]} envs={live} openEnvironment={openEnvironment} />);
+  expect(screen.getByText(/without approval in/).textContent).toBe("Agents can create and update without approval in A, B.");
+  fireEvent.click(screen.getByRole("button", { name: "B" }));
+  expect(openEnvironment).toHaveBeenCalledWith("env-B");
 });
 
 it("adds Odx to an installed agent in one click and opens setup when a registration points elsewhere", async () => {
