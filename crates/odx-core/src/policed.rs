@@ -32,6 +32,8 @@ pub(crate) struct CallSpec<'a> {
     pub(crate) max_response: usize,
     /// May modify data: a method outside the read catalog, confirmed by the caller.
     pub(crate) write: bool,
+    /// The plugin the call is made for, named in the audit.
+    pub(crate) via: Option<&'a str>,
 }
 
 impl<'a> CallSpec<'a> {
@@ -74,6 +76,7 @@ impl<'a> CallSpec<'a> {
             call_context,
             max_response: crate::odoo::jsonrpc::MAX_RESPONSE,
             write: false,
+            via: None,
         }
     }
     /// Build the arguments from the session uid instead.
@@ -134,6 +137,7 @@ impl Core {
             call_context,
             max_response,
             write,
+            via,
         } = spec;
         let mut env = target.env.clone();
         kwargs.insert(
@@ -404,7 +408,8 @@ impl Core {
             policy::authorize(&env, policy::Effect::Write, now)?;
         }
         let env = self.resolve_protocol(env, target.session).await?;
-        let mut audit_details = AuditDetails::call(
+        let mut audit_details = AuditDetails::call_via(
+            via,
             &env,
             model,
             method,

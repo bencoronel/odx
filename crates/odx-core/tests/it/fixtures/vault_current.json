@@ -82,7 +82,7 @@
     }
   ],
   "rules": [],
-  "views": [],
+  "dashboards": [],
   "settings": {
     "global_concurrency": 16,
     "environment_concurrency": 4,

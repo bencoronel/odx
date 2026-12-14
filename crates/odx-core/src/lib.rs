@@ -8,9 +8,11 @@ pub mod audit;
 pub(crate) mod clients;
 pub(crate) mod config;
 pub mod context;
+pub(crate) mod dashboards;
 pub(crate) mod environments;
 pub mod error;
 pub(crate) mod execution;
+pub(crate) mod extensions;
 pub mod favicon;
 pub mod headers;
 pub(crate) mod limits;
@@ -34,8 +36,19 @@ pub use clients::{
     IssuedToken, McpConnectionInfo,
 };
 pub use config::{Environment, EnvironmentDraft, Protocol, Settings, Stage, WriteMode};
+pub use dashboards::{
+    ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
+    ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardRevision,
+    DashboardRunResult, DashboardWidget, FieldInfo, KpiAggregate, KpiFormat, KpiSparkline,
+    KpiValue, ModelInfo, ParamKind, ParamOption, PivotRow, TableColumn, WidgetAction,
+    WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
+};
 pub use environments::{EnvironmentView, HealthReport};
 pub use execution::{Core, SettingsView};
+pub use extensions::{
+    Plugin, PluginAction, PluginDraft, PluginFetch, PluginPermission, PluginPlacement, PluginTool,
+    Theme, ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft, decode_plugin_file,
+};
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};
 pub use policy::{Authorization, Rule, RuleDraft, RuleKind, RuleTrace, RuleView};

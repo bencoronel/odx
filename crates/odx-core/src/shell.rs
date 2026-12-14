@@ -260,6 +260,14 @@ impl Core {
         s.vault()?.shell_history_clear()
     }
     pub async fn shell_call(&self, call: ShellCall) -> Result<ShellResult, ToolError> {
+        self.shell_call_via(call, None).await
+    }
+    /// The Terminal's path for a call made on behalf of a plugin, which the audit names.
+    pub(crate) async fn shell_call_via(
+        &self,
+        call: ShellCall,
+        via: Option<&str>,
+    ) -> Result<ShellResult, ToolError> {
         if !crate::tools::args::valid_model(&call.model) {
             return Err(ToolError::invalid(format!("invalid model: {}", call.model)));
         }
@@ -340,6 +348,7 @@ impl Core {
                     call_context: &Value::Object(call_context),
                     max_response: crate::odoo::jsonrpc::MAX_RESPONSE,
                     write,
+                    via,
                 },
                 &mut Upstream::start(),
             )

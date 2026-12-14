@@ -61,6 +61,17 @@ pub enum DesktopRequest {
     },
     /// Notify the desktop UI that saved views changed (e.g. after `view_save`).
     ViewsChanged,
+    /// Themes or plugins changed (e.g. after `theme_save`).
+    ExtensionsChanged,
+    /// Switch the window to theme `id` (a builtin or a saved one).
+    ApplyTheme { id: String },
+    /// Run tool `tool` of turned-on plugin `plugin` in a hidden frame and reply with what its `odx.onTool` returns.
+    PluginTool {
+        plugin: String,
+        tool: String,
+        input: Value,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
 }
 
 /// A saved Terminal tab, as the app stores it (`ShellPage.tsx` `SavedSessions`); only what the tools need.
@@ -172,7 +183,7 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests);
     }
 
-    fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
+    pub(crate) fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
         self.desktop
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -189,7 +200,7 @@ impl Core {
             })
     }
 
-    async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
+    pub(crate) async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
         Ok(v.data()
@@ -637,12 +648,16 @@ impl Core {
         })
     }
 
-    pub(crate) async fn tool_view_save(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
+    pub(crate) async fn tool_view_save(
+        &self,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("view_save", arguments)?;
         let id = args.str_opt("id")?;
         let name = args.str("name")?;
         let model = crate::tools::args::model(&mut args)?;
-        let description = args.text("description")?.unwrap_or_default();
+        let description = args.text("description")?;
         let domain = args.array("domain")?.unwrap_or_default();
         let fields = match args.array("fields")? {
             Some(items) => {
@@ -659,34 +674,71 @@ impl Core {
         };
         let order = args.text("order")?.filter(|s| !s.trim().is_empty());
         let limit = args.int("limit", 50, 1, 500)? as u32;
-        // Preserve any existing schedule when updating an existing view by id.
-        let existing_schedule = if let Some(ref view_id) = id {
-            self.views()
+        // A view is a dashboard's table: updating one changes an existing dashboard.
+        let existing = match id.as_deref() {
+            Some(view_id) => self
+                .dashboard(view_id)
                 .await
-                .ok()
-                .and_then(|list| list.into_iter().find(|v| v.id == *view_id))
-                .and_then(|v| v.schedule)
+                .map_err(ToolError::from)?
+                .filter(|d| d.id == view_id),
+            None => None,
+        };
+        crate::tools::dashboards::require_overwrite_grant(client, existing.is_some())?;
+        let view = existing.as_ref().and_then(|d| d.as_saved_view());
+        // The table it changes may read environments this client is not granted: then only an
+        // unchanged query passes, as with dashboard_save.
+        if let Some(table) = existing.as_ref().and_then(|d| {
+            d.widgets
+                .iter()
+                .find(|w| matches!(w.spec, crate::dashboards::WidgetSpec::Table { .. }))
+        }) && table
+            .environment_ids
+            .iter()
+            .any(|e| !client.environment_ids.contains(e))
+            && !view.as_ref().is_some_and(|v| {
+                v.model == model
+                    && v.domain == Value::Array(domain.clone())
+                    && v.fields == fields
+                    && v.order == order
+                    && v.limit == limit
+            })
+        {
+            return Err(ToolError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "view {} reads an environment not granted to this client; its query cannot change",
+                    table.id
+                ),
+                Outcome::NotSent,
+            ));
+        }
+        // Omitted description and the schedule keep their saved values.
+        let description = description
+            .or_else(|| view.as_ref().map(|v| v.description.clone()))
+            .unwrap_or_default();
+        let existing_schedule =
+            view.and_then(|v| v.schedule)
                 .map(|s| crate::views::ViewScheduleDraft {
                     enabled: s.enabled,
                     environment_ids: s.environment_ids,
                     interval_minutes: s.interval_minutes,
                     alert_on: s.alert_on,
-                })
-        } else {
-            None
-        };
+                });
         let saved = self
-            .save_view(crate::views::SavedViewDraft {
-                id,
-                name,
-                description,
-                model,
-                domain: Value::Array(domain),
-                fields,
-                order,
-                limit,
-                schedule: existing_schedule,
-            })
+            .save_view_as(
+                crate::views::SavedViewDraft {
+                    id,
+                    name,
+                    description,
+                    model,
+                    domain: Value::Array(domain),
+                    fields,
+                    order,
+                    limit,
+                    schedule: existing_schedule,
+                },
+                Some("agent"),
+            )
             .await
             .map_err(ToolError::from)?;
         let _ = self.send_desktop(DesktopRequest::ViewsChanged);

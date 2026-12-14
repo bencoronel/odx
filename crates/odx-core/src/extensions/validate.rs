@@ -1,0 +1,578 @@
+//! Validation of theme and plugin drafts: limits, safe values and declared permissions.
+use super::*;
+
+/// The message says what to change; it names fields and limits, never secret values.
+/// Path data only: commands, numbers and separators, so an icon cannot carry markup.
+pub(super) fn clean_icons(icons: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
+    if icons.len() > MAX_THEME_ICONS {
+        return Err(invalid(format!(
+            "a theme redraws up to {MAX_THEME_ICONS} icons"
+        )));
+    }
+    icons
+        .into_iter()
+        .map(|(name, path)| {
+            let path = path.trim().to_owned();
+            if name.is_empty() || name.len() > 40 || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(invalid(format!("icon name {name}: letters and digits, up to 40")));
+            }
+            if path.is_empty()
+                || path.len() > MAX_ICON_PATH
+                || !path
+                    .chars()
+                    .all(|c| "MmLlHhVvCcSsQqTtAaZz0123456789.,eE+- \n\t".contains(c))
+            {
+                return Err(invalid(format!(
+                    "icon {name}: SVG path data (M, L, C, A, Z... and numbers) up to {MAX_ICON_PATH} characters, on a 24x24 grid"
+                )));
+            }
+            Ok((name, path))
+        })
+        .collect()
+}
+
+pub(super) fn clean_zone_css(zones: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for (zone, css) in zones {
+        if !THEME_ZONES.contains(&zone.as_str()) {
+            return Err(invalid(format!(
+                "unknown zone {zone}; use one of: {}",
+                THEME_ZONES.join(", ")
+            )));
+        }
+        if let Some(css) = clean_css(Some(&css), MAX_WIDGET_CSS)? {
+            out.insert(zone, css);
+        }
+    }
+    Ok(out)
+}
+
+/// Widget CSS, checked before the desktop scopes it to the cards (scopedCss.ts): no imports, no escapes that could
+/// hide a word, and pictures only as data:image URLs (the window's CSP blocks any other load as well).
+pub fn clean_css(css: Option<&str>, max: usize) -> Result<Option<String>> {
+    let Some(css) = css.map(str::trim).filter(|css| !css.is_empty()) else {
+        return Ok(None);
+    };
+    if css.len() > max {
+        return Err(invalid(format!("css is up to {max} bytes")));
+    }
+    let lower = css.to_ascii_lowercase();
+    for (bad, why) in [
+        ("\\", "no backslash escapes"),
+        ("<", "no < characters"),
+        ("@import", "no @import"),
+        ("expression(", "no expression()"),
+        ("javascript:", "no javascript:"),
+    ] {
+        if lower.contains(bad) {
+            return Err(invalid(format!("css: {why}")));
+        }
+    }
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("url(") {
+        rest = &rest[at + 4..];
+        let target = rest.trim_start().trim_start_matches(['"', '\'']);
+        if !target.starts_with("data:image/") {
+            return Err(invalid("css: url() only with data:image/ pictures"));
+        }
+    }
+    Ok(Some(css.to_owned()))
+}
+
+pub(super) fn invalid(message: impl Into<String>) -> OdxError {
+    OdxError::validation("validation.extension.invalid", message)
+}
+
+pub(super) fn clean_text(value: &str, what: &str, max: usize, required: bool) -> Result<String> {
+    let value = value.trim();
+    if (required && value.is_empty())
+        || value.chars().count() > max
+        || value.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err(invalid(format!(
+            "{what} must be {}up to {max} characters",
+            if required { "1 to " } else { "" }
+        )));
+    }
+    Ok(value.to_owned())
+}
+
+/// Every url() in `value` is a data:image/ URL, and no other string can name a resource
+/// (image-set() and src() only take strings, which are refused outside url()).
+pub(super) fn only_data_images(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' | b'\\' => return false,
+            _ if bytes[i..].starts_with(b"url(") => {
+                let after = i + 4;
+                let rest = lower[after..].trim_start();
+                let start = lower.len() - rest.len();
+                let (arg, end) = match rest.as_bytes().first() {
+                    Some(&quote @ (b'"' | b'\'')) => match rest[1..].find(quote as char) {
+                        Some(close) => (&rest[1..=close], start + close + 2),
+                        None => return false,
+                    },
+                    _ => match rest.find(')') {
+                        Some(close) => (&rest[..close], start + close),
+                        None => return false,
+                    },
+                };
+                if !arg.trim_start().starts_with("data:image/") {
+                    return false;
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+/// A single CSS value: it cannot end its declaration or load anything.
+pub(super) fn safe_token_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_TOKEN_VALUE
+        && !value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ';' | '{' | '}' | '<' | '>' | '\\' | '@' | '!'))
+        && !value.to_ascii_lowercase().contains("url(")
+}
+
+pub(super) fn clean_tokens(tokens: BTreeMap<String, String>) -> Result<BTreeMap<String, String>> {
+    tokens
+        .into_iter()
+        .map(|(name, value)| {
+            let name = name.trim().trim_start_matches("--").to_owned();
+            if !THEME_TOKENS.contains(&name.as_str()) {
+                return Err(invalid(format!(
+                    "unknown theme token {name}; use one of: {}",
+                    THEME_TOKENS.join(", ")
+                )));
+            }
+            let value = value.trim().to_owned();
+            if !safe_token_value(&value) {
+                return Err(invalid(format!(
+                    "token {name}: a plain CSS value up to {MAX_TOKEN_VALUE} characters, without ; {{ }} < > \\ @ ! or url()"
+                )));
+            }
+            Ok((name, value))
+        })
+        .collect()
+}
+
+pub(super) fn clean_keyword(value: Option<String>, what: &str) -> Result<Option<String>> {
+    let Some(value) = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if value.len() > 80
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '%' | ',' | '-'))
+    {
+        return Err(invalid(format!(
+            "background {what}: keywords, lengths and percentages only"
+        )));
+    }
+    Ok(Some(value))
+}
+
+pub(super) fn clean_background(background: ThemeBackground) -> Result<ThemeBackground> {
+    let image = background.image.trim().to_owned();
+    if image.is_empty() || image.len() > MAX_BACKGROUND_IMAGE || !only_data_images(&image) {
+        return Err(invalid(format!(
+            "background image: gradients and url(data:image/...) only, up to {MAX_BACKGROUND_IMAGE} characters"
+        )));
+    }
+    if !(0.0..=1.0).contains(&background.opacity) {
+        return Err(invalid("background opacity goes from 0 to 1"));
+    }
+    if background.blur > 40 || !(1..=600).contains(&background.duration) {
+        return Err(invalid(
+            "background blur goes up to 40 px and duration from 1 to 600 s",
+        ));
+    }
+    Ok(ThemeBackground {
+        image,
+        size: clean_keyword(background.size, "size")?,
+        position: clean_keyword(background.position, "position")?,
+        repeat: clean_keyword(background.repeat, "repeat")?,
+        ..background
+    })
+}
+
+/// The draft with every field checked and normalized.
+pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
+    if draft.html.trim().is_empty() || draft.html.len() > MAX_PLUGIN_HTML {
+        return Err(invalid(format!(
+            "html must be 1 to {MAX_PLUGIN_HTML} bytes"
+        )));
+    }
+    let icon = draft.icon.trim();
+    if icon.len() > 20 || !icon.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err(invalid("icon must be an Odx icon name (lowercase letters)"));
+    }
+    let mut permissions = draft.permissions.clone();
+    permissions.sort();
+    permissions.dedup();
+    let mut models: Vec<String> = draft.models.iter().map(|m| m.trim().to_owned()).collect();
+    models.sort();
+    models.dedup();
+    if models.len() > MAX_PLUGIN_MODELS
+        || models.iter().any(|m| !crate::tools::args::valid_model(m))
+    {
+        return Err(invalid(format!(
+            "models: up to {MAX_PLUGIN_MODELS} technical model names"
+        )));
+    }
+    let odoo = permissions
+        .iter()
+        .any(|p| matches!(p, PluginPermission::OdooRead | PluginPermission::OdooWrite));
+    if odoo && models.is_empty() {
+        return Err(invalid(
+            "odoo:read and odoo:write need the models the plugin may touch",
+        ));
+    }
+    if !odoo && !models.is_empty() {
+        return Err(invalid(
+            "models need the odoo:read or odoo:write permission",
+        ));
+    }
+    let mut placements = draft.placements.clone();
+    placements.sort();
+    placements.dedup();
+    if placements.is_empty() {
+        placements = page_only();
+    }
+    let hosts = clean_hosts(&draft.hosts)?;
+    if permissions.contains(&PluginPermission::Net) == hosts.is_empty() {
+        return Err(invalid(
+            "net needs the hosts the plugin may call, and hosts need net",
+        ));
+    }
+    Ok(PluginDraft {
+        name: clean_text(&draft.name, "name", MAX_NAME, true)?,
+        description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
+        icon: if icon.is_empty() {
+            "code".into()
+        } else {
+            icon.to_owned()
+        },
+        actions: clean_actions(&draft.actions)?,
+        tools: clean_tools(&draft.tools)?,
+        permissions,
+        models,
+        placements,
+        hosts,
+        ..draft
+    })
+}
+
+pub(super) fn clean_tools(tools: &[PluginTool]) -> Result<Vec<PluginTool>> {
+    if tools.len() > MAX_PLUGIN_TOOLS {
+        return Err(invalid(format!(
+            "a plugin offers up to {MAX_PLUGIN_TOOLS} tools"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    tools
+        .iter()
+        .map(|tool| {
+            let name = tool.name.trim();
+            let valid = name.len() <= 40
+                && name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !valid {
+                return Err(invalid(format!(
+                    "tool {name}: lowercase letters, digits and -, starting with a letter, up to 40"
+                )));
+            }
+            if !seen.insert(name.to_owned()) {
+                return Err(invalid(format!("tool {name} is listed twice")));
+            }
+            Ok(PluginTool {
+                name: name.to_owned(),
+                description: clean_text(
+                    &tool.description,
+                    "tool description",
+                    MAX_DESCRIPTION,
+                    false,
+                )?,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn clean_actions(actions: &[PluginAction]) -> Result<Vec<PluginAction>> {
+    if actions.len() > MAX_PLUGIN_ACTIONS {
+        return Err(invalid(format!(
+            "a plugin adds up to {MAX_PLUGIN_ACTIONS} actions"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    actions
+        .iter()
+        .map(|action| {
+            let id = action.id.trim();
+            if id.is_empty()
+                || id.len() > 40
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                || !seen.insert(id.to_owned())
+            {
+                return Err(invalid(
+                    "action ids are 1 to 40 letters, digits, _ or -, each used once",
+                ));
+            }
+            let model = action
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty());
+            if model.is_some_and(|m| !crate::tools::args::valid_model(m)) {
+                return Err(invalid("an action's model is a technical model name"));
+            }
+            Ok(PluginAction {
+                id: id.to_owned(),
+                label: clean_text(&action.label, "action label", 60, true)?,
+                model: model.map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn clean_hosts(hosts: &[String]) -> Result<Vec<String>> {
+    let mut hosts: Vec<String> = hosts
+        .iter()
+        .map(|h| h.trim().to_ascii_lowercase())
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    if hosts.len() > MAX_PLUGIN_HOSTS || !hosts.iter().all(|h| valid_host(h)) {
+        return Err(invalid(format!(
+            "hosts: up to {MAX_PLUGIN_HOSTS} names such as api.example.com, *.example.com or api.example.com:8443, without scheme or path"
+        )));
+    }
+    Ok(hosts)
+}
+
+/// `name[:port]`, where name is a dotted DNS name (not an IP address), optionally starting with `*.`.
+pub(super) fn valid_host(pattern: &str) -> bool {
+    let (name, port) = match pattern.rsplit_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (pattern, None),
+    };
+    if port.is_some_and(|p| p.parse::<u16>().map_or(true, |p| p == 0)) {
+        return false;
+    }
+    let name = name.strip_prefix("*.").unwrap_or(name);
+    // A name ending in a number is an IPv4 address to URL parsers (127.1, 0x7f.1 too).
+    let last = name.rsplit('.').next().unwrap_or_default();
+    if last.bytes().all(|b| b.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .or_else(|| last.strip_prefix("0X"))
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return false;
+    }
+    name.len() <= 253
+        && name.contains('.')
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn background(image: &str) -> ThemeBackground {
+        serde_json::from_value(serde_json::json!({ "image": image })).unwrap()
+    }
+
+    #[test]
+    fn backgrounds_only_load_data_images() {
+        for ok in [
+            "linear-gradient(135deg, #0e1014, #1b1f25)",
+            "url(data:image/png;base64,iVBORw0KGgo=)",
+            "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><rect fill='url(#g)'/></svg>\"), radial-gradient(#000, #111)",
+            "url( 'data:image/gif;base64,R0lGOD==' )",
+        ] {
+            assert!(clean_background(background(ok)).is_ok(), "{ok}");
+        }
+        for bad in [
+            "url(https://example.com/a.png)",
+            "url('//example.com/a.png')",
+            "url(a.png)",
+            "image-set(\"a.png\" 1x)",
+            "url(data:text/html,hi)",
+            "u\\72l(https://example.com)",
+            "url('data:image/png",
+            "",
+        ] {
+            assert!(clean_background(background(bad)).is_err(), "{bad}");
+        }
+        let mut wide = background("linear-gradient(#000, #111)");
+        wide.opacity = 1.5;
+        assert!(clean_background(wide).is_err());
+        let mut sized = background("linear-gradient(#000, #111)");
+        sized.size = Some("cover; color: red".into());
+        assert!(clean_background(sized).is_err());
+    }
+
+    #[test]
+    fn tokens_are_known_names_with_plain_values() {
+        let ok = clean_tokens(BTreeMap::from([
+            ("--accent".into(), " #ff0066 ".into()),
+            ("font-sans".into(), "\"Fira Sans\", system-ui".into()),
+        ]))
+        .unwrap();
+        assert_eq!(ok["accent"], "#ff0066");
+        for (name, value) in [
+            ("nope", "#fff"),
+            ("bg", "#fff; color: red"),
+            ("bg", "url(data:image/png;base64,AA==)"),
+            ("bg", "red !important"),
+            ("bg", "}body{display:none"),
+            ("bg", ""),
+        ] {
+            assert!(
+                clean_tokens(BTreeMap::from([(name.into(), value.into())])).is_err(),
+                "{name}: {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn plugins_declare_models_with_odoo_permissions() {
+        let draft = |permissions: Vec<PluginPermission>, models: &[&str]| PluginDraft {
+            id: None,
+            name: " Monitor ".into(),
+            description: String::new(),
+            icon: String::new(),
+            html: "<p>hi</p>".into(),
+            permissions,
+            models: models.iter().map(|m| m.to_string()).collect(),
+            placements: Vec::new(),
+            actions: Vec::new(),
+            hosts: Vec::new(),
+            tools: Vec::new(),
+            environments: Vec::new(),
+        };
+        let PluginDraft {
+            name,
+            icon,
+            permissions,
+            models,
+            placements,
+            ..
+        } = clean_plugin(draft(
+            vec![
+                PluginPermission::Storage,
+                PluginPermission::OdooRead,
+                PluginPermission::OdooRead,
+            ],
+            &["sale.order", "res.partner", "sale.order"],
+        ))
+        .unwrap();
+        assert_eq!((name.as_str(), icon.as_str()), ("Monitor", "code"));
+        assert_eq!(
+            permissions,
+            [PluginPermission::OdooRead, PluginPermission::Storage]
+        );
+        assert_eq!(models, ["res.partner", "sale.order"]);
+        assert_eq!(placements, [PluginPlacement::Page], "a page by default");
+        assert!(clean_plugin(draft(vec![PluginPermission::OdooRead], &[])).is_err());
+        assert!(clean_plugin(draft(vec![], &["res.partner"])).is_err());
+        assert!(clean_plugin(draft(vec![PluginPermission::OdooWrite], &["bad model"])).is_err());
+        let mut empty = draft(vec![], &[]);
+        empty.html = " ".into();
+        assert!(clean_plugin(empty).is_err());
+
+        let mut net = draft(vec![PluginPermission::Net], &[]);
+        assert!(clean_plugin(net.clone()).is_err(), "net without hosts");
+        net.hosts = vec![" API.Example.com ".into(), "*.example.org:8443".into()];
+        net.actions = vec![
+            PluginAction {
+                id: "check".into(),
+                label: " Check ".into(),
+                model: Some("sale.order".into()),
+            },
+            PluginAction {
+                id: "sync".into(),
+                label: "Sync".into(),
+                model: Some(" ".into()),
+            },
+        ];
+        let clean = clean_plugin(net.clone()).unwrap();
+        assert_eq!(clean.hosts, ["*.example.org:8443", "api.example.com"]);
+        assert_eq!(clean.actions[0].label, "Check");
+        assert_eq!(clean.actions[1].model, None, "a blank model is a command");
+        for bad in [
+            "https://api.example.com",
+            "api.example.com/x",
+            "localhost",
+            "*.com:0",
+            "a..b",
+            "127.0.0.1:8443",
+            "169.254.169.254",
+            "127.1",
+            "0x7f.1",
+            "[::1]:8443",
+        ] {
+            net.hosts = vec![bad.into()];
+            assert!(clean_plugin(net.clone()).is_err(), "{bad}");
+        }
+        let mut hosts_only = draft(vec![], &[]);
+        hosts_only.hosts = vec!["api.example.com".into()];
+        assert!(clean_plugin(hosts_only).is_err(), "hosts without net");
+    }
+
+    #[test]
+    fn tools_are_named_like_terminal_commands() {
+        let tool = |name: &str| PluginTool {
+            name: name.into(),
+            description: String::new(),
+        };
+        assert_eq!(
+            clean_tools(&[tool(" stock-check ")]).unwrap()[0].name,
+            "stock-check"
+        );
+        for bad in ["Stock", "1st", "with space", "", "a_b"] {
+            assert!(clean_tools(&[tool(bad)]).is_err(), "{bad}");
+        }
+        assert!(clean_tools(&[tool("same"), tool("same")]).is_err());
+    }
+
+    #[test]
+    fn widget_css_loads_only_data_pictures() {
+        let ok = ":scope { border: 2px solid gold } :scope::before { background: url( 'data:image/svg+xml;base64,PHN2Zz4=' ) }";
+        assert_eq!(clean_css(Some(ok), 1000).unwrap().as_deref(), Some(ok));
+        assert_eq!(clean_css(Some("  "), 1000).unwrap(), None);
+        for bad in [
+            "@import 'x.css';",
+            "a { background: url(https://example.com/a.png) }",
+            "a { background: u\\72l(https://example.com) }",
+            "a { content: '</style>' }",
+        ] {
+            assert!(clean_css(Some(bad), 1000).is_err(), "{bad}");
+        }
+        assert!(clean_css(Some(&"a{}".repeat(400)), 1000).is_err());
+        let icon = |name: &str, path: &str| {
+            clean_icons(BTreeMap::from([(name.to_owned(), path.to_owned())]))
+        };
+        assert!(icon("sun", "M12 3v2 M12 19v2 M5 5l1.5 1.5").is_ok());
+        assert!(icon("sun", "M0 0\"/><script>").is_err());
+        assert!(icon("su n", "M0 0").is_err());
+    }
+}

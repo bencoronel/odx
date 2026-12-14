@@ -1,6 +1,8 @@
 pub(crate) mod args;
 pub(crate) mod composite;
+pub(crate) mod dashboards;
 pub(crate) mod dispatch;
+pub(crate) mod extensions;
 pub(crate) mod files;
 pub mod mutations;
 pub(crate) mod nested;

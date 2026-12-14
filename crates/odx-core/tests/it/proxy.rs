@@ -1020,3 +1020,31 @@ async fn a_draft_is_checked_through_the_proxy_chosen_for_it() {
         .unwrap_err();
     assert_eq!(unknown.code(), "validation.proxy.not_found");
 }
+
+#[tokio::test]
+async fn plugin_fetches_use_the_default_proxy() {
+    let general = http_proxy(None).await;
+    let (core, _tmp) = core().await;
+    set_global(&core, Some(proxy(&general.url("http"))))
+        .await
+        .unwrap();
+    let plugin = core
+        .save_plugin(
+            serde_json::from_value(json!({
+                "name": "Carrier", "html": "<p/>", "permissions": ["net"], "hosts": [HIDDEN_HOST]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    let call =
+        serde_json::from_value(json!({ "url": format!("https://{HIDDEN_HOST}/x") })).unwrap();
+    // The proxy can't reach the hidden host, so the call fails; it must still have asked the proxy.
+    let _ = core.plugin_fetch(&plugin.id, call).await;
+    let entries = general.log.entries();
+    assert!(
+        entries.contains(&format!("CONNECT {HIDDEN_HOST}:443")),
+        "{entries:?}"
+    );
+}

@@ -23,4 +23,21 @@ CREATE TRIGGER audit_removed AFTER DELETE ON audit_events BEGIN UPDATE metadata 
 CREATE TABLE shell_history (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, environment TEXT, command TEXT NOT NULL);
 -- Shell tabs and their output, restored after a restart; opaque JSON owned by the desktop.
 CREATE TABLE shell_sessions (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL);
-PRAGMA user_version=4;
+CREATE TABLE dashboards (
+    id TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    data BLOB NOT NULL
+);
+CREATE TABLE dashboard_revisions (
+    id INTEGER PRIMARY KEY,
+    dashboard_id TEXT NOT NULL,
+    replaced_at TEXT NOT NULL,
+    replaced_by TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    data BLOB NOT NULL
+);
+CREATE INDEX dashboard_revisions_dash ON dashboard_revisions(dashboard_id, replaced_at DESC);
+CREATE INDEX dashboard_revisions_time ON dashboard_revisions(replaced_at ASC);
+-- Themes, plugins and plugin storage (extensions.rs); kind tells them apart.
+CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);
+PRAGMA user_version=5;
