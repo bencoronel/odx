@@ -46,6 +46,15 @@ pub enum AgentRequest {
         footer: Option<String>,
         client_label: String,
     },
+    /// Run a plugin's tool hidden; the window answers with what its `odx.onTool` returns.
+    PluginTool {
+        #[cfg_attr(test, ts(as = "u32"))]
+        id: u64,
+        plugin: String,
+        tool: String,
+        #[cfg_attr(test, ts(type = "unknown"))]
+        input: serde_json::Value,
+    },
 }
 
 impl AgentRequest {
@@ -53,7 +62,8 @@ impl AgentRequest {
         match self {
             AgentRequest::Run { id, .. }
             | AgentRequest::Show { id, .. }
-            | AgentRequest::Table { id, .. } => *id,
+            | AgentRequest::Table { id, .. }
+            | AgentRequest::PluginTool { id, .. } => *id,
         }
     }
 }
@@ -230,6 +240,32 @@ pub fn serve_agents(
                     let _ = app.emit("views-changed", ());
                     continue;
                 }
+                odx_core::DesktopRequest::ExtensionsChanged => {
+                    let _ = app.emit("extensions-changed", ());
+                    continue;
+                }
+                odx_core::DesktopRequest::ApplyTheme { id } => {
+                    let _ = app.emit("theme-apply", id);
+                    continue;
+                }
+                odx_core::DesktopRequest::PluginTool {
+                    plugin,
+                    tool,
+                    input,
+                    reply,
+                } => {
+                    if app.get_webview_window("main").is_none() {
+                        let _ = reply.send(Err("The Odx window is closed: call show to open it, then run the tool again.".into()));
+                        continue;
+                    }
+                    let request = AgentRequest::PluginTool {
+                        id,
+                        plugin,
+                        tool,
+                        input,
+                    };
+                    (request, reply, false)
+                }
             };
             {
                 let mut queue = desktop.agent.lock().unwrap();
@@ -276,6 +312,12 @@ pub fn answer_agent(
     if let Some(reply) = reply {
         let _ = reply.send(error.map_or_else(|| Ok(result.unwrap_or_default()), Err));
     }
+}
+
+/// Bring the main window forward on a plugin, with the context it opens with.
+pub fn open_plugin_and_show(app: &AppHandle, payload: serde_json::Value) {
+    show_main(app);
+    let _ = app.emit_to("main", "desktop-open-plugin", payload);
 }
 
 /// Hand the clicked approval to the window once; `None` when there is none.

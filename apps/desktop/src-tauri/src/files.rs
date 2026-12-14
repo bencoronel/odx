@@ -22,8 +22,16 @@ pub struct RecordRef {
 
 pub(crate) const MAX_EXPORT: usize = 16 * 1024 * 1024;
 
-/// Plain file names only (no paths), with a known extension.
+/// Plain file names only (no paths), as CSV or JSON: what agents may write.
 pub(crate) fn export_name(name: &str) -> Option<(&str, &str)> {
+    export_name_with(name, &["csv", "json"])
+}
+
+/// Plain file names only (no paths), with one of the given extensions.
+pub(crate) fn export_name_with<'a>(
+    name: &'a str,
+    extensions: &[&str],
+) -> Option<(&'a str, &'a str)> {
     let (stem, ext) = name.rsplit_once('.')?;
     let valid = !stem.is_empty()
         && stem.len() <= 100
@@ -31,7 +39,7 @@ pub(crate) fn export_name(name: &str) -> Option<(&str, &str)> {
         && stem
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    (valid && matches!(ext, "csv" | "json")).then_some((stem, ext))
+    (valid && extensions.contains(&ext)).then_some((stem, ext))
 }
 
 /// XDG download directory from user-dirs.dirs, else ~/Downloads, else home.
@@ -149,5 +157,11 @@ mod shell_file_tests {
         ] {
             assert!(export_name(name).is_none(), "{name}");
         }
+        // HTML snapshots come from the desktop only; agents keep to data formats.
+        assert!(export_name("report.html").is_none());
+        assert_eq!(
+            export_name_with("report.html", &["csv", "json", "html"]),
+            Some(("report", "html"))
+        );
     }
 }

@@ -37,12 +37,18 @@ impl NotificationWaiter {
     const MAX: usize = 8;
     fn claim(app: &AppHandle) -> Option<Self> {
         let waiting = &app.state::<Arc<Desktop>>().notification_waiters;
-        waiting
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < Self::MAX).then_some(n + 1)
-            })
-            .ok()
-            .map(|_| Self(app.clone()))
+        // shortcut: a manual CAS loop, since fetch_update is deprecated from Rust 1.95 and its successor
+        // try_update is past the 1.88 MSRV; switch to try_update when the MSRV reaches 1.95.
+        let mut n = waiting.load(Ordering::Acquire);
+        loop {
+            if n >= Self::MAX {
+                return None;
+            }
+            match waiting.compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => return Some(Self(app.clone())),
+                Err(actual) => n = actual,
+            }
+        }
     }
 }
 
@@ -94,6 +100,16 @@ pub fn notify_view_alert(app: &AppHandle, title: String, body: String) {
         let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
     notify_target(app, title, body, Some(NotifyTarget::Page("views".into())));
+}
+
+/// Notify for a plugin; clicking opens Odx on the plugin's page.
+pub fn notify_plugin(app: &AppHandle, title: String, body: String, plugin: &str) {
+    notify_target(
+        app,
+        title,
+        body,
+        Some(NotifyTarget::Page(format!("plugin:{plugin}"))),
+    );
 }
 
 enum NotifyTarget {
