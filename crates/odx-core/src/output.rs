@@ -796,7 +796,7 @@ mod tests {
         // Truncate arrays and objects as text; preserve numbers and booleans.
         assert_eq!(cell(&json!([1, "ç", 3]), 4), "[1,\"…");
         assert_eq!(cell(&json!(u64::MAX), 3), u64::MAX.to_string());
-        assert_eq!(cell(&json!(-1.5e300), 3), "-1.5e300");
+        assert_eq!(cell(&json!(-1.5e300), 3), json!(-1.5e300).to_string());
         assert_eq!(cell(&json!(false), 1), "false");
     }
 

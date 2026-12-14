@@ -21,7 +21,7 @@ rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled
 quick-xml = { version = "=0.42.0", default-features = false }
 regex = "=1.12.2"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.145", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 thiserror = "=2.0.17"
 # Generates apps/desktop/src/bindings from the Rust IPC types; test builds only (cfg_attr(test, ..)), never in the release graph.
 ts-rs = { version = "=12.0.1", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
