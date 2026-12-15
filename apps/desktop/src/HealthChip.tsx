@@ -1,11 +1,11 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ipc, type Environment, type Health } from "./ipc";
 import { Icon } from "./Icon";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { protocolLabels } from "./EnvironmentForm";
-import { Banner, Button, StatusDot } from "./ui";
+import { StatusDot } from "./ui";
 
 type Entry = { report?: Health; error?: AppError; at: number; checking?: boolean };
 const FRESH_MS = 60_000;
@@ -47,11 +47,13 @@ export async function checkHealth(env: Environment) {
   const key = keyOf(env);
   const previous = cache.get(key);
   if (previous?.checking) return;
-  cache.set(key, { ...(previous ?? { at: 0 }), checking: true });
+  const started: Entry = { ...(previous ?? { at: 0 }), checking: true };
+  cache.set(key, started);
   notify();
   let next: Entry;
   try { next = { report: await ipc.check(env.id), at: Date.now() }; }
   catch (reason) { next = { error: normalizeAppError(reason), at: Date.now() }; }
+  if (cache.get(key) !== started) return;
   cache.set(key, next);
   notify();
 }
@@ -64,11 +66,14 @@ export function useHealth(env: Environment, auto: boolean) {
     const update = () => setEntry(cache.get(key));
     listeners.add(update);
     update();
-    const cached = cache.get(key);
-    if (auto && (!cached || (!cached.checking && Date.now() - cached.at > FRESH_MS))) void checkHealth(env);
     return () => { listeners.delete(update); };
+  }, [key]);
+  useEffect(() => {
+    if (!auto) return;
+    const cached = cache.get(key);
+    if (!cached || (!cached.checking && Date.now() - cached.at > FRESH_MS)) void checkHealth(env);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, auto]);
+  }, [key, auto, entry]);
   return entry;
 }
 
@@ -101,30 +106,23 @@ function errorText(entry: Entry | undefined) {
     : report?.error ?? (entry?.error ? formatAppError(entry.error) : "");
 }
 
-/** Compact environment health indicator. */
+/** Compact environment health indicator; checks lazily once scrolled near the viewport. */
 export function HealthDot({ env }: { env: Environment }) {
   const { t } = useTranslation();
-  const entry = useHealth(env, true);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (seen || !ref.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => { if (entries.some((e) => e.isIntersecting)) { setSeen(true); observer.disconnect(); } },
+      { rootMargin: "120px" },
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  const entry = useHealth(env, seen);
   const { tone, title, label, detail } = describe(entry, t);
-  return <span className={`size-[7px] ml-auto flex-none rounded-full tone-${tone} ${tone === "neutral" ? "bg-line-strong" : "bg-tone"}${entry?.checking ? " pulse animate-pulse" : ""}`} data-tip={[title, [label !== title ? label : "", detail].filter(Boolean).join(" · "), errorText(entry)].filter(Boolean).join("\n")} aria-label={t("health.connectionLabel", { title, label })} />;
-}
-
-/** The last check failed: what went wrong, a retry and where to fix it. Nothing otherwise. */
-export function HealthProblem({ env }: { env: Environment }) {
-  const { t } = useTranslation();
-  const entry = useHealth(env, false);
-  const { report, title, label, help } = describe(entry, t);
-  if (!entry || (report ? report.status === "ok" : !entry.error)) return null;
-  const error = errorText(entry);
-  return <Banner tone="danger" role="status"><Icon name="alert" />
-    <span className="grid gap-0.5 min-w-0 flex-1">
-      <strong>{label !== title ? `${title} · ${label}` : title}</strong>
-      {help && <span>{help}</span>}
-      {error && <span className="font-mono text-xs wrap-anywhere">{error}</span>}
-      <span className="text-fg-2">{t("health.reviewConnection")}</span>
-    </span>
-    <Button size="sm" className="flex-none" disabled={entry.checking} onClick={() => void checkHealth(env)}><Icon name="refresh" className={entry.checking ? "animate-spin" : undefined} />{t("health.retry")}</Button>
-  </Banner>;
+  return <span ref={ref} className={`size-[7px] ml-auto flex-none rounded-full tone-${tone} ${tone === "neutral" ? "bg-line-strong" : "bg-tone"}${entry?.checking ? " pulse animate-pulse" : ""}`} data-tip={[title, [label !== title ? label : "", detail].filter(Boolean).join(" · "), errorText(entry)].filter(Boolean).join("\n")} aria-label={t("health.connectionLabel", { title, label })} />;
 }
 
 export function HealthChip({ env }: { env: Environment }) {

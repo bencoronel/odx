@@ -14,13 +14,19 @@ export function TooltipLayer() {
   useEffect(() => {
     let timer = 0;
     let current: Element | null = null;
-    const hide = () => { window.clearTimeout(timer); current = null; setTip(null); };
+    let shown = false;
+    const hide = () => {
+      if (!current && !timer && !shown) return;
+      if (timer) { window.clearTimeout(timer); timer = 0; }
+      current = null;
+      if (shown) { shown = false; setTip(null); }
+    };
     const show = (el: Element, delay: number) => {
       const text = el.getAttribute("data-tip");
       if (!text || el === current) return;
-      window.clearTimeout(timer);
+      if (timer) window.clearTimeout(timer);
       current = el;
-      timer = window.setTimeout(() => { if (current === el && el.isConnected) setTip({ text, anchor: el.getBoundingClientRect() }); }, delay);
+      timer = window.setTimeout(() => { timer = 0; if (current === el && el.isConnected) { shown = true; setTip({ text, anchor: el.getBoundingClientRect() }); } }, delay);
     };
     const over = (e: PointerEvent) => {
       const el = (e.target as Element | null)?.closest?.("[data-tip]");
@@ -35,7 +41,7 @@ export function TooltipLayer() {
     document.addEventListener("focusout", hide);
     document.addEventListener("pointerdown", hide, true);
     document.addEventListener("keydown", hide, true);
-    window.addEventListener("scroll", hide, true);
+    window.addEventListener("scroll", hide, { capture: true, passive: true });
     window.addEventListener("blur", hide);
     return () => {
       window.clearTimeout(timer);

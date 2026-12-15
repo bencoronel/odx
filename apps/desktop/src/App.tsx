@@ -356,7 +356,7 @@ export default function App() {
       void ipc.status().then((vault) => vault === "unlocked" ? Promise.all([ipc.approvals(), ipc.serviceStatus()])
         .then(([approvals, serviceStatus]) => { if (current === refreshes.current) { setPending(same(approvals)); setServices(same<ServiceStatus | null>(serviceStatus)); } }) : refresh())
         .catch(() => { /* The next full refresh reports errors. */ });
-    }, 2000);
+    }, 6000);
     return () => window.clearInterval(timer);
   }, [status]);
 
