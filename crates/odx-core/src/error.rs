@@ -38,10 +38,7 @@ pub enum OdxError {
     AuthenticationRejected,
     /// HTTP error from Odoo or an upstream proxy.
     #[error("Odoo returned HTTP {status}")]
-    HttpStatus {
-        status: u16,
-        detail: Option<String>,
-    },
+    HttpStatus { status: u16, detail: Option<String> },
     /// Network failure before a response; `kind` is a stable short label.
     #[error("network failure ({kind}): {message}")]
     Network { kind: &'static str, message: String },
@@ -253,7 +250,10 @@ mod tests {
 
         let uncertain_detail = OdxError::Uncertain(Some("Odoo returned HTTP 500".into()));
         assert_eq!(uncertain_detail.code(), "upstream.uncertain_result");
-        assert_eq!(uncertain_detail.safe_detail(), Some("Odoo returned HTTP 500"));
+        assert_eq!(
+            uncertain_detail.safe_detail(),
+            Some("Odoo returned HTTP 500")
+        );
 
         let validation = OdxError::validation_with_params(
             "validation.rule.limit_reached",

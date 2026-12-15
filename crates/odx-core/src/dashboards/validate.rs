@@ -215,11 +215,9 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
     }
     if widget
         .row_start
-        .is_some_and(|start| start < 1 || start > 500)
+        .is_some_and(|start| !(1..=500).contains(&start))
     {
-        return Err(invalid_widget(
-            "widget row_start must be between 1 and 500",
-        ));
+        return Err(invalid_widget("widget row_start must be between 1 and 500"));
     }
     if widget
         .height

@@ -176,7 +176,12 @@ pub(crate) async fn probe_version(
         .await?;
     match response.status().as_u16() {
         200..=299 => {}
-        status => return Err(OdxError::HttpStatus { status, detail: None }),
+        status => {
+            return Err(OdxError::HttpStatus {
+                status,
+                detail: None,
+            });
+        }
     }
     let bytes = read_limited(response, env, MAX_RESPONSE).await?;
     let value: Value = serde_json::from_slice(&bytes)
@@ -255,7 +260,8 @@ async fn post(
         return Err(OdxError::AuthenticationRejected);
     }
     // Only an Odoo error object proves transactional failure; other responses retain their HTTP status.
-    let raw_excerpt = super::jsonrpc::http_status_from_bytes(status, server.as_deref(), &bytes, env);
+    let raw_excerpt =
+        super::jsonrpc::http_status_from_bytes(status, server.as_deref(), &bytes, env);
     let error = parse_json(bytes).await;
     match error.as_ref().and_then(odoo_error_message) {
         Some(message) => Err(OdxError::Remote(scrub(

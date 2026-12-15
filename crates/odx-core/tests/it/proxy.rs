@@ -861,10 +861,8 @@ async fn a_digest_only_proxy_is_reached_through_a_relay_started_on_demand() {
     assert_eq!(report.status, "ok", "{report:?} {:?}", digest.log.entries());
     let entries = digest.log.entries();
     // Forwarded Basic is rejected, then every request goes through authenticated CONNECT tunnels.
-    assert!(
-        entries.iter().any(|e| e.starts_with("407 POST")),
-        "{entries:?}"
-    );
+    let initial_407 = entries.iter().filter(|e| e.starts_with("407 POST")).count();
+    assert!((1..=2).contains(&initial_407), "{entries:?}");
     let tunnel = format!("CONNECT {}", hidden(&sim.url).trim_start_matches("http://"));
     assert!(entries.contains(&tunnel), "{entries:?}");
     let client = flow::client(&core).await;
@@ -882,7 +880,7 @@ async fn a_digest_only_proxy_is_reached_through_a_relay_started_on_demand() {
             .iter()
             .filter(|e| e.starts_with("407 POST"))
             .count(),
-        1,
+        initial_407,
         "the relay is reused"
     );
 

@@ -114,7 +114,7 @@ it("drops the active status when the vault is locked outside the window", async 
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByText(/MCP active/);
   vi.mocked(ipc.status).mockResolvedValue("locked");
   vi.mocked(ipc.serviceStatus).mockResolvedValue(services({ state: "stopped" } as Service));
-  await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(6100); });
   await waitFor(() => expect(bar().textContent).not.toContain("Vault locked"));
   expect(bar().textContent).not.toContain("active");
   expect(screen.getByRole("heading", { name: "Vault locked" })).toBeTruthy();

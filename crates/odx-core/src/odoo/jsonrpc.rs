@@ -441,7 +441,9 @@ impl OdooClient {
     /// `db.list` over JSON-RPC, falling back to XML-RPC where `/jsonrpc` is missing.
     pub async fn list_databases(&self, env: &Environment) -> Result<Vec<String>> {
         let value = match self.rpc(env, "db", "list", json!([])).await {
-            Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {
+            Err(OdxError::HttpStatus {
+                status: 404 | 405, ..
+            }) => {
                 xmlrpc::call(self, env, "db", "list", &[], MAX_RESPONSE)
                     .await?
                     .0
@@ -492,7 +494,9 @@ impl OdooClient {
                             check().await?;
                             match self.authenticate_inner(&candidate, true).await {
                                 Ok(_) => return Ok(Protocol::Json2),
-                                Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {}
+                                Err(OdxError::HttpStatus {
+                                    status: 404 | 405, ..
+                                }) => {}
                                 Err(OdxError::AuthenticationRejected) => key_rejected = true,
                                 Err(error) => return Err(error),
                             }
@@ -519,7 +523,9 @@ impl OdooClient {
                             self.authenticate_inner(&candidate, true).await?;
                             return Ok(protocol);
                         }
-                        Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {}
+                        Err(OdxError::HttpStatus {
+                            status: 404 | 405, ..
+                        }) => {}
                         Ok(None) => {
                             return Err(OdxError::Upstream(
                                 "incomplete Odoo version response".into(),
@@ -654,7 +660,10 @@ pub(crate) fn sent_error(error: OdxError) -> OdxError {
     }
 }
 /// Read a small bounded excerpt of a non-2xx HTTP response (plus `Server` header) for diagnostics.
-pub(super) async fn http_status_error(mut response: reqwest::Response, env: &Environment) -> OdxError {
+pub(super) async fn http_status_error(
+    mut response: reqwest::Response,
+    env: &Environment,
+) -> OdxError {
     const MAX_EXCERPT_BYTES: usize = 4096;
     let status = response.status().as_u16();
     let server = response

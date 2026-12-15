@@ -586,7 +586,11 @@ pub async fn approval_decide(
     }
     .map_err(AppError::from)?;
     crate::desktop::refresh_tray_state(&app, &core).await;
-    if core.approvals().await.map_or(true, |pending| pending.is_empty()) {
+    if core
+        .approvals()
+        .await
+        .map_or(true, |pending| pending.is_empty())
+    {
         crate::desktop::set_tray_attention(&app, false);
         crate::desktop::clear_window_attention(&app);
     }
