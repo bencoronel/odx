@@ -189,7 +189,7 @@ export function DashboardList({
         </div>
       )}
 
-      <div className={envList}>
+      <div className={cx(envList, "scroll-list")}>
         {dashboards === null ? (
           <div className={listEmpty}>
             <Icon name="spinner" className="animate-spin" />

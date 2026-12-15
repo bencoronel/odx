@@ -218,7 +218,9 @@ describe("ViewsPage (Dashboards)", () => {
       source: (frame as HTMLIFrameElement).contentWindow,
     }));
     expect((await screen.findByRole("alert")).textContent).toContain("x is not defined (line 3:7)");
-    fireEvent.click(screen.getByRole("button", { name: "Datasets (JSON)" }));
+    const artifactCard = screen.getByTestId("widget-card-art-1");
+    fireEvent.click(within(artifactCard).getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Datasets (JSON)" }));
     expect(screen.getByTestId("artifact-datasets").textContent).toContain('"partners": 123');
 
     // An artifact asking to open a URL needs the user's confirmation, showing the whole address.
@@ -232,6 +234,19 @@ describe("ViewsPage (Dashboards)", () => {
     expect(mocks.openExternal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Open in browser" }));
     await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://evil.example/?leak=42"));
+
+    // An artifact can open and close a host modal above the dashboard.
+    window.dispatchEvent(new MessageEvent("message", {
+      data: { type: "odx:open_modal", title: "Item #42", html: "<p>Detail</p>", width: "lg" },
+      source: (frame as HTMLIFrameElement).contentWindow,
+    }));
+    const modal = await screen.findByRole("dialog", { name: "Item #42" });
+    expect(modal).toBeTruthy();
+    window.dispatchEvent(new MessageEvent("message", {
+      data: { type: "odx:close_modal" },
+      source: (frame as HTMLIFrameElement).contentWindow,
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Item #42" })).toBeNull());
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("button", { name: /Acme Operations/i })).toBeTruthy();

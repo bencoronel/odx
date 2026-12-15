@@ -1,12 +1,12 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import type { DashboardPage, DashboardParam, DashboardWidget, Environment, WidgetSpec } from "../ipc";
-import { Icon } from "../Icon";
+import { Icon, type IconName } from "../Icon";
+import SearchField from "../SearchField";
 import Select from "../Select";
-import { dialogContent, dialogOverlay } from "../ConfirmDialog";
 import { formatAppError, normalizeAppError, type ErrorState } from "../appError";
-import { Banner, Button, IconButton, cx, field } from "../ui";
+import { Banner, Button, Chip, IconButton, cx, field } from "../ui";
 import {
   ArtifactFields,
   DEFAULT_MARKDOWN,
@@ -33,6 +33,18 @@ import {
   type QueryState,
   type WidgetKind,
 } from "./WidgetForms";
+
+const KIND_ICON: Record<WidgetKind, IconName> = {
+  kpi: "activity",
+  chart: "monitor",
+  table: "table",
+  pivot: "rows",
+  markdown: "pencil",
+  text: "copy",
+  artifact: "code",
+};
+const DRAWER_SECTION = "grid gap-3 p-3.5 rounded-md border border-line bg-surface-2/40";
+const DRAWER_HEADING = "m-0 text-xs font-semibold uppercase tracking-wide text-fg-3";
 
 export function WidgetEditorDialog({
   initial,
@@ -61,8 +73,23 @@ export function WidgetEditorDialog({
   const [colSpan, setColSpan] = useState<number>(initial?.col_span ?? 4);
   const [colStart, setColStart] = useState<number | undefined>(initial?.col_start);
   const [hideHeader, setHideHeader] = useState(initial?.hide_header ?? false);
+  const PRESET_REFRESH = ["0", "1", "5", "15", "30", "60"] as const;
+  const initRefresh = initial?.refresh_minutes;
+  const [refreshMode, setRefreshMode] = useState<string>(() =>
+    initRefresh === undefined ? "inherit"
+      : (PRESET_REFRESH as readonly string[]).includes(String(initRefresh)) ? String(initRefresh) : "custom",
+  );
+  const [customRefresh, setCustomRefresh] = useState<string>(() =>
+    initRefresh !== undefined && initRefresh > 0 ? String(initRefresh) : "10",
+  );
   const [css, setCss] = useState(initial?.css ?? "");
   const [envIds, setEnvIds] = useState<string[]>(initial?.environment_ids ?? (envs[0] ? [envs[0].id] : []));
+  const [envSearch, setEnvSearch] = useState("");
+  const filteredEnvs = useMemo(() => {
+    const q = envSearch.trim().toLowerCase();
+    return q ? envs.filter((e) => e.name.toLowerCase().includes(q) || (e.project ?? "").toLowerCase().includes(q)) : envs;
+  }, [envs, envSearch]);
+  const selectedEnvs = useMemo(() => envs.filter((e) => envIds.includes(e.id)), [envs, envIds]);
   const toggleEnv = (id: string) =>
     setEnvIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const [kind, setKind] = useState<WidgetKind>(spec?.kind ?? "kpi");
@@ -122,9 +149,15 @@ export function WidgetEditorDialog({
       description: description.trim(),
       // A section header spans the row (the backend enforces it too).
       col_span: span,
-      // Position can be resized on the grid or cleared to auto-flow in the editor.
+      // Position can be resized/dragged on the grid or cleared to auto-flow in the editor.
       col_start: span === 12 || !colStart ? undefined : Math.min(colStart, 13 - span),
+      row_start: span === 12 || !colStart ? undefined : initial?.row_start,
       height: initial?.height,
+      refresh_minutes: kind === "markdown" || refreshMode === "inherit"
+        ? undefined
+        : refreshMode === "custom"
+          ? Math.max(1, Math.min(60, Math.round(Number.parseInt(customRefresh, 10) || 1)))
+          : Number(refreshMode),
       hide_header: hideHeader || undefined,
       css: css.trim() || undefined,
       // Kept in the environments list's order, so results read in a stable order.
@@ -140,112 +173,196 @@ export function WidgetEditorDialog({
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className={dialogOverlay} />
-        <Dialog.Content className={`${dialogContent} w-[min(680px,calc(100%-32px))] p-0`}>
-          <form onSubmit={handleSubmit} className="flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-line">
-              <Dialog.Title className="m-0 text-base font-semibold">
-                {initial ? t("dashboards.editWidget") : t("dashboards.addWidget")}
-              </Dialog.Title>
+        <Dialog.Overlay className="fixed inset-0 z-100 bg-black/35 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed top-0 right-0 bottom-0 z-110 w-[min(600px,92vw)] bg-surface border-l border-line-strong shadow-pop focus:outline-none flex flex-col">
+          <form onSubmit={handleSubmit} className="flex flex-col h-full min-h-0">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-line shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Icon name={KIND_ICON[kind]} className="text-accent-text shrink-0" />
+                <Dialog.Title className="m-0 text-base font-semibold truncate">
+                  {initial ? t("dashboards.editWidget") : t("dashboards.addWidget")}
+                </Dialog.Title>
+              </div>
               <IconButton aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
             </div>
             <Dialog.Description className="sr-only">{t("dashboards.widgetEditorDescription")}</Dialog.Description>
-            <div className="p-4 overflow-y-auto grid gap-3">
+            <div className="flex-1 min-h-0 p-4 overflow-y-auto scroll-list grid gap-3.5 content-start">
               {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
-              <div className="grid grid-cols-12 gap-2.5">
-                <div className="col-span-5">
-                  <label className={field}>
-                    <span>{t("dashboards.widgetType")}</span>
-                    <Select
-                      label={t("dashboards.widgetType")}
-                      value={kind}
-                      onChange={(v) => changeKind(v as WidgetKind)}
-                      options={WIDGET_KINDS.map((k) => ({ value: k, label: t(`dashboards.widgetKinds.${k}`) }))}
-                    />
-                  </label>
-                </div>
-                <div className="col-span-5">
-                  <label className={field}>
-                    <span>{t("dashboards.widgetTitle")}</span>
-                    <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t(`dashboards.widgetKinds.${kind}`)} required />
-                  </label>
-                </div>
-                <div className="col-span-2">
-                  <label className={field}>
-                    <span>{t("dashboards.width")}</span>
-                    <Select
-                      label={t("dashboards.width")}
-                      value={String(colSpan)}
-                      onChange={(v) => setColSpan(Number(v))}
-                      options={Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}/12` }))}
-                    />
-                  </label>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-12 gap-2.5">
-                <div className="col-span-12">
-                  <label className={field}>
-                    <span>{t("views.description")}</span>
-                    <input value={description} onChange={(e) => setDescription(e.target.value)} />
-                  </label>
+              <section className={DRAWER_SECTION}>
+                <div className="grid gap-1.5">
+                  <span className={DRAWER_HEADING}>{t("dashboards.widgetType")}</span>
+                  <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t("dashboards.widgetType")}>
+                    {WIDGET_KINDS.map((k) => {
+                      const active = k === kind;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => changeKind(k)}
+                          className={cx(
+                            "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-xs font-medium cursor-pointer transition-colors",
+                            active
+                              ? "border-accent bg-accent-soft text-accent-text"
+                              : "border-line bg-surface text-fg-2 hover:text-fg hover:border-line-strong",
+                          )}
+                        >
+                          <Icon name={KIND_ICON[k]} />
+                          <span>{t(`dashboards.widgetKinds.${k}`)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                {!(kind === "markdown" && section) && (
-                  <label className="col-span-12 inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                    <input type="checkbox" checked={hideHeader} onChange={(e) => setHideHeader(e.target.checked)} />
-                    <span>{t("dashboards.hideHeader")}</span>
-                  </label>
-                )}
-              </div>
 
-              <details className="grid gap-1" open={Boolean(css)}>
-                <summary className="text-xs font-medium text-fg-2 cursor-pointer">{t("dashboards.widgetCss")}</summary>
-                <label className={cx(field, "mt-1.5")}>
-                  <span className="sr-only">{t("dashboards.widgetCss")}</span>
-                  <textarea className="mono text-xs min-h-[96px]" spellCheck={false} value={css} onChange={(e) => setCss(e.target.value)}
-                    placeholder={":scope { border-color: var(--accent) }\n[data-part=header] { background: var(--accent-soft) }"} />
-                </label>
-                <p className="m-0 text-2xs text-fg-3">{t("dashboards.widgetCssHint")}</p>
-              </details>
+                <div className="grid grid-cols-12 gap-2.5">
+                  <div className="col-span-9">
+                    <label className={field}>
+                      <span>{t("dashboards.widgetTitle")}</span>
+                      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t(`dashboards.widgetKinds.${kind}`)} required />
+                    </label>
+                  </div>
+                  <div className="col-span-3">
+                    <label className={field}>
+                      <span>{t("dashboards.width")}</span>
+                      <Select
+                        label={t("dashboards.width")}
+                        value={String(colSpan)}
+                        onChange={(v) => setColSpan(Number(v))}
+                        options={Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: `${i + 1}/12` }))}
+                      />
+                    </label>
+                  </div>
+                  <div className="col-span-12">
+                    <label className={field}>
+                      <span>{t("views.description")}</span>
+                      <input value={description} onChange={(e) => setDescription(e.target.value)} />
+                    </label>
+                  </div>
+                  {!(kind === "markdown" && section) && (
+                    <label className="col-span-12 inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input type="checkbox" checked={hideHeader} onChange={(e) => setHideHeader(e.target.checked)} />
+                      <span>{t("dashboards.hideHeader")}</span>
+                    </label>
+                  )}
+                </div>
+              </section>
 
               {kind !== "markdown" && (
-                <fieldset className="grid gap-1 border-0 p-0 m-0">
-                  <legend className="text-xs font-medium text-fg-2 mb-1">{t("dashboards.widgetEnvironments")}</legend>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                    {envs.map((env) => (
-                      <label key={env.id} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                <section className={DRAWER_SECTION}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={DRAWER_HEADING}>{t("dashboards.widgetEnvironments")}</span>
+                    {selectedEnvs.length > 0 && <span className="text-2xs text-fg-3 tabular-nums">{selectedEnvs.length}/{envs.length}</span>}
+                  </div>
+                  {selectedEnvs.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {selectedEnvs.map((env) => (
+                        <Chip key={env.id} tone="info" className="gap-1">
+                          <span className="truncate max-w-[160px]">{env.name}</span>
+                          <button
+                            type="button"
+                            className="bg-transparent border-0 p-0 text-current opacity-70 hover:opacity-100 cursor-pointer leading-none"
+                            aria-label={`${t("common.delete")} ${env.name}`}
+                            onClick={() => toggleEnv(env.id)}
+                          >×</button>
+                        </Chip>
+                      ))}
+                    </div>
+                  )}
+                  {envs.length > 6 && (
+                    <SearchField
+                      value={envSearch}
+                      onChange={setEnvSearch}
+                      placeholder={t("environments.filterPlaceholder")}
+                      label={t("dashboards.widgetEnvironments")}
+                    />
+                  )}
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 max-h-[148px] overflow-y-auto scroll-list pr-1">
+                    {filteredEnvs.map((env) => (
+                      <label key={env.id} className="inline-flex items-center gap-1.5 text-xs cursor-pointer min-w-0">
                         <input type="checkbox" checked={envIds.includes(env.id)} onChange={() => toggleEnv(env.id)} />
-                        <span>{env.name}</span>
+                        <span className="truncate" title={env.name}>{env.name}</span>
                       </label>
                     ))}
                   </div>
                   <p className="m-0 text-2xs text-fg-3">{t("dashboards.widgetEnvironmentsHint")}</p>
-                </fieldset>
+                </section>
               )}
 
-              {isQueryKind(kind) && (
-                <QueryFields kind={kind} value={query} onChange={patchQuery} columnsError={columnsError} params={params} nextFilterId={nextFilterId} envId={envs.find((e) => envIds.includes(e.id))?.id} />
-              )}
-              {kind === "markdown" && <MarkdownFields markdown={markdown} setMarkdown={setMarkdown} section={section} setSection={setSection} />}
-              {kind === "text" && <TextFields {...datasetProps} template={template} setTemplate={setTemplate} />}
-              {kind === "artifact" && (
-                <ArtifactFields {...datasetProps} value={artifact} onChange={(patch) => setArtifact((prev) => ({ ...prev, ...patch }))} />
-              )}
-              <PlacementFields
-                kind={kind}
-                page={page}
-                setPage={setPage}
-                colSpan={colSpan}
-                colStart={colStart}
-                setColStart={setColStart}
-                section={kind === "markdown" && section}
-                action={action}
-                onAction={(patch) => setAction((prev) => ({ ...prev, ...patch }))}
-                pages={pages}
-                params={params}
-              />
+              <section className={DRAWER_SECTION}>
+                {isQueryKind(kind) && (
+                  <QueryFields kind={kind} value={query} onChange={patchQuery} columnsError={columnsError} params={params} nextFilterId={nextFilterId} envId={envs.find((e) => envIds.includes(e.id))?.id} />
+                )}
+                {kind === "markdown" && <MarkdownFields markdown={markdown} setMarkdown={setMarkdown} section={section} setSection={setSection} />}
+                {kind === "text" && <TextFields {...datasetProps} template={template} setTemplate={setTemplate} />}
+                {kind === "artifact" && (
+                  <ArtifactFields {...datasetProps} value={artifact} onChange={(patch) => setArtifact((prev) => ({ ...prev, ...patch }))} />
+                )}
+              </section>
+
+              <section className={DRAWER_SECTION}>
+                {kind !== "markdown" && (
+                  <div className="grid grid-cols-12 gap-2.5 items-end">
+                    <label className={cx(field, refreshMode === "custom" ? "col-span-8" : "col-span-12")}>
+                      <span>{t("dashboards.autoRefresh")}</span>
+                      <Select
+                        label={t("dashboards.autoRefresh")}
+                        value={refreshMode}
+                        options={[
+                          { value: "inherit", label: t("dashboards.autoRefreshInherit") },
+                          { value: "0", label: t("dashboards.autoRefreshOff") },
+                          { value: "1", label: t("dashboards.autoRefreshEvery", { count: 1 }) },
+                          { value: "5", label: t("dashboards.autoRefreshEvery", { count: 5 }) },
+                          { value: "15", label: t("dashboards.autoRefreshEvery", { count: 15 }) },
+                          { value: "30", label: t("dashboards.autoRefreshEvery", { count: 30 }) },
+                          { value: "60", label: t("dashboards.autoRefreshEvery", { count: 60 }) },
+                          { value: "custom", label: t("dashboards.autoRefreshCustom") },
+                        ]}
+                        onChange={setRefreshMode}
+                      />
+                    </label>
+                    {refreshMode === "custom" && (
+                      <label className={cx(field, "col-span-4")}>
+                        <span>{t("dashboards.autoRefreshMinutes")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          step={1}
+                          value={customRefresh}
+                          onChange={(e) => setCustomRefresh(e.target.value)}
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+                <PlacementFields
+                  kind={kind}
+                  page={page}
+                  setPage={setPage}
+                  colSpan={colSpan}
+                  colStart={colStart}
+                  setColStart={setColStart}
+                  section={kind === "markdown" && section}
+                  action={action}
+                  onAction={(patch) => setAction((prev) => ({ ...prev, ...patch }))}
+                  pages={pages}
+                  params={params}
+                />
+                <details className="grid gap-1 pt-1 border-t border-line/60" open={Boolean(css)}>
+                  <summary className="text-xs font-medium text-fg-2 cursor-pointer">{t("dashboards.widgetCss")}</summary>
+                  <label className={cx(field, "mt-1.5")}>
+                    <span className="sr-only">{t("dashboards.widgetCss")}</span>
+                    <textarea className="mono text-xs min-h-[96px]" spellCheck={false} value={css} onChange={(e) => setCss(e.target.value)}
+                      placeholder={":scope { border-color: var(--accent) }\n[data-part=header] { background: var(--accent-soft) }"} />
+                  </label>
+                  <p className="m-0 text-2xs text-fg-3">{t("dashboards.widgetCssHint")}</p>
+                </details>
+              </section>
             </div>
-            <div className="flex justify-end gap-2 px-4 py-3 border-t border-line">
+            <div className="flex justify-end gap-2 px-5 py-3 border-t border-line shrink-0 bg-surface">
               <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
               <Button type="submit" variant="primary" disabled={saving}>{t("common.save")}</Button>
             </div>

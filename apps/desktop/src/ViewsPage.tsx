@@ -20,7 +20,10 @@ import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
 import { modalOpen } from "./modal";
 import Select from "./Select";
 import { readPref, writePref } from "./prefs";
+import { relativeTime, useNow } from "./time";
+import { formatDateTime } from "./i18n/format";
 import type { WidgetLayout } from "./dashboards/WidgetCard";
+import { compactGrid, placeWidget, resolveGrid, rowsForHeight, sortVisualOrder } from "./dashboards/gridLayout";
 import { DashboardGrid } from "./dashboards/DashboardGrid";
 import { WidgetEditorDialog } from "./dashboards/WidgetEditorDialog";
 import { DashboardSettingsDialog, keepReferences } from "./dashboards/DashboardSettingsDialog";
@@ -46,9 +49,11 @@ import {
 const CONFLICT = "validation.dashboard.conflict";
 /** Dashboard pages kept mounted (hidden) after leaving them, so coming back redraws nothing. */
 const KEEP_PAGES = 3;
-const AUTO_REFRESH_MINUTES = [0, 1, 5, 15] as const;
+const AUTO_REFRESH_MINUTES = [0, 1, 5, 15, 30, 60] as const;
+const MAX_AUTO_REFRESH_MINUTES = 60;
+const clampAutoRefresh = (n: number) => Number.isFinite(n) && n >= 1 ? Math.min(MAX_AUTO_REFRESH_MINUTES, Math.round(n)) : 0;
 const autoRefreshKey = (id: string) => `odx.dashboards.autoRefresh.${id}`;
-const storedAutoRefresh = (id: string) => readPref(autoRefreshKey(id), (raw) => Number(raw) || undefined, 0);
+const storedAutoRefresh = (id: string) => readPref(autoRefreshKey(id), (raw) => clampAutoRefresh(Number(raw)) || undefined, 0);
 
 /** The list as loaded, reusing the version already held of each dashboard when it is the same or newer: unchanged
  * dashboards keep their identity (their widgets re-render nothing), and a list fetched before a save landed never undoes it. */
@@ -454,17 +459,81 @@ function ViewsPage({
 
   // Auto-refresh, per dashboard on this device; it pauses while the page or the window is hidden.
   const [autoRefresh, setAutoRefresh] = useState<Record<string, number>>({});
+  const [customRefresh, setCustomRefresh] = useState<string | null>(null);
+  useEffect(() => { setCustomRefresh(null); }, [selected?.id]);
   const autoMinutes = selected ? (autoRefresh[selected.id] ?? storedAutoRefresh(selected.id)) : 0;
+  const selectedRuns = runs.of(selected?.id ?? null);
+  const lastUpdatedIso = useMemo(() => {
+    let latestMs = 0;
+    let latestIso: string | null = null;
+    for (const w of visibleWidgets) {
+      const at = selectedRuns.results[w.id]?.at;
+      if (!at) continue;
+      const ms = Date.parse(at);
+      if (Number.isFinite(ms) && ms > latestMs) {
+        latestMs = ms;
+        latestIso = at;
+      }
+    }
+    return latestIso;
+  }, [visibleWidgets, selectedRuns.results]);
+  const now = useNow(Boolean(lastUpdatedIso && focused && pageVisible && !editMode), 30_000);
   const changeAutoRefresh = (minutes: number) => {
     if (!selected) return;
-    setAutoRefresh((prev) => ({ ...prev, [selected.id]: minutes }));
-    writePref(autoRefreshKey(selected.id), String(minutes));
+    const clamped = clampAutoRefresh(minutes);
+    setAutoRefresh((prev) => ({ ...prev, [selected.id]: clamped }));
+    writePref(autoRefreshKey(selected.id), String(clamped));
   };
+  const autoRefreshOptions = useMemo(() => {
+    const presets: number[] = [...AUTO_REFRESH_MINUTES];
+    if (autoMinutes > 0 && !presets.includes(autoMinutes)) {
+      presets.push(autoMinutes);
+      presets.sort((a, b) => a - b);
+    }
+    return [
+      ...presets.map((m) => ({ value: String(m), label: m ? t("dashboards.autoRefreshEvery", { count: m }) : t("dashboards.autoRefreshOff") })),
+      { value: "custom", label: t("dashboards.autoRefreshCustom") },
+    ];
+  }, [autoMinutes, t]);
+  const runWidgetsRef = useRef((ids: string[]) => {
+    if (!selected) return;
+    const byId = new Map(visibleWidgets.map((w) => [w.id, w]));
+    for (const id of ids) {
+      const w = byId.get(id);
+      if (w) void runs.run(selected.id, w, paramValues);
+    }
+  });
+  runWidgetsRef.current = (ids: string[]) => {
+    if (!selected) return;
+    const byId = new Map(visibleWidgets.map((w) => [w.id, w]));
+    for (const id of ids) {
+      const w = byId.get(id);
+      if (w) void runs.run(selected.id, w, paramValues);
+    }
+  };
+  const refreshSchedule = useMemo(() => {
+    const groups = new Map<number, string[]>();
+    for (const w of visibleWidgets) {
+      if (w.spec.kind === "markdown") continue;
+      const mins = w.refresh_minutes !== undefined ? w.refresh_minutes : autoMinutes;
+      if (mins > 0) {
+        const list = groups.get(mins) ?? [];
+        list.push(w.id);
+        groups.set(mins, list);
+      }
+    }
+    return [...groups.entries()].sort((a, b) => a[0] - b[0]);
+  }, [visibleWidgets, autoMinutes]);
+  const refreshScheduleKey = refreshSchedule.map(([m, ids]) => `${m}:${ids.join(",")}`).join("|");
   useEffect(() => {
-    if (!autoMinutes || !focused || !pageVisible) return;
-    const timer = window.setInterval(() => { if (!document.hidden) refreshPageRef.current(); }, autoMinutes * 60_000);
-    return () => window.clearInterval(timer);
-  }, [autoMinutes, focused, pageVisible, selected?.id]);
+    if (!focused || !pageVisible || refreshSchedule.length === 0) return;
+    const timers = refreshSchedule.map(([mins, ids]) =>
+      window.setInterval(() => { if (!document.hidden) runWidgetsRef.current(ids); }, mins * 60_000),
+    );
+    return () => { for (const timer of timers) window.clearInterval(timer); };
+    // refreshScheduleKey captures every (minutes, widget ids) bucket without resetting timers on unrelated renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshScheduleKey, focused, pageVisible, selected?.id]);
 
   const applyAction = useCallback((action: WidgetAction, value: unknown, label?: string) => {
     if (action.kind === "set_param") {
@@ -498,6 +567,31 @@ function ViewsPage({
     return dash ? loadMore(dash.id, widget, paramValuesRef.current, offset) : Promise.resolve();
   }, [loadMore]);
 
+  // Snapshot of a dashboard when entering edit mode, so Cancel can restore its pre-edit layout/widgets.
+  const editSnapshot = useRef<Record<string, Dashboard>>({});
+  const enterEdit = useCallback(() => {
+    const dash = selectedRef.current;
+    if (!dash) return;
+    editSnapshot.current[dash.id] = dash;
+    updateView(() => ({ editing: true }));
+  }, [updateView]);
+  const finishEdit = useCallback(() => {
+    const dash = selectedRef.current;
+    if (dash) delete editSnapshot.current[dash.id];
+    updateView(() => ({ editing: false }));
+  }, [updateView]);
+  const cancelEdit = useCallback(() => {
+    const dash = selectedRef.current;
+    if (!dash) return;
+    const before = editSnapshot.current[dash.id];
+    delete editSnapshot.current[dash.id];
+    updateView(() => ({ editing: false }));
+    if (before && JSON.stringify(before.widgets) !== JSON.stringify(dash.widgets)) {
+      setDashboards((prev) => prev?.map((d) => (d.id === dash.id ? { ...d, widgets: before.widgets } : d)) ?? prev);
+      save(dash.id, (base) => dashboardToDraft(base, before.widgets)).catch(showError);
+    }
+  }, [save, showError, updateView]);
+
   /** Shows a widget change at once and saves it; a failed save is taken back by the reload. */
   const changeWidgets = useCallback((change: (widgets: DashboardWidget[]) => DashboardWidget[]) => {
     const dash = selectedRef.current;
@@ -507,27 +601,94 @@ function ViewsPage({
   }, [save, showError]);
 
   const layoutWidget = useCallback((widgetId: string, layout: WidgetLayout) => {
-    changeWidgets((widgets) => widgets.map((w) => (w.id === widgetId ? { ...w, ...layout } : w)));
-  }, [changeWidgets]);
-
-  const moveWidget = useCallback((activeId: string, overId: string) => {
     changeWidgets((widgets) => {
-      const from = widgets.findIndex((w) => w.id === activeId);
-      const to = widgets.findIndex((w) => w.id === overId);
-      if (from === -1 || to === -1 || from === to) return widgets;
-      const next = [...widgets];
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
+      const updated = widgets.map((w) => (w.id === widgetId ? { ...w, ...layout } : w));
+      const target = updated.find((w) => w.id === widgetId);
+      if (!target) return updated;
       const firstPage = selectedRef.current?.pages[0]?.id;
-      const targetPage = moved.page ?? firstPage;
-      // Clear stale column anchors on the reordered page so dense packing never jumps widgets out of order.
-      return next.map((w) => ((w.page ?? firstPage) === targetPage && w.col_start !== undefined ? { ...w, col_start: undefined } : w));
+      const targetPage = target.page ?? firstPage;
+      const pageWidgets = updated.filter((w) => (w.page ?? firstPage) === targetPage);
+      if (!pageWidgets.some((w) => w.row_start != null)) return updated;
+      const rects = resolveGrid(pageWidgets);
+      const rect = rects.find((r) => r.id === widgetId);
+      if (!rect) return updated;
+      const settled = sortVisualOrder(placeWidget(rects, widgetId, rect.colStart, rect.rowStart));
+      const byId = new Map(settled.map((r, idx) => [r.id, { col_start: r.colStart, row_start: r.rowStart, order: idx }]));
+      const pageIds = new Set(byId.keys());
+      const resolved = updated.map((w) => {
+        const pos = byId.get(w.id);
+        return pos ? { ...w, col_start: pos.col_start, row_start: pos.row_start } : w;
+      });
+      const sortedPage = resolved.filter((w) => pageIds.has(w.id)).sort((a, b) => byId.get(a.id)!.order - byId.get(b.id)!.order);
+      let cursor = 0;
+      return resolved.map((w) => (pageIds.has(w.id) ? sortedPage[cursor++] : w));
     });
   }, [changeWidgets]);
 
+  const placeWidgets = useCallback((positions: Array<{ id: string; col_start: number; row_start: number }>) => {
+    if (!positions.length) return;
+    changeWidgets((widgets) => {
+      const byId = new Map(positions.map((p, idx) => [p.id, { ...p, order: idx }]));
+      const pageIds = new Set(byId.keys());
+      const updated = widgets.map((w) => {
+        const pos = byId.get(w.id);
+        return pos ? { ...w, col_start: pos.col_start, row_start: pos.row_start } : w;
+      });
+      // Reorder the affected page's widgets into visual reading order while keeping other pages untouched.
+      const sortedPage = updated.filter((w) => pageIds.has(w.id)).sort((a, b) => (byId.get(a.id)!.order - byId.get(b.id)!.order));
+      let cursor = 0;
+      return updated.map((w) => (pageIds.has(w.id) ? sortedPage[cursor++] : w));
+    });
+  }, [changeWidgets]);
+
+  const compactPage = useCallback(() => {
+    const dash = selectedRef.current;
+    if (!dash) return;
+    const firstPage = dash.pages[0]?.id;
+    const currentPage = (dash.id && viewStates[dash.id]?.page) || firstPage;
+    const pageWidgets = dash.widgets.filter((w) => (w.page ?? firstPage) === currentPage);
+    if (!pageWidgets.length) return;
+    // Reset manual heights on content-sized widgets (never charts/artifacts) so stretched cards shrink back to their content.
+    const autoHeightKinds = new Set(["markdown", "text", "kpi", "table", "pivot"]);
+    const normalized = pageWidgets.map((w) => (autoHeightKinds.has(w.spec.kind) ? { ...w, height: undefined } : w));
+    const measured: Record<string, number> = {};
+    for (const w of normalized) {
+      const el = document.querySelector<HTMLElement>(`[data-odx-widget="${CSS.escape(w.id)}"]`);
+      if (!el) continue;
+      if (autoHeightKinds.has(w.spec.kind)) {
+        const header = el.querySelector<HTMLElement>("[data-part='header']");
+        const body = el.querySelector<HTMLElement>("[data-part='body']");
+        const naturalH = (header?.offsetHeight ?? 0) + (body?.scrollHeight ?? 0);
+        if (naturalH > 0) measured[w.id] = rowsForHeight(naturalH);
+      } else {
+        const h = el.getBoundingClientRect().height;
+        if (h > 0) measured[w.id] = rowsForHeight(h);
+      }
+    }
+    const compacted = sortVisualOrder(compactGrid(resolveGrid(normalized, measured)));
+    const byId = new Map(compacted.map((r, idx) => [r.id, { col_start: r.colStart, col_span: r.colSpan, row_start: r.rowStart, order: idx }]));
+    const pageIds = new Set(byId.keys());
+    changeWidgets((widgets) => {
+      const updated = widgets.map((w) => {
+        const pos = byId.get(w.id);
+        if (!pos) return w;
+        return {
+          ...w,
+          col_start: pos.col_start,
+          col_span: pos.col_span,
+          row_start: pos.row_start,
+          height: autoHeightKinds.has(w.spec.kind) ? undefined : w.height,
+        };
+      });
+      const sortedPage = updated.filter((w) => pageIds.has(w.id)).sort((a, b) => byId.get(a.id)!.order - byId.get(b.id)!.order);
+      let cursor = 0;
+      return updated.map((w) => (pageIds.has(w.id) ? sortedPage[cursor++] : w));
+    });
+  }, [changeWidgets, viewStates]);
+
   // The copy goes right after the original and runs once the save lands (its updated_at reruns new widgets).
   const duplicateWidget = useCallback((widget: DashboardWidget) => {
-    const copy = { ...widget, id: `w-${crypto.randomUUID().slice(0, 8)}`, title: t("dashboards.copyName", { name: widget.title }), col_start: undefined };
+    const copy = { ...widget, id: `w-${crypto.randomUUID().slice(0, 8)}`, title: t("dashboards.copyName", { name: widget.title }), col_start: undefined, row_start: undefined };
     changeWidgets((widgets) => {
       const at = widgets.findIndex((w) => w.id === widget.id);
       return at === -1 ? [...widgets, copy] : [...widgets.slice(0, at + 1), copy, ...widgets.slice(at + 1)];
@@ -684,7 +845,7 @@ function ViewsPage({
         )}
 
         {(!focused || !selected) && (
-          <div className={empty}>
+          <div className={cx(empty, "min-h-full")}>
             <div className={emptyIcon()}><Icon name="table" /></div>
             <h2 className="m-0 text-base font-semibold text-fg">{t("dashboards.selectOrCreate")}</h2>
             <p className="m-0 text-sm text-fg-3 max-w-[448px] text-center">{t("dashboards.selectHint")}</p>
@@ -757,14 +918,53 @@ function ViewsPage({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                {!editMode && lastUpdatedIso && (
+                  <span
+                    className="text-xs text-fg-3 tabular-nums mr-1"
+                    data-tip={formatDateTime(new Date(lastUpdatedIso), { dateStyle: "short", timeStyle: "medium" })}
+                  >
+                    {t("dashboards.updatedAgo", { time: relativeTime(lastUpdatedIso, now) })}
+                  </span>
+                )}
                 {!editMode && (
-                  <Select<string>
-                    className="w-auto"
-                    label={t("dashboards.autoRefresh")}
-                    value={String(autoMinutes)}
-                    options={AUTO_REFRESH_MINUTES.map((m) => ({ value: String(m), label: m ? t("dashboards.autoRefreshEvery", { count: m }) : t("dashboards.autoRefreshOff") }))}
-                    onChange={(value) => changeAutoRefresh(Number(value))}
-                  />
+                  customRefresh !== null ? (
+                    <form
+                      className="inline-flex items-center gap-1"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const parsed = Number.parseInt(customRefresh, 10);
+                        if (Number.isFinite(parsed) && parsed >= 1) changeAutoRefresh(parsed);
+                        setCustomRefresh(null);
+                      }}
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={MAX_AUTO_REFRESH_MINUTES}
+                        step={1}
+                        autoFocus
+                        aria-label={t("dashboards.autoRefresh")}
+                        className="w-16 h-7 px-2 border border-line-strong rounded-md bg-surface-2 text-fg text-sm tabular-nums focus:border-accent focus:outline-none"
+                        value={customRefresh}
+                        onChange={(e) => setCustomRefresh(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Escape") setCustomRefresh(null); }}
+                      />
+                      <span className="text-xs text-fg-3">min</span>
+                      <Button size="sm" variant="primary" type="submit">{t("common.save")}</Button>
+                      <Button size="sm" type="button" onClick={() => setCustomRefresh(null)}>{t("common.cancel")}</Button>
+                    </form>
+                  ) : (
+                    <Select<string>
+                      className="w-auto"
+                      label={t("dashboards.autoRefresh")}
+                      value={String(autoMinutes)}
+                      options={autoRefreshOptions}
+                      onChange={(value) => {
+                        if (value === "custom") setCustomRefresh(String(autoMinutes || 10));
+                        else changeAutoRefresh(Number(value));
+                      }}
+                    />
+                  )
                 )}
                 <Button
                   variant={editMode ? undefined : "primary"}
@@ -779,7 +979,17 @@ function ViewsPage({
                     <Icon name="plus" /> {t("dashboards.addWidget")}
                   </Button>
                 )}
-                <Button variant={editMode ? "primary" : undefined} onClick={() => updateView((v) => ({ editing: !v.editing }))}>
+                {editMode && visibleWidgets.length > 1 && (
+                  <Button variant="ghost" onClick={compactPage}>
+                    <Icon name="rows" /> {t("dashboards.compact")}
+                  </Button>
+                )}
+                {editMode && (
+                  <Button variant="ghost" onClick={cancelEdit}>
+                    <Icon name="x" /> {t("common.cancel")}
+                  </Button>
+                )}
+                <Button variant={editMode ? "primary" : undefined} onClick={editMode ? finishEdit : enterEdit}>
                   <Icon name={editMode ? "tick" : "pencil"} /> {editMode ? t("dashboards.doneEditing") : t("dashboards.edit")}
                 </Button>
                 <MoreMenu
@@ -881,7 +1091,7 @@ function ViewsPage({
                       onDelete={setDeletingWidget}
                       onDuplicate={duplicateWidget}
                       onLayout={layoutWidget}
-                      onMove={moveWidget}
+                      onPlace={placeWidgets}
                       openInShell={openInShell}
                       onAction={applyAction}
                       onLoadMore={loadMoreRows}
