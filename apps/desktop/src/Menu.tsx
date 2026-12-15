@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 import { placeInWindow } from "./ContextMenu";
-import { Button, contextMenu, moreMenu } from "./ui";
+import { Button, contextMenu, cx, moreMenu } from "./ui";
 
 /** A menu entry; `null` is a separator. */
 export type MenuItem = { label: string; icon?: IconName; keys?: string; danger?: boolean; disabled?: boolean; run: () => void } | null;
@@ -53,11 +54,12 @@ export function FloatingMenu({ at, label, close, className = contextMenu, alignE
       window.removeEventListener("blur", close);
     };
   }, [close]);
-  return <div ref={ref} className={className} role="menu" aria-label={label} style={{ left: at.left, top: at.top }} onKeyDown={(event) => {
+  // Portal to body so ancestors with contain:paint or transform (dashboard grid, dialogs, scroll lists) never hijack position:fixed.
+  return createPortal(<div ref={ref} className={cx(className, "pointer-events-auto")} role="menu" aria-label={label} style={{ left: at.left, top: at.top }} onKeyDown={(event) => {
     if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); close(); return; }
     onKey?.(event);
     if (!event.defaultPrevented) cycleFocus(event, [...ref.current!.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)")]);
-  }}>{children}</div>;
+  }}>{children}</div>, document.body);
 }
 
 /** A "⋯" button with a menu under its right edge, for actions not used every day. */

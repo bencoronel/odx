@@ -1,21 +1,61 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readThemeTokens, tokensCss, useTheme, useThemeKey, type Theme } from "./theme";
 import { formatAppError, normalizeAppError } from "../appError";
-import { Banner } from "../ui";
+import { dialogContent, dialogOverlay } from "../ConfirmDialog";
+import { Icon } from "../Icon";
+import { Banner, IconButton, selectOption } from "../ui";
 
 // An artifact cannot prove a user click, so record opens are rate-limited instead.
 const OPEN_RECORD_INTERVAL_MS = 1500;
 const MIN_HEIGHT = 120;
-const MAX_HEIGHT = 1200;
+const MAX_HEIGHT = 1600;
 // Live queries an artifact may have in flight; each one also waits for an environment slot.
 const MAX_INFLIGHT_QUERIES = 8;
 const COPY_INTERVAL_MS = 1000;
 const MAX_COPY_CHARS = 1_000_000;
+const MAX_MODAL_HTML_CHARS = 512 * 1024;
+type ModalWidth = "sm" | "md" | "lg" | "xl" | "full" | number;
+type ModalHeight = "auto" | "full" | number;
+type ArtifactModal = { title: string; html: string; width: ModalWidth; height: ModalHeight };
+type SelectOptionItem = { index: number; value: string; label: string; disabled: boolean };
+type ArtifactSelectMenu = {
+  top?: number;
+  bottom?: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+  selectedIndex: number;
+  activeIndex: number;
+  options: SelectOptionItem[];
+};
+const MODAL_WIDTH_PX: Record<"sm" | "md" | "lg" | "xl", number> = {
+  sm: 480,
+  md: 680,
+  lg: 920,
+  xl: 1160,
+};
+const parseModalWidth = (raw: unknown): ModalWidth => {
+  if (raw === "sm" || raw === "md" || raw === "lg" || raw === "xl" || raw === "full") return raw;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(320, Math.min(1400, Math.round(raw)));
+  return "md";
+};
+const parseModalHeight = (raw: unknown): ModalHeight => {
+  if (raw === "auto" || raw === "full") return raw;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(180, Math.min(1200, Math.round(raw)));
+  return "auto";
+};
+const modalWidthCss = (w: ModalWidth) =>
+  w === "full" ? "calc(100vw - 32px)" : `min(${typeof w === "number" ? w : MODAL_WIDTH_PX[w]}px, calc(100vw - 32px))`;
+const modalHeightCss = (h: ModalHeight) =>
+  h === "auto" ? undefined : h === "full" ? "85dvh" : `min(${h}px, 85dvh)`;
 
 const ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;";
 
 type FrameEnvironment = { id: string; name: string };
-type Payload = { datasets: Record<string, unknown>; environments: FrameEnvironment[]; context?: unknown };
+export type ArtifactToastTone = "ok" | "info" | "warn" | "danger";
+type Payload = { datasets: Record<string, unknown>; environments: FrameEnvironment[]; params?: Record<string, unknown>; context?: unknown };
 
 // Runs before the artifact's markup. With an embedded #odx-data block (an exported file) there is no host:
 // the data is read once and every host message is a no-op.
@@ -23,7 +63,7 @@ const BOOTSTRAP = `
 (function () {
   var embedded = document.getElementById("odx-data");
   var exported = !!embedded;
-  var dataListeners = [], themeListeners = [], manualHeight = false, lastHeight = 0;
+  var dataListeners = [], themeListeners = [], modalListeners = [], manualHeight = false, lastHeight = 0;
   var pending = {}, seq = 0, errorCount = 0;
   function ask(msg) {
     return new Promise(function (resolve, reject) {
@@ -71,6 +111,7 @@ const BOOTSTRAP = `
   window.odx = {
     data: exported ? JSON.parse(embedded.textContent) : null,
     environments: [],
+    params: {},
     context: null,
     theme: document.documentElement.dataset.theme,
     exported: exported,
@@ -103,6 +144,77 @@ const BOOTSTRAP = `
         manualHeight = true;
         post({ type: "odx:resize", height: Math.round(height) });
       }
+    },
+    openModal: function (opts) {
+      var o = typeof opts === "string" ? { html: opts } : (opts && typeof opts === "object" ? opts : null);
+      if (!o || typeof o.html !== "string") return;
+      if (exported) {
+        var dlg = document.getElementById("odx-export-modal");
+        if (!dlg) {
+          dlg = document.createElement("dialog");
+          dlg.id = "odx-export-modal";
+          dlg.style.cssText = "padding:0;border:1px solid var(--border-strong);border-radius:var(--radius-lg,8px);background:var(--surface);color:var(--text);max-width:min(720px,92vw);max-height:85vh;width:100%;";
+          document.body.appendChild(dlg);
+        }
+        dlg.innerHTML = "";
+        var bar = document.createElement("div");
+        bar.style.cssText = "display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--border);font-weight:600;font-size:13px;";
+        var h = document.createElement("span");
+        h.textContent = typeof o.title === "string" ? o.title : "";
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "×";
+        btn.onclick = function () { dlg.close(); };
+        bar.appendChild(h);
+        bar.appendChild(btn);
+        var body = document.createElement("div");
+        body.style.cssText = "padding:14px;overflow:auto;max-height:calc(85vh - 50px);";
+        body.innerHTML = o.html;
+        dlg.appendChild(bar);
+        dlg.appendChild(body);
+        if (!dlg.open) dlg.showModal();
+        return;
+      }
+      post({
+        type: "odx:open_modal",
+        title: typeof o.title === "string" ? o.title.slice(0, 160) : "",
+        html: o.html.slice(0, ${MAX_MODAL_HTML_CHARS}),
+        width: o.width === "sm" || o.width === "md" || o.width === "lg" || o.width === "xl" || o.width === "full"
+          ? o.width
+          : (typeof o.width === "number" && Number.isFinite(o.width) ? Math.round(o.width) : "md"),
+        height: o.height === "auto" || o.height === "full"
+          ? o.height
+          : (typeof o.height === "number" && Number.isFinite(o.height) ? Math.round(o.height) : "auto")
+      });
+    },
+    closeModal: function () {
+      if (exported) {
+        var dlg = document.getElementById("odx-export-modal");
+        if (dlg && dlg.open) dlg.close();
+        return;
+      }
+      post({ type: "odx:close_modal" });
+    },
+    setParam: function (param, value, label) {
+      if (typeof param !== "string" || !param) return;
+      post({ type: "odx:set_param", param: param, value: value === undefined ? null : value, label: typeof label === "string" ? label : undefined });
+    },
+    openPage: function (page) {
+      if (typeof page !== "string" || !page) return;
+      post({ type: "odx:open_page", page: page });
+    },
+    toast: function (text, tone) {
+      if (typeof text !== "string" || !text.trim()) return;
+      post({ type: "odx:toast", text: text.slice(0, 240), tone: tone === "ok" || tone === "info" || tone === "warn" || tone === "danger" ? tone : "info" });
+    },
+    refresh: function () {
+      post({ type: "odx:refresh" });
+    },
+    postToParent: function (data) {
+      post({ type: "odx:modal_message", data: data === undefined ? null : data });
+    },
+    onModalMessage: function (cb) {
+      if (typeof cb === "function") modalListeners.push(cb);
     },
     // What only some hosts answer (a plugin page): the host checks each kind against what the page may do.
     request: function (kind, payload) {
@@ -152,8 +264,62 @@ const BOOTSTRAP = `
   window.odx.onTool = function (cb) { if (typeof cb === "function") { toolHandler = cb; runTool(); } };
   window.odx.fetch = function (request) { return window.odx.request("fetch", request); };
   window.odx.openTerminal = function (environment, command) { return window.odx.request("terminal", { environment: environment, command: command }); };
+  // Upgrade native <select> popups to the host's Odx-styled menu (GTK native popups ignore CSS).
+  var activeSelect = null;
+  function openHostSelect(sel) {
+    if (exported || !sel || sel.disabled || sel.multiple || sel.size > 1) return false;
+    var r = sel.getBoundingClientRect();
+    var opts = [];
+    for (var i = 0; i < sel.options.length; i++) {
+      var o = sel.options[i];
+      opts.push({ index: i, value: o.value, label: o.textContent || o.label || "", disabled: !!o.disabled });
+    }
+    if (!opts.length) return false;
+    activeSelect = sel;
+    post({
+      type: "odx:open_select",
+      rect: { left: r.left, top: r.top, bottom: r.bottom, width: r.width, height: r.height },
+      selectedIndex: sel.selectedIndex,
+      options: opts
+    });
+    return true;
+  }
+  document.addEventListener("mousedown", function (ev) {
+    if (exported || ev.button !== 0) return;
+    var sel = ev.target && ev.target.closest ? ev.target.closest("select") : null;
+    if (!sel || sel.disabled || sel.multiple || sel.size > 1) return;
+    ev.preventDefault();
+    sel.focus();
+    openHostSelect(sel);
+  }, true);
+  document.addEventListener("keydown", function (ev) {
+    if (exported) return;
+    var sel = ev.target && ev.target.tagName === "SELECT" ? ev.target : null;
+    if (!sel || sel.disabled || sel.multiple || sel.size > 1) return;
+    if (ev.key === " " || ev.key === "Enter" || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      openHostSelect(sel);
+    }
+  }, true);
   window.addEventListener("message", function (ev) {
     if (exported || ev.source !== parent || !ev.data) return;
+    if (ev.data.type === "odx:select_pick") {
+      var sel = activeSelect;
+      activeSelect = null;
+      if (sel && sel.isConnected && typeof ev.data.index === "number" && ev.data.index >= 0 && ev.data.index < sel.options.length) {
+        if (sel.selectedIndex !== ev.data.index) {
+          sel.selectedIndex = ev.data.index;
+          sel.dispatchEvent(new Event("input", { bubbles: true }));
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        sel.focus();
+      }
+      return;
+    }
+    if (ev.data.type === "odx:modal_message") {
+      emit(modalListeners, ev.data.data);
+      return;
+    }
     if (ev.data.type === "odx:reply" && pending[ev.data.id]) {
       var p = pending[ev.data.id];
       delete pending[ev.data.id];
@@ -161,6 +327,7 @@ const BOOTSTRAP = `
     } else if (ev.data.type === "odx:data") {
       window.odx.data = ev.data.payload;
       window.odx.environments = (ev.data.payload && ev.data.payload.environments) || [];
+      window.odx.params = (ev.data.payload && ev.data.payload.params) || {};
       window.odx.context = (ev.data.payload && ev.data.payload.context) || null;
       emit(dataListeners, ev.data.payload);
       runTool();
@@ -285,7 +452,7 @@ ${opts.title ? `<title>${escapeHtml(opts.title)}</title>` : ""}
 <style id="odx-tokens">${tokensCss(opts.tokens)}</style>
 <style>${BASE_CSS}</style>
 <style>
-  body { margin: 0; padding: 10px; box-sizing: border-box; background: ${opts.embedded ? "var(--bg)" : "transparent"}; color: var(--text); font-family: var(--font-sans, system-ui), system-ui, -apple-system, sans-serif; font-size: 13px; }
+  body { margin: 0; padding: 12px; box-sizing: border-box; background: ${opts.embedded ? "var(--bg)" : "transparent"}; color: var(--text); font-family: var(--font-sans, system-ui), system-ui, -apple-system, sans-serif; font-size: 13px; }
 </style>
 ${data}
 <script>${BOOTSTRAP}</script>
@@ -319,9 +486,17 @@ export function ArtifactFrame({
   onError,
   onLog,
   onRequest,
+  onSetParam,
+  onOpenPage,
+  onToast,
+  onRefresh,
+  params,
   context,
   events,
   loadDocument,
+  onOpenModal,
+  onCloseModal,
+  onModalMessage,
 }: {
   html: string;
   datasets: Record<string, unknown>;
@@ -343,24 +518,89 @@ export function ArtifactFrame({
   events?: Record<string, unknown>;
   /** `odx.request` (storage, write, openTerminal): only hosts that offer them pass it. */
   onRequest?: (kind: string, payload: unknown) => Promise<unknown>;
+  /** Update a dashboard filter parameter from inside an artifact. */
+  onSetParam?: (param: string, value: unknown, label?: string) => void;
+  /** Switch to another dashboard page from inside an artifact. */
+  onOpenPage?: (page: string) => void;
+  /** Show a subtle host toast pill on the card. */
+  onToast?: (text: string, tone: ArtifactToastTone) => void;
+  /** Trigger a widget refresh from inside an artifact (rate-limited). */
+  onRefresh?: () => void;
+  /** Active dashboard parameter values exposed to the artifact in `odx.params` and `onData`. */
+  params?: Record<string, unknown>;
   /** What the host opened it for (a plugin page: the environment), as `odx.context`. */
   context?: unknown;
   /** Hands the document to the host and resolves the URL to load it from. Without it the frame uses srcdoc,
    * which inherits the app's CSP and so runs no inline script (fine for tests, not for the app). */
   loadDocument?: (doc: string) => Promise<string>;
+  /** Internal: nested modal frame delegates back to the parent modal host. */
+  onOpenModal?: (modal: ArtifactModal) => void;
+  onCloseModal?: () => void;
+  onModalMessage?: (data: unknown) => void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const readyRef = useRef(false);
   const lastOpenRef = useRef(0);
   const lastCopyRef = useRef(0);
+  const lastRefreshRef = useRef(0);
   const inflightRef = useRef(0);
-  const handlers = useRef({ onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest });
-  handlers.current = { onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest };
+  const [modal, setModal] = useState<ArtifactModal | null>(null);
+  const [selectMenu, setSelectMenu] = useState<ArtifactSelectMenu | null>(null);
+  const selectMenuRef = useRef<HTMLDivElement>(null);
+  const pickSelectOption = (index: number) => {
+    setSelectMenu(null);
+    iframeRef.current?.contentWindow?.postMessage({ type: "odx:select_pick", index }, "*");
+  };
+  useEffect(() => {
+    if (!selectMenu) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (!selectMenuRef.current?.contains(e.target as Node)) setSelectMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); setSelectMenu(null); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setSelectMenu((cur) => {
+          if (!cur || !cur.options.length) return cur;
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          let next = cur.activeIndex;
+          for (let i = 0; i < cur.options.length; i++) {
+            next = (next + step + cur.options.length) % cur.options.length;
+            if (!cur.options[next].disabled) break;
+          }
+          return { ...cur, activeIndex: next };
+        });
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const opt = selectMenu.options[selectMenu.activeIndex];
+        if (opt && !opt.disabled) pickSelectOption(opt.index);
+      }
+    };
+    const onScroll = () => setSelectMenu(null);
+    document.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [selectMenu]);
+  useLayoutEffect(() => {
+    if (!selectMenu || !selectMenuRef.current) return;
+    const menuWidth = selectMenuRef.current.offsetWidth;
+    const clampedLeft = Math.max(8, Math.min(selectMenu.left, window.innerWidth - menuWidth - 8));
+    if (clampedLeft !== selectMenu.left) setSelectMenu((cur) => cur ? { ...cur, left: clampedLeft } : cur);
+  }, [selectMenu]);
+  const handlers = useRef({ onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest, onSetParam, onOpenPage, onToast, onRefresh, onOpenModal, onCloseModal, onModalMessage });
+  handlers.current = { onOpenRecord, onOpenUrl, onQuery, onCopy, onError, onLog, onRequest, onSetParam, onOpenPage, onToast, onRefresh, onOpenModal, onCloseModal, onModalMessage };
   const [frameHeight, setFrameHeight] = useState(height);
   const theme = useTheme();
   const themeKey = useThemeKey();
-  const latest = useRef({ datasets, environments, theme, context, events });
-  latest.current = { datasets, environments, theme, context, events };
+  const latest = useRef({ datasets, environments, theme, params, context, events });
+  latest.current = { datasets, environments, theme, params, context, events };
   // What each event last sent, so only changes go out.
   const sentEvents = useRef<Record<string, string>>({});
 
@@ -402,14 +642,19 @@ export function ArtifactFrame({
         win.postMessage({ type: "odx:event", name, data }, "*");
       }
     } else if (kind === "data") {
-      const payload: Payload = { datasets: now.datasets, environments: now.environments, ...(now.context === undefined ? {} : { context: now.context }) };
+      const payload: Payload = {
+        datasets: now.datasets,
+        environments: now.environments,
+        ...(now.params === undefined ? {} : { params: now.params }),
+        ...(now.context === undefined ? {} : { context: now.context }),
+      };
       win.postMessage({ type: "odx:data", payload }, "*");
     } else {
       win.postMessage({ type: "odx:theme", theme: now.theme, css: tokensCss(readThemeTokens()) }, "*");
     }
   };
 
-  useEffect(() => send("data"), [datasets, environments, context]);
+  useEffect(() => send("data"), [datasets, environments, params, context]);
   useEffect(() => send("theme"), [theme, themeKey]);
   useEffect(() => send("events"), [events]);
 
@@ -426,7 +671,7 @@ export function ArtifactFrame({
     };
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
-      const msg = ev.data as { type?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown; kind?: unknown; payload?: unknown; level?: unknown } | null;
+      const msg = ev.data as { type?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown; kind?: unknown; payload?: unknown; level?: unknown; title?: unknown; html?: unknown; width?: unknown; param?: unknown; value?: unknown; label?: unknown; page?: unknown; tone?: unknown; rect?: unknown; selectedIndex?: unknown; options?: unknown; data?: unknown } | null;
       if (!msg || typeof msg !== "object") return;
       const h = handlers.current;
       if (msg.type === "odx:ready") {
@@ -466,6 +711,64 @@ export function ArtifactFrame({
         h.onLog?.(msg.level, msg.message.slice(0, 2000));
       } else if (msg.type === "odx:resize" && typeof msg.height === "number" && msg.height >= MIN_HEIGHT && msg.height <= MAX_HEIGHT) {
         setFrameHeight(Math.round(msg.height));
+      } else if (msg.type === "odx:open_modal" && typeof msg.html === "string") {
+        const next: ArtifactModal = {
+          title: typeof msg.title === "string" ? msg.title.slice(0, 160) : "",
+          html: msg.html.slice(0, MAX_MODAL_HTML_CHARS),
+          width: parseModalWidth(msg.width),
+          height: parseModalHeight(msg.height),
+        };
+        if (h.onOpenModal) h.onOpenModal(next);
+        else setModal(next);
+      } else if (msg.type === "odx:close_modal") {
+        if (h.onCloseModal) h.onCloseModal();
+        else setModal(null);
+      } else if (msg.type === "odx:modal_message") {
+        h.onModalMessage?.(msg.data ?? null);
+      } else if (msg.type === "odx:set_param" && typeof msg.param === "string" && msg.param) {
+        h.onSetParam?.(msg.param, msg.value ?? null, typeof msg.label === "string" ? msg.label : undefined);
+      } else if (msg.type === "odx:open_page" && typeof msg.page === "string" && msg.page) {
+        h.onOpenPage?.(msg.page);
+      } else if (msg.type === "odx:toast" && typeof msg.text === "string" && msg.text.trim()) {
+        const tone: ArtifactToastTone = msg.tone === "ok" || msg.tone === "info" || msg.tone === "warn" || msg.tone === "danger" ? msg.tone : "info";
+        h.onToast?.(msg.text.slice(0, 240), tone);
+      } else if (msg.type === "odx:refresh") {
+        const now = Date.now();
+        if (now - lastRefreshRef.current >= 1000) {
+          lastRefreshRef.current = now;
+          h.onRefresh?.();
+        }
+      } else if (msg.type === "odx:open_select" && Array.isArray(msg.options) && msg.rect && typeof msg.rect === "object") {
+        const frameRect = iframeRef.current?.getBoundingClientRect();
+        if (!frameRect) return;
+        const r = msg.rect as { left?: unknown; top?: unknown; bottom?: unknown; width?: unknown };
+        if (typeof r.left !== "number" || typeof r.top !== "number" || typeof r.bottom !== "number" || typeof r.width !== "number") return;
+        const opts: SelectOptionItem[] = msg.options
+          .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+          .map((o, i) => ({
+            index: typeof o.index === "number" ? o.index : i,
+            value: typeof o.value === "string" ? o.value : "",
+            label: typeof o.label === "string" ? o.label : "",
+            disabled: Boolean(o.disabled),
+          }));
+        if (!opts.length) return;
+        const maxHeight = Math.min(260, window.innerHeight - 16);
+        const topEdge = frameRect.top + r.top;
+        const bottomEdge = frameRect.top + r.bottom;
+        const below = window.innerHeight - bottomEdge;
+        const above = topEdge;
+        const openBelow = below >= Math.min(maxHeight, opts.length * 32 + 8) || below >= above;
+        const availableHeight = openBelow ? Math.min(maxHeight, below - 8) : Math.min(maxHeight, above - 8);
+        const selectedIndex = typeof msg.selectedIndex === "number" && msg.selectedIndex >= 0 && msg.selectedIndex < opts.length ? msg.selectedIndex : 0;
+        setSelectMenu({
+          ...(openBelow ? { top: bottomEdge + 4 } : { bottom: window.innerHeight - topEdge + 4 }),
+          left: Math.max(8, Math.min(frameRect.left + r.left, window.innerWidth - r.width - 8)),
+          width: r.width,
+          maxHeight: Math.max(80, availableHeight),
+          selectedIndex,
+          activeIndex: selectedIndex,
+          options: opts,
+        });
       }
     };
     window.addEventListener("message", onMessage);
@@ -474,16 +777,101 @@ export function ArtifactFrame({
 
   if (loadError) return <Banner tone="danger" role="alert">{loadError}</Banner>;
   return (
-    <iframe
-      // A new frame per document, so each change of code is a fresh navigation.
-      key={loadDocument ? src ?? "" : undefined}
-      ref={iframeRef}
-      title={title || "Odx Artifact"}
-      sandbox="allow-scripts"
-      {...(loadDocument ? { src: src ?? "about:blank" } : { srcDoc })}
-      className={fill ? "w-full h-full border-0 rounded-sm bg-transparent" : "w-full border-0 rounded-sm bg-transparent"}
-      style={fill ? undefined : { height: frameHeight }}
-      data-testid="dashboard-artifact-frame"
-    />
+    <>
+      <iframe
+        // A new frame per document, so each change of code is a fresh navigation.
+        key={loadDocument ? src ?? "" : undefined}
+        ref={iframeRef}
+        title={title || "Odx Artifact"}
+        sandbox="allow-scripts"
+        {...(loadDocument ? { src: src ?? "about:blank" } : { srcDoc })}
+        className={fill ? "w-full h-full border-0 rounded-sm bg-transparent" : "w-full border-0 rounded-sm bg-transparent"}
+        style={fill ? undefined : { height: frameHeight }}
+        data-testid="dashboard-artifact-frame"
+      />
+      {selectMenu && createPortal(
+        <div
+          ref={selectMenuRef}
+          role="listbox"
+          className="select-menu fixed z-130 overflow-auto p-[3px] border border-line-strong rounded-md bg-surface shadow-pop"
+          style={{
+            top: selectMenu.top ?? "auto",
+            bottom: selectMenu.bottom ?? "auto",
+            left: selectMenu.left,
+            minWidth: selectMenu.width,
+            maxWidth: "min(360px, calc(100vw - 16px))",
+            maxHeight: selectMenu.maxHeight,
+          }}
+        >
+          {selectMenu.options.map((opt) => (
+            <div
+              key={opt.index}
+              role="option"
+              aria-selected={opt.index === selectMenu.selectedIndex}
+              aria-disabled={opt.disabled || undefined}
+              className={selectOption(opt.index === selectMenu.activeIndex)}
+              style={opt.disabled ? { opacity: 0.45, pointerEvents: "none" } : undefined}
+              onMouseEnter={() => setSelectMenu((cur) => cur ? { ...cur, activeIndex: opt.index } : cur)}
+              onMouseDown={(e) => { e.preventDefault(); if (!opt.disabled) pickSelectOption(opt.index); }}
+            >
+              <span className="inline-flex items-center w-5 flex-[0_0_20px] text-accent-text [&_.icon]:size-[13px]" aria-hidden="true">
+                {opt.index === selectMenu.selectedIndex && <Icon name="check" />}
+              </span>
+              <span>{opt.label}</span>
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
+      {modal && (
+        <Dialog.Root open onOpenChange={(open) => { if (!open) setModal(null); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className={dialogOverlay} />
+            <Dialog.Content
+              className={`${dialogContent} max-h-[85dvh] p-0 gap-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden`}
+              style={{ width: modalWidthCss(modal.width), height: modalHeightCss(modal.height) }}
+              aria-describedby={undefined}
+            >
+              <header className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-line bg-surface shrink-0">
+                <Dialog.Title className="m-0 text-sm font-semibold text-fg truncate">
+                  {modal.title || title || "Odx"}
+                </Dialog.Title>
+                <Dialog.Close asChild>
+                  <IconButton aria-label="Close"><Icon name="x" /></IconButton>
+                </Dialog.Close>
+              </header>
+              <div className={modal.height === "auto" ? "min-h-0 overflow-y-auto bg-bg" : "min-h-0 bg-bg"}>
+                <ArtifactFrame
+                  html={modal.html}
+                  datasets={datasets}
+                  height={typeof modal.height === "number" ? modal.height : 240}
+                  environments={environments}
+                  title={modal.title || title}
+                  fill={modal.height !== "auto"}
+                  onOpenRecord={onOpenRecord}
+                  onOpenUrl={onOpenUrl}
+                  onQuery={onQuery}
+                  onCopy={onCopy}
+                  onError={onError}
+                  onLog={onLog}
+                  onRequest={onRequest}
+                  onSetParam={onSetParam}
+                  onOpenPage={onOpenPage}
+                  onToast={onToast}
+                  onRefresh={onRefresh}
+                  params={params}
+                  context={context}
+                  events={events}
+                  loadDocument={loadDocument}
+                  onOpenModal={setModal}
+                  onCloseModal={() => setModal(null)}
+                  onModalMessage={(data) => iframeRef.current?.contentWindow?.postMessage({ type: "odx:modal_message", data }, "*")}
+                />
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+    </>
   );
 }

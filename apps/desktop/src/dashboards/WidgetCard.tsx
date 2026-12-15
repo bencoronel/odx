@@ -3,9 +3,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import { ipc, type DashboardParam, type DashboardWidget, type Environment, type PivotRow, type WidgetAction, type WidgetEnvironment, type WidgetRunResult } from "../ipc";
 import { DataTable, KpiDelta, KpiProgress, KpiSparkline, MarkdownBlock, PivotTable, TextBlock, clickValue, formatCell, pivotRowsTable, scroller } from "./NativeWidgets";
+import { defaultRowSpan } from "./gridLayout";
 import { Icon, isIconName } from "../Icon";
 import { MoreMenu } from "../Menu";
-import { ArtifactFrame, artifactExportHtml } from "./ArtifactFrame";
+import { ArtifactFrame, artifactExportHtml, type ArtifactToastTone } from "./ArtifactFrame";
 import { useTheme } from "./theme";
 import { scopeCss } from "./scopedCss";
 import { PluginRecordActions } from "../pluginHost";
@@ -15,6 +16,7 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { Banner, Button, Chip, IconButton, banner, cx } from "../ui";
 import CopyButton from "../CopyButton";
 import { useStable } from "../pageVisibility";
+import { readPref, writePref } from "../prefs";
 import { ConfirmDialog, dialogContent, dialogOverlay } from "../ConfirmDialog";
 
 // echarts is most of the dashboards' code: it loads with the first chart.
@@ -32,13 +34,13 @@ export const GAP_PX = 12;
 const ROW_STEP = ROW_PX + GAP_PX;
 export const rowsFor = (height: number) => Math.max(1, Math.round((height + GAP_PX) / ROW_STEP));
 export const heightFor = (rows: number) => rows * ROW_STEP - GAP_PX;
-const MIN_HEIGHT = heightFor(4);
+const MIN_HEIGHT = heightFor(3);
 const MIN_HEIGHT_KPI = heightFor(3);
 const MAX_HEIGHT = heightFor(30);
-type Edge = "left" | "right" | "top" | "bottom";
-type Layout = { col_start?: number; col_span: number; height?: number };
-const EDGES: Edge[] = ["left", "right", "top", "bottom"];
-const EDGE_CLASSES: Record<Edge, string> = {
+type Edge = "left" | "right" | "top" | "bottom" | "corner";
+type Layout = { col_start?: number; row_start?: number; col_span: number; height?: number };
+const EDGES: Exclude<Edge, "corner">[] = ["left", "right", "top", "bottom"];
+const EDGE_CLASSES: Record<Exclude<Edge, "corner">, string> = {
   left: "top-0 left-0 h-full w-2 cursor-ew-resize",
   right: "top-0 right-0 h-full w-2 cursor-ew-resize",
   top: "top-0 left-0 w-full h-1.5 cursor-ns-resize",
@@ -160,7 +162,7 @@ export const WidgetCard = memo(function WidgetCard({
 }) {
   const { t } = useTranslation();
   const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
-  const [exportNote, setExportNote] = useState("");
+  const [exportNote, setExportNote] = useState<{ text: string; tip?: string; tone?: ArtifactToastTone } | null>(null);
   const theme = useTheme();
   const [full, setFull] = useState(false);
   const refresh = () => onRefresh(widget);
@@ -190,7 +192,7 @@ export const WidgetCard = memo(function WidgetCard({
   const [drag, setDrag] = useState<Layout | null>(null);
   const minSpan = widget.spec.kind === "kpi" ? MIN_SPAN_KPI : MIN_SPAN;
   const minHeight = widget.spec.kind === "kpi" ? MIN_HEIGHT_KPI : MIN_HEIGHT;
-  const current: Layout = { col_start: widget.col_start, col_span: widget.col_span, height: widget.height };
+  const current: Layout = { col_start: widget.col_start, row_start: widget.row_start, col_span: widget.col_span, height: widget.height };
   const gridMetrics = (base: Layout) => {
     const el = sectionRef.current;
     const grid = el?.parentElement;
@@ -209,16 +211,28 @@ export const WidgetCard = memo(function WidgetCard({
     const end = start + base.col_span - 1;
     if (edge === "left") {
       const s = Math.max(1, Math.min(end - minSpan + 1, Math.round((pointerX - gridLeft) / step) + 1));
-      return { col_start: s, col_span: end - s + 1, height: base.height };
+      return { col_start: s, row_start: base.row_start, col_span: end - s + 1, height: base.height };
     }
     if (edge === "right") {
       const e = Math.max(start + minSpan - 1, Math.min(12, Math.round((pointerX - gridLeft) / step)));
-      return { col_start: base.col_start, col_span: e - start + 1, height: base.height };
+      return { col_start: base.col_start, row_start: base.row_start, col_span: e - start + 1, height: base.height };
     }
-    const h = heightFor(rowsFor(Math.max(minHeight, Math.min(MAX_HEIGHT, height + (edge === "bottom" ? dy : -dy)))));
-    return { col_start: base.col_start, col_span: base.col_span, height: h };
+    if (edge === "corner") {
+      const e = Math.max(start + minSpan - 1, Math.min(12, Math.round((pointerX - gridLeft) / step)));
+      const h = heightFor(rowsFor(Math.max(minHeight, Math.min(MAX_HEIGHT, height + dy))));
+      return { col_start: base.col_start, row_start: base.row_start, col_span: e - start + 1, height: h };
+    }
+    const targetRows = rowsFor(Math.max(minHeight, Math.min(MAX_HEIGHT, height + (edge === "bottom" ? dy : -dy))));
+    if (edge === "top" && base.row_start != null) {
+      const oldRows = rowsFor(height);
+      const bottomRow = base.row_start + oldRows - 1;
+      const nextRowStart = Math.max(1, bottomRow - targetRows + 1);
+      const clampedRows = Math.max(rowsFor(minHeight), bottomRow - nextRowStart + 1);
+      return { col_start: base.col_start, row_start: nextRowStart, col_span: base.col_span, height: heightFor(clampedRows) };
+    }
+    return { col_start: base.col_start, row_start: base.row_start, col_span: base.col_span, height: heightFor(targetRows) };
   };
-  const changed = (next: Layout) => next.col_span !== widget.col_span || next.col_start !== widget.col_start || next.height !== widget.height;
+  const changed = (next: Layout) => next.col_span !== widget.col_span || next.col_start !== widget.col_start || next.row_start !== widget.row_start || next.height !== widget.height;
   const startResize = (edge: Edge) => (event: ReactPointerEvent) => {
     const m = gridMetrics(current);
     if (!m) return;
@@ -270,7 +284,7 @@ export const WidgetCard = memo(function WidgetCard({
     }, KEY_RESIZE_SAVE_MS);
   };
   // Double-clicking a top or bottom edge gives the height back to the content.
-  const autoHeight = () => { if (widget.height !== undefined) setLayout({ col_start: widget.col_start, col_span: widget.col_span, height: undefined }); };
+  const autoHeight = () => { if (widget.height !== undefined) setLayout({ col_start: widget.col_start, row_start: widget.row_start, col_span: widget.col_span, height: undefined }); };
 
   // Ids are plain, but quote-safe anyway: the scope selector is built from one.
   const widgetCss = useMemo(() => widget.css ? scopeCss(widget.css, `[data-odx-widget="${widget.id.replace(/[^\w-]/g, "")}"]`, `odx-w${widget.id.replace(/[^\w-]/g, "")}-`) : "", [widget.css, widget.id]);
@@ -292,10 +306,14 @@ export const WidgetCard = memo(function WidgetCard({
   }, [fill, full, isSection]);
   const rows = fill ? rowsFor(shown.height!) : autoRows;
   const gridColumn = shown.col_start ? `${shown.col_start} / span ${shown.col_span}` : `span ${shown.col_span} / span ${shown.col_span}`;
+  const wideGridRow = shown.row_start != null
+    ? `${shown.row_start} / span ${rows ?? defaultRowSpan(widget)}`
+    : rows ? `span ${rows}` : "auto";
   const style = {
     ...sortable?.style,
     "--gc": gridColumn,
     "--gc-md": `span ${Math.max(6, shown.col_span)}`,
+    "--gr": wideGridRow,
     ...(rows ? { gridRow: `span ${rows}` } : {}),
   } as CSSProperties;
 
@@ -316,12 +334,15 @@ export const WidgetCard = memo(function WidgetCard({
       format,
     ).then((saved) => { if (saved) showExported(saved); }, () => flashNote(t("dashboards.exportFailed")));
 
-  const flashNote = (note: string) => {
-    setExportNote(note);
+  const flashNote = (text: string, tip?: string, tone: ArtifactToastTone = "ok") => {
+    setExportNote({ text, tip, tone });
     window.clearTimeout(noteTimer.current);
-    noteTimer.current = window.setTimeout(() => setExportNote(""), 3000);
+    noteTimer.current = window.setTimeout(() => setExportNote(null), 3500);
   };
-  const showExported = (path: string) => flashNote(t("views.exported", { path }));
+  const showExported = (path: string) => {
+    const file = path.split(/[/\\]/).pop() || path;
+    flashNote(t("views.exported", { path: file }), path);
+  };
 
   const exportArtifact = async (html: string, datasets: Record<string, unknown>, environments: WidgetEnvironment[]) => {
     const stem = safeFileStem(widget.title, "artifact");
@@ -329,6 +350,38 @@ export const WidgetCard = memo(function WidgetCard({
   };
 
   const artifactQuery = (query: unknown) => ipc.artifactQuery(dashboardId, widget.id, query);
+  const artifactRequest = async (kind: string, payload: unknown): Promise<unknown> => {
+    const storageKey = `odx.widgetStorage.${dashboardId}.${widget.id}`;
+    if (kind === "storage.get") {
+      return readPref<unknown>(storageKey, (raw) => {
+        try { return JSON.parse(raw); } catch { return undefined; }
+      }, null);
+    }
+    if (kind === "storage.set") {
+      const json = JSON.stringify(payload ?? null);
+      if (json.length > 65_536) throw new Error("storage limit is 64 KB per widget");
+      writePref(storageKey, json);
+      return true;
+    }
+    if (kind === "save_file") {
+      const p = payload && typeof payload === "object" ? payload as { name?: unknown; content?: unknown } : null;
+      if (!p || typeof p.name !== "string" || typeof p.content !== "string") throw new Error("saveFile requires name and content");
+      const name = p.name.replace(/[/\\]/g, "_").trim() || `${safeFileStem(widget.title, "artifact")}.txt`;
+      const saved = await ipc.shellExport(name, p.content);
+      showExported(saved);
+      return saved;
+    }
+    if (kind === "terminal") {
+      if (!openInShell) throw new Error("terminal is unavailable here");
+      const p = payload && typeof payload === "object" ? payload as { environment?: unknown; command?: unknown } : null;
+      if (!p || typeof p.command !== "string" || !p.command.trim()) throw new Error("openTerminal requires a command");
+      const env = envByRef(typeof p.environment === "string" ? p.environment : undefined);
+      if (!env) throw new Error("environment not available for this widget");
+      openInShell(env.name, p.command);
+      return true;
+    }
+    throw new Error("not allowed in a dashboard widget");
+  };
   // A visible note, so an artifact cannot fill the clipboard unnoticed.
   const artifactCopy = (text: string) =>
     navigator.clipboard.writeText(text).then(() => flashNote(t("dashboards.copiedFromArtifact")));
@@ -559,7 +612,6 @@ export const WidgetCard = memo(function WidgetCard({
               <span className="mono">{spec.model}</span>
             </span>
             <div className="flex items-center gap-1.5">
-              {exportNote && <span className="text-ok">{exportNote}</span>}
               {openInShell && targetEnv && widgetEnvs.length === 1 && (
                 <Button
                   size="sm"
@@ -629,20 +681,8 @@ export const WidgetCard = memo(function WidgetCard({
       const datasetsJson = showDatasets ? JSON.stringify(datasets, null, 2) : "";
       return (
         <div className={cx("flex flex-col gap-2", full && "h-full", fill && "flex-1 min-h-0")}>
-          <div className="flex items-center justify-end gap-1.5 text-xs">
-            <Button size="sm" aria-pressed={showDatasets} onClick={() => setShowDatasets((v) => !v)}>
-              {t("dashboards.datasetsJson")}
-            </Button>
-            <Button size="sm" onClick={() => setFull((v) => !v)}>
-              {full ? t("dashboards.exitFullScreen") : t("dashboards.fullScreen")}
-            </Button>
-            {exportNote && <span className="text-ok">{exportNote}</span>}
-            <Button size="sm" onClick={() => void exportArtifact(html, datasets, environments).catch(() => flashNote(t("dashboards.exportFailed")))}>
-              {t("dashboards.exportHtml")}
-            </Button>
-          </div>
           {artifactErrors.length > 0 && (
-            <Banner tone="danger" className="flex items-start gap-2" role="alert">
+            <Banner tone="danger" className="mx-3 mt-3 flex items-start gap-2" role="alert">
               <span className="flex-1 min-w-0">
                 <strong className="block">{t("dashboards.artifactErrors")}</strong>
                 {artifactErrors.map((e) => <span key={e} className="block mono text-2xs break-words">{e}</span>)}
@@ -651,7 +691,7 @@ export const WidgetCard = memo(function WidgetCard({
             </Banner>
           )}
           {showDatasets && (
-            <div className="relative">
+            <div className="relative mx-3 mt-3">
               <div className="absolute top-1 right-1"><CopyButton text={datasetsJson} label={t("dashboards.copyJson")} /></div>
               <pre className="m-0 p-2 pr-20 max-h-[320px] overflow-auto mono text-2xs bg-surface-2 border border-line rounded-sm" data-testid="artifact-datasets">{datasetsJson}</pre>
             </div>
@@ -670,6 +710,12 @@ export const WidgetCard = memo(function WidgetCard({
               onCopy={artifactCopy}
               onError={(message) => { onArtifactError(message); if (spec.plugin) void ipc.pluginLog(spec.plugin, "error", message).catch(() => undefined); }}
               onLog={spec.plugin ? (level, message) => void ipc.pluginLog(spec.plugin!, level, message).catch(() => undefined) : undefined}
+              onRequest={artifactRequest}
+              onSetParam={(param, value, label) => onAction?.({ kind: "set_param", param }, value, label)}
+              onOpenPage={(pageId) => onAction?.({ kind: "open_page", page: pageId }, undefined)}
+              onToast={(text, tone) => flashNote(text, undefined, tone)}
+              onRefresh={refresh}
+              params={paramValues}
               loadDocument={ipc.artifactDocumentUrl}
             />
           </div>
@@ -693,8 +739,7 @@ export const WidgetCard = memo(function WidgetCard({
 
   // Without a header the title and buttons float on hover instead; keep hide_header cards constant height across edit toggles.
   const headerHidden = Boolean(widget.hide_header) && !full;
-  const exportLabel = (spec.kind === "chart" || spec.kind === "pivot") && exportNote ? <span className="text-2xs text-ok mr-1">{exportNote}</span> : null;
-  const canFullScreen = spec.kind === "chart" || spec.kind === "table" || spec.kind === "pivot";
+  const canFullScreen = spec.kind === "chart" || spec.kind === "table" || spec.kind === "pivot" || spec.kind === "artifact";
   const viewTools = (
     <>
       {spec.kind === "chart" && result?.data?.kind === "chart" && result.data.points.length > 0 && (
@@ -718,6 +763,19 @@ export const WidgetCard = memo(function WidgetCard({
           />
         );
       })()}
+      {spec.kind === "artifact" && result?.data?.kind === "artifact" && (() => {
+        const { html, datasets } = result.data;
+        const environments = result.environments;
+        return (
+          <MoreMenu
+            label={tr("views.widgetExport", "Export")}
+            items={[
+              { label: t("dashboards.exportHtml"), icon: "external", run: () => void exportArtifact(html, datasets, environments).catch(() => flashNote(t("dashboards.exportFailed"))) },
+              { label: t("dashboards.datasetsJson"), icon: "code", run: () => setShowDatasets((v) => !v) },
+            ]}
+          />
+        );
+      })()}
       {canFullScreen && (
         <IconButton
           aria-label={full ? t("dashboards.exitFullScreen") : t("dashboards.fullScreen")}
@@ -727,11 +785,24 @@ export const WidgetCard = memo(function WidgetCard({
           <Icon name={full ? "x" : "external"} />
         </IconButton>
       )}
-      {spec.kind !== "markdown" && (
-        <IconButton aria-label={t("dashboards.runWidget")} title={result?.at && !Number.isNaN(Date.parse(result.at)) ? t("dashboards.refreshedAt", { time: formatDateTime(new Date(result.at), { dateStyle: "short", timeStyle: "short" }) }) : t("dashboards.runWidget")} onClick={refresh} disabled={running}>
-          <Icon name={running ? "spinner" : "refresh"} className={running ? "animate-spin" : undefined} />
-        </IconButton>
-      )}
+      {spec.kind !== "markdown" && (() => {
+        const refreshedTip = result?.at && !Number.isNaN(Date.parse(result.at))
+          ? t("dashboards.refreshedAt", { time: formatDateTime(new Date(result.at), { dateStyle: "short", timeStyle: "short" }) })
+          : t("dashboards.runWidget");
+        const ownRefresh = widget.refresh_minutes !== undefined
+          ? (widget.refresh_minutes > 0 ? t("dashboards.autoRefreshEvery", { count: widget.refresh_minutes }) : t("dashboards.autoRefreshOff"))
+          : null;
+        return (
+          <IconButton
+            aria-label={t("dashboards.runWidget")}
+            title={ownRefresh ? `${refreshedTip} · ${ownRefresh}` : refreshedTip}
+            onClick={refresh}
+            disabled={running}
+          >
+            <Icon name={running ? "spinner" : "refresh"} className={running ? "animate-spin" : undefined} />
+          </IconButton>
+        );
+      })()}
     </>
   );
   const dragHandle = (
@@ -748,15 +819,26 @@ export const WidgetCard = memo(function WidgetCard({
   );
   const editTools = (
     <>
-      {widget.col_start != null && (
+      {(widget.col_start != null || widget.row_start != null) && (
         <button
           type="button"
           className="text-2xs mono px-1.5 py-0.5 rounded-sm border border-line bg-surface text-fg-3 hover:text-fg cursor-pointer"
-          title={tr("views.resetColumnStart", "Reset column position (auto-flow)")}
-          aria-label={tr("views.resetColumnStart", "Reset column position (auto-flow)")}
-          onClick={() => setLayout({ col_span: widget.col_span, height: widget.height, col_start: undefined })}
+          title={tr("views.resetColumnStart", "Reset position (auto-flow)")}
+          aria-label={tr("views.resetColumnStart", "Reset position (auto-flow)")}
+          onClick={() => setLayout({ col_span: widget.col_span, height: widget.height, col_start: undefined, row_start: undefined })}
         >
-          @{widget.col_start} ×
+          @{widget.col_start ?? 1}{widget.row_start != null ? `,${widget.row_start}` : ""} ×
+        </button>
+      )}
+      {widget.height != null && (
+        <button
+          type="button"
+          className="text-2xs mono px-1.5 py-0.5 rounded-sm border border-line bg-surface text-fg-3 hover:text-fg cursor-pointer"
+          title={tr("views.resetHeight", "Reset height (auto)")}
+          aria-label={tr("views.resetHeight", "Reset height (auto)")}
+          onClick={autoHeight}
+        >
+          {widget.height}px ×
         </button>
       )}
       <button
@@ -766,7 +848,7 @@ export const WidgetCard = memo(function WidgetCard({
         onClick={() => {
           const span = nextSpan(widget.col_span);
           const start = widget.col_start && widget.col_start + span > 13 ? 13 - span : widget.col_start;
-          setLayout({ col_start: start, col_span: span, height: widget.height });
+          setLayout({ col_start: start, row_start: widget.row_start, col_span: span, height: widget.height });
         }}
       >
         {widget.col_span}/12
@@ -783,7 +865,7 @@ export const WidgetCard = memo(function WidgetCard({
       style={full ? undefined : style}
       onPointerDown={full ? undefined : sortable?.onPointerDown}
       className={cx(
-        full ? "h-full min-h-0" : "col-span-12 @min-[640px]:[grid-column:var(--gc-md)] @min-[960px]:[grid-column:var(--gc)]",
+        full ? "h-full min-h-0" : "col-span-12 @min-[640px]:[grid-column:var(--gc-md)] @min-[960px]:[grid-column:var(--gc)] @min-[960px]:[grid-row:var(--gr)]",
         "group relative flex flex-col border overflow-hidden [border-color:var(--widget-border)] [border-radius:var(--widget-radius)] [background:var(--widget-bg)] [box-shadow:var(--widget-shadow)]",
         drag !== null && "ring-2 ring-accent",
         editable && !full && "outline-1 outline-dashed outline-offset-2 outline-accent/60",
@@ -816,22 +898,32 @@ export const WidgetCard = memo(function WidgetCard({
           )}
         </div>
         <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-          {editable && !full ? editTools : <>{exportLabel}{viewTools}</>}
+          {editable && !full ? editTools : viewTools}
         </div>
       </header>
       </>)}
       {/* While editing the card moves as a whole: its content takes no pointer, frames and charts included. */}
-      <div data-part="body" className={cx("p-3 flex-1 min-w-0", (full || fill) && "min-h-0 flex flex-col", fill && "overflow-auto", editable && !full && "pointer-events-none select-none")}>
+      <div data-part="body" className={cx(spec.kind === "artifact" ? "p-0" : "p-3", "flex-1 min-w-0", (full || fill) && "min-h-0 flex flex-col", fill && "overflow-auto", editable && !full && "pointer-events-none select-none")}>
         {renderBody()}
       </div>
       </div>
       {headerHidden && (
         // Without a header the buttons float: on hover to view, always while editing.
         <div className={cx("absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 p-0.5 rounded-md border border-line bg-surface shadow-sm transition-opacity", !editable && "opacity-0 group-hover:opacity-100 focus-within:opacity-100")}>
-          {exportLabel}
-          {viewTools}
-          {editable && dragHandle}
-          {editable && editTools}
+          {editable ? <>{dragHandle}{editTools}</> : viewTools}
+        </div>
+      )}
+      {exportNote && (
+        <div
+          role="status"
+          data-tip={exportNote.tip}
+          className="absolute bottom-2.5 right-3 z-20 flex items-center gap-1.5 max-w-[min(340px,calc(100%-24px))] px-2.5 py-1 rounded-md border border-line-strong bg-surface/95 backdrop-blur-sm shadow-pop text-xs text-fg"
+        >
+          <Icon
+            name={exportNote.tone === "danger" || exportNote.tone === "warn" ? "alert" : "check"}
+            className={cx("shrink-0", exportNote.tone === "danger" ? "text-danger" : exportNote.tone === "warn" ? "text-warn" : exportNote.tone === "info" ? "text-info" : "text-ok")}
+          />
+          <span className="truncate">{exportNote.text}</span>
         </div>
       )}
       {editable && !full && EDGES.map((edge) => {
@@ -854,6 +946,19 @@ export const WidgetCard = memo(function WidgetCard({
           />
         );
       })}
+      {editable && !full && (
+        <div
+          aria-hidden="true"
+          data-resize-corner
+          className="absolute right-0.5 bottom-0.5 z-20 size-3.5 cursor-nwse-resize touch-none flex items-end justify-end p-0.5 text-fg-3/60 hover:text-accent transition-colors"
+          onPointerDown={startResize("corner")}
+          onDoubleClick={autoHeight}
+        >
+          <svg className="size-2.5" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <path d="M9 4L4 9M9 8L8 9" />
+          </svg>
+        </div>
+      )}
       {drag !== null && (
         <span className="absolute bottom-2 right-3 z-20 text-2xs mono px-1.5 py-0.5 rounded-sm bg-accent text-accent-fg pointer-events-none">
           {drag.col_span}/12{drag.height !== undefined ? ` · ${drag.height}px` : ""}
@@ -868,7 +973,8 @@ export const WidgetCard = memo(function WidgetCard({
         <Dialog.Root open onOpenChange={(open) => { if (!open) setFull(false); }}>
           <Dialog.Portal>
             <Dialog.Overlay className={dialogOverlay} />
-            <Dialog.Content className={`${dialogContent} w-[calc(100vw-32px)] h-[calc(100dvh-32px)] p-0 [contain:paint]`} aria-describedby={undefined}>
+            <Dialog.Content className={`${dialogContent} w-[calc(100vw-32px)] h-[calc(100dvh-32px)] p-0 [contain:paint]`} aria-describedby={undefined}
+              onInteractOutside={(e) => { if ((e.target as Element | null)?.closest?.("[role=menu]")) e.preventDefault(); }}>
               <Dialog.Title className="sr-only">{widget.title}</Dialog.Title>
               {card}
             </Dialog.Content>

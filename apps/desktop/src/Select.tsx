@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./Icon";
 import { cx, selectOption } from "./ui";
 
@@ -40,7 +40,8 @@ export default function Select<T extends string>({
       const availableHeight = openBelow ? Math.min(maxHeight, below - 8) : Math.min(maxHeight, above - 8);
       // Anchor above by the bottom edge; actual height may be below the maximum.
       const position = openBelow ? { top: rect.bottom + 4 } : { bottom: window.innerHeight - rect.top + 4 };
-      setPlacement({ ...position, left: Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8)), width: rect.width, maxHeight: availableHeight });
+      const menuWidth = Math.max(rect.width, menu.current?.offsetWidth ?? 0);
+      setPlacement({ ...position, left: Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8)), width: rect.width, maxHeight: availableHeight });
     };
     const closeOutside = (event: PointerEvent) => {
       const target = event.target as Node;
@@ -80,6 +81,16 @@ export default function Select<T extends string>({
     else if ((event.key === "Enter" || event.key === " ") && !open) { event.preventDefault(); show(); }
   };
 
+  // Re-clamp horizontal position once the menu is painted with its natural width (when wider than trigger).
+  useLayoutEffect(() => {
+    if (!open || !placement || !menu.current || !trigger.current) return;
+    const menuWidth = menu.current.offsetWidth;
+    if (menuWidth <= placement.width) return;
+    const rect = trigger.current.getBoundingClientRect();
+    const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+    if (clampedLeft !== placement.left) setPlacement((p) => p ? { ...p, left: clampedLeft } : p);
+  }, [open, placement]);
+
   useEffect(() => {
     if (open) menu.current?.children[active]?.scrollIntoView?.({ block: "nearest" });
   }, [active, open]);
@@ -102,7 +113,7 @@ export default function Select<T extends string>({
       onKeyDown={onKeyDown}
     >{/* Its own box: text cut on a flex button would run under the chevron. */}<span className="min-w-0 truncate">{options.find((option) => option.value === value)?.label ?? value}</span></button>
     {open && placement && createPortal(
-      <div ref={menu} id={listId} className="select-menu fixed z-120 overflow-auto p-[3px] border border-line-strong rounded-md bg-surface shadow-pop" role="listbox" aria-label={label} style={{ top: placement.top ?? "auto", bottom: placement.bottom ?? "auto", left: placement.left, width: placement.width, maxHeight: placement.maxHeight }}>
+      <div ref={menu} id={listId} className="select-menu fixed z-120 overflow-auto p-[3px] border border-line-strong rounded-md bg-surface shadow-pop" role="listbox" aria-label={label} style={{ top: placement.top ?? "auto", bottom: placement.bottom ?? "auto", left: placement.left, minWidth: placement.width, maxWidth: "min(360px, calc(100vw - 16px))", maxHeight: placement.maxHeight }}>
         {options.map((option, index) => <div
           key={option.value}
           id={`${listId}-${index}`}
