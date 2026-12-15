@@ -510,7 +510,7 @@ impl Core {
         }
         let outcome = match &result {
             Ok(_) => AuditOutcome::Succeeded,
-            Err(OdxError::Uncertain) => AuditOutcome::Uncertain,
+            Err(OdxError::Uncertain(_)) => AuditOutcome::Uncertain,
             Err(_) => AuditOutcome::Failed,
         };
         let logged = self

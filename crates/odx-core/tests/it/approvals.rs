@@ -158,7 +158,7 @@ async fn lost_write_response_is_uncertain_and_is_never_retried() {
     sim.counts.lose_next_response();
     assert!(matches!(
         core.decide(&approval.id, true).await,
-        Err(OdxError::Uncertain)
+        Err(OdxError::Uncertain(Some(_)))
     ));
     assert_eq!(flow::error_code(call).await, "uncertain_result");
     assert_eq!(sim.counts.writes(), 1);

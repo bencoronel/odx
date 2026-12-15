@@ -133,7 +133,7 @@ pub(crate) async fn execute(
 /// Resolve the key's uid with res.users/context_get without IDs (Odoo 19 migration documentation).
 pub(crate) async fn user_id(client: &OdooClient, env: &Environment) -> Result<(Value, usize)> {
     probe_user_id(client, env).await.map_err(|e| match e {
-        OdxError::HttpStatus { status: 404 } => OdxError::Upstream(NOT_AVAILABLE.into()),
+        OdxError::HttpStatus { status: 404, .. } => OdxError::Upstream(NOT_AVAILABLE.into()),
         e => e,
     })
 }
@@ -157,7 +157,7 @@ pub(crate) async fn probe_user_id(
 /// GET /web/version replaces common.version in Odoo 19.
 pub(crate) async fn version(client: &OdooClient, env: &Environment) -> Result<Option<String>> {
     probe_version(client, env).await.map_err(|e| match e {
-        OdxError::HttpStatus { status: 404 } => OdxError::Upstream(NOT_AVAILABLE.into()),
+        OdxError::HttpStatus { status: 404, .. } => OdxError::Upstream(NOT_AVAILABLE.into()),
         e => e,
     })
 }
@@ -176,7 +176,7 @@ pub(crate) async fn probe_version(
         .await?;
     match response.status().as_u16() {
         200..=299 => {}
-        status => return Err(OdxError::HttpStatus { status }),
+        status => return Err(OdxError::HttpStatus { status, detail: None }),
     }
     let bytes = read_limited(response, env, MAX_RESPONSE).await?;
     let value: Value = serde_json::from_slice(&bytes)
@@ -238,6 +238,11 @@ async fn post(
         })
         .await?;
     let status = response.status().as_u16();
+    let server = response
+        .headers()
+        .get(reqwest::header::SERVER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     let bytes = read_limited(response, env, max_response).await?;
     let size = bytes.len();
     if (200..300).contains(&status) {
@@ -250,13 +255,14 @@ async fn post(
         return Err(OdxError::AuthenticationRejected);
     }
     // Only an Odoo error object proves transactional failure; other responses retain their HTTP status.
+    let raw_excerpt = super::jsonrpc::http_status_from_bytes(status, server.as_deref(), &bytes, env);
     let error = parse_json(bytes).await;
     match error.as_ref().and_then(odoo_error_message) {
         Some(message) => Err(OdxError::Remote(scrub(
             &format!("{message} (HTTP {status})"),
             env,
         ))),
-        None => Err(OdxError::HttpStatus { status }),
+        None => Err(raw_excerpt),
     }
 }
 

@@ -29,7 +29,7 @@ pub enum OdxError {
     #[error("approval missing, expired or already decided")]
     ApprovalUnavailable,
     #[error("uncertain result: Odoo may have applied the write")]
-    Uncertain,
+    Uncertain(Option<String>),
     #[error("vault or audit failure")]
     Persistence,
     #[error("upstream failure: {0}")]
@@ -38,7 +38,10 @@ pub enum OdxError {
     AuthenticationRejected,
     /// HTTP error from Odoo or an upstream proxy.
     #[error("Odoo returned HTTP {status}")]
-    HttpStatus { status: u16 },
+    HttpStatus {
+        status: u16,
+        detail: Option<String>,
+    },
     /// Network failure before a response; `kind` is a stable short label.
     #[error("network failure ({kind}): {message}")]
     Network { kind: &'static str, message: String },
@@ -92,7 +95,7 @@ impl OdxError {
             Self::Denied => "app.denied",
             Self::RuleDenied(_) => "app.denied",
             Self::ApprovalUnavailable => "app.approval_unavailable",
-            Self::Uncertain => "upstream.uncertain_result",
+            Self::Uncertain(_) => "upstream.uncertain_result",
             Self::Persistence | Self::Io(_) | Self::Json(_) => "app.persistence",
             Self::Upstream(_) => "upstream.failure",
             Self::AuthenticationRejected => "upstream.auth_rejected",
@@ -108,7 +111,7 @@ impl OdxError {
     pub fn outcome(&self) -> crate::output::Outcome {
         use crate::output::Outcome;
         match self {
-            Self::Uncertain => Outcome::Uncertain,
+            Self::Uncertain(_) => Outcome::Uncertain,
             Self::Upstream(_)
             | Self::AuthenticationRejected
             | Self::HttpStatus { .. }
@@ -135,7 +138,7 @@ impl OdxError {
     /// Only low-risk scalar values needed by localized messages are exposed.
     pub fn ui_params(&self) -> Value {
         match self {
-            Self::HttpStatus { status } => json!({ "status": status }),
+            Self::HttpStatus { status, .. } => json!({ "status": status }),
             Self::Network { kind, .. } => json!({ "kind": kind }),
             Self::ResponseTooLarge { limit_mib } => json!({ "limitMiB": limit_mib }),
             Self::Validation { code, params, .. } => {
@@ -164,9 +167,15 @@ impl OdxError {
     pub fn safe_detail(&self) -> Option<&str> {
         match self {
             Self::Remote(detail)
+            | Self::Upstream(detail)
             | Self::Network {
                 message: detail, ..
-            } => Some(detail),
+            }
+            | Self::HttpStatus {
+                detail: Some(detail),
+                ..
+            }
+            | Self::Uncertain(Some(detail)) => Some(detail),
             _ => None,
         }
     }
@@ -192,11 +201,14 @@ impl OdxError {
             OdxError::Denied => OdxError::Denied,
             OdxError::RuleDenied(rules) => OdxError::RuleDenied(rules.clone()),
             OdxError::ApprovalUnavailable => OdxError::ApprovalUnavailable,
-            OdxError::Uncertain => OdxError::Uncertain,
+            OdxError::Uncertain(detail) => OdxError::Uncertain(detail.clone()),
             OdxError::Persistence | OdxError::Io(_) | OdxError::Json(_) => OdxError::Persistence,
             OdxError::Upstream(m) => OdxError::Upstream(m.clone()),
             OdxError::AuthenticationRejected => OdxError::AuthenticationRejected,
-            OdxError::HttpStatus { status } => OdxError::HttpStatus { status: *status },
+            OdxError::HttpStatus { status, detail } => OdxError::HttpStatus {
+                status: *status,
+                detail: detail.clone(),
+            },
             OdxError::Network { kind, message } => OdxError::Network {
                 kind,
                 message: message.clone(),
@@ -223,7 +235,10 @@ mod tests {
 
     #[test]
     fn ui_error_contract_uses_codes_and_safe_parameters() {
-        let status = OdxError::HttpStatus { status: 503 };
+        let status = OdxError::HttpStatus {
+            status: 503,
+            detail: None,
+        };
         assert_eq!(status.code(), "upstream.http_status");
         assert_eq!(status.ui_params(), serde_json::json!({ "status": 503 }));
         assert_eq!(status.safe_detail(), None);
@@ -232,8 +247,13 @@ mod tests {
         assert_eq!(invalid.code(), "app.invalid_input");
         assert_eq!(invalid.safe_detail(), None);
 
-        let uncertain = OdxError::Uncertain;
+        let uncertain = OdxError::Uncertain(None);
         assert_eq!(uncertain.code(), "upstream.uncertain_result");
+        assert_eq!(uncertain.safe_detail(), None);
+
+        let uncertain_detail = OdxError::Uncertain(Some("Odoo returned HTTP 500".into()));
+        assert_eq!(uncertain_detail.code(), "upstream.uncertain_result");
+        assert_eq!(uncertain_detail.safe_detail(), Some("Odoo returned HTTP 500"));
 
         let validation = OdxError::validation_with_params(
             "validation.rule.limit_reached",

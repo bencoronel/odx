@@ -494,9 +494,9 @@ impl Core {
         resolved: Result<Environment>,
         started: std::time::Instant,
     ) -> HealthReport {
-        let version = match &resolved {
-            Ok(env) => self.odoo.version(env).await,
-            Err(_) => Ok(None),
+        let (version, auth) = match &resolved {
+            Ok(env) => tokio::join!(self.odoo.version(env), self.odoo.authenticate(env)),
+            Err(_) => (Ok(None), Ok(0)),
         };
         let latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         let protocol = resolved.as_ref().ok().map(|e| e.protocol);
@@ -507,7 +507,7 @@ impl Core {
             protocol,
             latency_ms,
             http_status: match &error {
-                Some(OdxError::HttpStatus { status }) => Some(*status),
+                Some(OdxError::HttpStatus { status, .. }) => Some(*status),
                 _ => None,
             },
             network_error: match &error {
@@ -526,9 +526,9 @@ impl Core {
                 report("auth_failed", None, Some(error))
             }
             Err(error) => report("unreachable", None, Some(error)),
-            Ok(env) => match version {
+            Ok(_) => match version {
                 Err(error) => report("unreachable", None, Some(error)),
-                Ok(server_version) => match self.odoo.authenticate(&env).await {
+                Ok(server_version) => match auth {
                     Ok(_) => report("ok", server_version, None),
                     Err(error) => report("auth_failed", server_version, Some(error)),
                 },

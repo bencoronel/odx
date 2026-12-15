@@ -1,5 +1,5 @@
 //! Odoo 16–19 XML-RPC: /xmlrpc/2/<service> with integer faultCode. Sources: odoo/addons/base/controllers/rpc.py (16–18) and addons/rpc/controllers/xmlrpc.py (19). Odoo uses allow_none=False and textual dates/binaries; also accept nil, i8, dateTime.iso8601 and base64. Reject DTDs and custom entities; allow predefined and numeric XML references.
-use super::jsonrpc::{OdooClient, decode_off_thread, read_limited, scrub};
+use super::jsonrpc::{OdooClient, decode_off_thread, http_status_error, read_limited, scrub};
 use crate::{
     config::Environment,
     error::{OdxError, Result},
@@ -41,9 +41,7 @@ pub(crate) async fn call(
         })
         .await?;
     if !response.status().is_success() {
-        return Err(OdxError::HttpStatus {
-            status: response.status().as_u16(),
-        });
+        return Err(http_status_error(response, env).await);
     }
     let bytes = read_limited(response, env, max_response).await?;
     let size = bytes.len();

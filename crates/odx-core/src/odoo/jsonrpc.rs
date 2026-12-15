@@ -226,9 +226,7 @@ impl OdooClient {
             })
             .await?;
         if !response.status().is_success() {
-            return Err(OdxError::HttpStatus {
-                status: response.status().as_u16(),
-            });
+            return Err(http_status_error(response, env).await);
         }
         let bytes = read_limited(response, env, max_response).await?;
         let size = bytes.len();
@@ -335,6 +333,7 @@ impl OdooClient {
             if !response.status().is_success() {
                 return Err(OdxError::HttpStatus {
                     status: response.status().as_u16(),
+                    detail: None,
                 });
             }
             let content_type = response
@@ -442,7 +441,7 @@ impl OdooClient {
     /// `db.list` over JSON-RPC, falling back to XML-RPC where `/jsonrpc` is missing.
     pub async fn list_databases(&self, env: &Environment) -> Result<Vec<String>> {
         let value = match self.rpc(env, "db", "list", json!([])).await {
-            Err(OdxError::HttpStatus { status: 404 | 405 }) => {
+            Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {
                 xmlrpc::call(self, env, "db", "list", &[], MAX_RESPONSE)
                     .await?
                     .0
@@ -493,7 +492,7 @@ impl OdooClient {
                             check().await?;
                             match self.authenticate_inner(&candidate, true).await {
                                 Ok(_) => return Ok(Protocol::Json2),
-                                Err(OdxError::HttpStatus { status: 404 | 405 }) => {}
+                                Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {}
                                 Err(OdxError::AuthenticationRejected) => key_rejected = true,
                                 Err(error) => return Err(error),
                             }
@@ -502,6 +501,7 @@ impl OdooClient {
                     // Redirects are not followed; some Odoo 16 servers redirect this unknown route.
                     Err(OdxError::HttpStatus {
                         status: 300..=399 | 404 | 405,
+                        ..
                     }) => {}
                     Ok(None) => {
                         return Err(OdxError::Upstream(
@@ -519,7 +519,7 @@ impl OdooClient {
                             self.authenticate_inner(&candidate, true).await?;
                             return Ok(protocol);
                         }
-                        Err(OdxError::HttpStatus { status: 404 | 405 }) => {}
+                        Err(OdxError::HttpStatus { status: 404 | 405, .. }) => {}
                         Ok(None) => {
                             return Err(OdxError::Upstream(
                                 "incomplete Odoo version response".into(),
@@ -626,7 +626,7 @@ pub(crate) fn sent_error(error: OdxError) -> OdxError {
         OdxError::Remote(m)
             if m.contains("cannot marshal") || m.contains("exceeds XML-RPC limits") =>
         {
-            OdxError::Uncertain
+            OdxError::Uncertain(Some(m))
         }
         OdxError::Remote(_)
         | OdxError::Invalid(_)
@@ -640,9 +640,119 @@ pub(crate) fn sent_error(error: OdxError) -> OdxError {
             kind: "proxy" | "dns" | "refused" | "unreachable" | "tls",
             ..
         } => error,
-        _ => OdxError::Uncertain,
+        OdxError::HttpStatus { status, detail } => OdxError::Uncertain(Some(
+            detail.unwrap_or_else(|| format!("Odoo returned HTTP {status}")),
+        )),
+        OdxError::Network { kind, message } => {
+            OdxError::Uncertain(Some(format!("network failure ({kind}): {message}")))
+        }
+        OdxError::Upstream(message) => OdxError::Uncertain(Some(message)),
+        OdxError::ResponseTooLarge { limit_mib } => {
+            OdxError::Uncertain(Some(format!("Odoo response exceeds {limit_mib} MiB")))
+        }
+        _ => OdxError::Uncertain(None),
     }
 }
+/// Read a small bounded excerpt of a non-2xx HTTP response (plus `Server` header) for diagnostics.
+pub(super) async fn http_status_error(mut response: reqwest::Response, env: &Environment) -> OdxError {
+    const MAX_EXCERPT_BYTES: usize = 4096;
+    let status = response.status().as_u16();
+    let server = response
+        .headers()
+        .get(reqwest::header::SERVER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let mut bytes = Vec::new();
+    while bytes.len() < MAX_EXCERPT_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let take = (MAX_EXCERPT_BYTES - bytes.len()).min(chunk.len());
+                bytes.extend_from_slice(&chunk[..take]);
+            }
+            _ => break,
+        }
+    }
+    http_status_from_bytes(status, server.as_deref(), &bytes, env)
+}
+
+pub(super) fn http_status_from_bytes(
+    status: u16,
+    server: Option<&str>,
+    bytes: &[u8],
+    env: &Environment,
+) -> OdxError {
+    let server = server
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>());
+    let excerpt = extract_http_excerpt(bytes);
+    let detail = match (server, excerpt) {
+        (Some(s), Some(e)) => Some(scrub(&format!("HTTP {status} ({s}): {e}"), env)),
+        (Some(s), None) => Some(scrub(&format!("HTTP {status} ({s})"), env)),
+        (None, Some(e)) => Some(scrub(&format!("HTTP {status}: {e}"), env)),
+        (None, None) => None,
+    };
+    OdxError::HttpStatus { status, detail }
+}
+
+/// Strip HTML tags/scripts/styles and collapse whitespace into a compact diagnostic snippet.
+fn extract_http_excerpt(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let raw = String::from_utf8_lossy(bytes);
+    let mut text = String::with_capacity(raw.len().min(320));
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    let mut skip_block = false;
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if ch == '<' {
+            in_tag = true;
+            tag_buf.clear();
+            continue;
+        }
+        if in_tag {
+            if ch == '>' {
+                in_tag = false;
+                let tag = tag_buf.trim().to_ascii_lowercase();
+                if tag.starts_with("style") || tag.starts_with("script") {
+                    skip_block = true;
+                } else if tag.starts_with("/style") || tag.starts_with("/script") {
+                    skip_block = false;
+                } else if !prev_space && !text.is_empty() {
+                    text.push(' ');
+                    prev_space = true;
+                }
+            } else if tag_buf.len() < 16 {
+                tag_buf.push(ch);
+            }
+            continue;
+        }
+        if skip_block {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space && !text.is_empty() {
+                text.push(' ');
+                prev_space = true;
+            }
+        } else {
+            text.push(ch);
+            prev_space = false;
+            if text.len() >= 280 {
+                break;
+            }
+        }
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
 /// Bound response bytes using both Content-Length and received data.
 pub(super) async fn read_limited(
     mut response: reqwest::Response,
@@ -795,7 +905,7 @@ mod sent_error_tests {
         }
         for kind in ["timeout", "reset", "network"] {
             assert!(
-                matches!(sent_error(network(kind)), OdxError::Uncertain),
+                matches!(sent_error(network(kind)), OdxError::Uncertain(Some(_))),
                 "{kind}"
             );
         }
@@ -803,8 +913,26 @@ mod sent_error_tests {
             sent_error(OdxError::Remote(
                 "TypeError: cannot marshal None unless allow_none is enabled".into()
             )),
-            OdxError::Uncertain
+            OdxError::Uncertain(Some(ref m)) if m.contains("cannot marshal None")
         ));
+        assert!(matches!(
+            sent_error(OdxError::HttpStatus {
+                status: 502,
+                detail: None,
+            }),
+            OdxError::Uncertain(Some(ref m)) if m == "Odoo returned HTTP 502"
+        ));
+        assert!(matches!(
+            sent_error(OdxError::HttpStatus {
+                status: 502,
+                detail: Some("HTTP 502 (nginx): 502 Bad Gateway".into()),
+            }),
+            OdxError::Uncertain(Some(ref m)) if m == "HTTP 502 (nginx): 502 Bad Gateway"
+        ));
+        assert_eq!(
+            extract_http_excerpt(b"<html><head><title>502 Bad Gateway</title><style>body{color:red}</style></head><body><h1>502 Bad Gateway</h1><hr><center>nginx/1.24.0</center></body></html>").as_deref(),
+            Some("502 Bad Gateway 502 Bad Gateway nginx/1.24.0")
+        );
         assert!(matches!(
             sent_error(OdxError::Remote("ValidationError".into())),
             OdxError::Remote(_)

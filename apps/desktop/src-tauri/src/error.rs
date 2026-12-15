@@ -116,10 +116,20 @@ mod error_contract_tests {
             Some("access denied; key=[REDACTED]")
         );
 
-        let uncertain = AppError::from(OdxError::Uncertain);
+        let uncertain = AppError::from(OdxError::Uncertain(None));
         assert_eq!(uncertain.code, "upstream.uncertain_result");
         assert_eq!(uncertain.outcome, Some("uncertain"));
         assert!(uncertain.detail.is_none());
+
+        let uncertain_detail = AppError::from(OdxError::Uncertain(Some(
+            "TypeError: cannot marshal None unless allow_none is enabled".into(),
+        )));
+        assert_eq!(uncertain_detail.code, "upstream.uncertain_result");
+        assert_eq!(uncertain_detail.outcome, Some("uncertain"));
+        assert_eq!(
+            uncertain_detail.detail.as_deref(),
+            Some("TypeError: cannot marshal None unless allow_none is enabled")
+        );
     }
 
     #[test]

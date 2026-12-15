@@ -1078,7 +1078,11 @@ mod tests {
     fn http_status_errors_are_not_softened_into_permission_warnings() {
         let mut warnings = Warnings::new();
         let status = soft(
-            Err(OdxError::HttpStatus { status: 503 }.into()),
+            Err(OdxError::HttpStatus {
+                status: 503,
+                detail: None,
+            }
+            .into()),
             &mut warnings,
             "x",
         );

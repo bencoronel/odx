@@ -560,9 +560,15 @@ fn from_error(error: OdxError) -> ToolError {
             "request no longer valid: revoked, expired or environment changed",
             outcome,
         ),
-        OdxError::Uncertain => ToolError::new(
+        OdxError::Uncertain(detail) => ToolError::new(
             ErrorCode::UncertainResult,
-            "Odoo may have applied the write; no retry was attempted. Check its state before repeating",
+            match detail {
+                Some(d) => format!(
+                    "Odoo may have applied the write ({d}); no retry was attempted. Check its state before repeating"
+                ),
+                None => "Odoo may have applied the write; no retry was attempted. Check its state before repeating"
+                    .into(),
+            },
             outcome,
         ),
         OdxError::Persistence | OdxError::Io(_) | OdxError::Json(_) => ToolError::new(

@@ -49,10 +49,11 @@ pub struct HeaderSettings {
 /// Non-ASCII placeholder for sensitive values; returning it preserves the stored value. Invalid as an HTTP value.
 pub const MASK: &str = "••••••••••••";
 /// Show allowlisted negotiation, cache, client and trace headers. Treat all others, including custom headers, as sensitive.
-const VISIBLE: [&str; 8] = [
+const VISIBLE: [&str; 9] = [
     "accept",
     "accept-language",
     "cache-control",
+    "content-type",
     "user-agent",
     "x-forwarded-for",
     "x-forwarded-host",
