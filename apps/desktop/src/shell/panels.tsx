@@ -97,6 +97,31 @@ function expandSnippetDates(command: string): string {
     .replace(/\{\{hours_ago:(\d+)\}\}/g, (_, n) => fmtDateTime(new Date(now.getTime() - Number(n) * 3_600_000)));
 }
 
+const DATE_MACRO = /^(?:today|now|days_ago:\d+|hours_ago:\d+)$/;
+
+/** Extracts unique custom `{{name}}` / `{{name:default}}` placeholders from a snippet command. */
+export function extractSnippetParams(command: string): Array<{ name: string; defaultValue: string }> {
+  const seen = new Set<string>();
+  const params: Array<{ name: string; defaultValue: string }> = [];
+  for (const match of command.matchAll(/\{\{([a-zA-Z0-9_]+)(?::([^}]*))?\}\}/g)) {
+    const raw = match[0].slice(2, -2);
+    if (DATE_MACRO.test(raw)) continue;
+    const paramName = match[1];
+    if (seen.has(paramName)) continue;
+    seen.add(paramName);
+    params.push({ name: paramName, defaultValue: match[2] ?? "" });
+  }
+  return params;
+}
+
+/** Expands date macros and substitutes custom `{{name}}` / `{{name:default}}` placeholders. */
+export function fillSnippetParams(command: string, values: Record<string, string>): string {
+  return expandSnippetDates(command).replace(/\{\{([a-zA-Z0-9_]+)(?::([^}]*))?\}\}/g, (full, paramName: string, def?: string) => {
+    if (DATE_MACRO.test(full.slice(2, -2))) return full;
+    return values[paramName] ?? def ?? "";
+  });
+}
+
 export function SnippetsPanel({ currentInput, insert, run, close }: { currentInput: string; insert: (command: string) => void; run: (command: string) => void; close: () => void }) {
   const { t } = useTranslation();
   const [custom, setCustom] = useState<ShellSnippet[]>(readSnippets);
@@ -104,10 +129,26 @@ export function SnippetsPanel({ currentInput, insert, run, close }: { currentInp
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [cmd, setCmd] = useState(currentInput.trim());
+  const [filling, setFilling] = useState<{ snippet: ShellSnippet; mode: "insert" | "run"; values: Record<string, string> } | null>(null);
 
   const saveCustom = (next: ShellSnippet[]) => {
     setCustom(next);
     writeSnippets(next);
+  };
+
+  const trigger = (snippet: ShellSnippet, mode: "insert" | "run") => {
+    const params = extractSnippetParams(snippet.command);
+    if (!params.length) {
+      const expanded = expandSnippetDates(snippet.command);
+      if (mode === "run") run(expanded); else insert(expanded);
+      return;
+    }
+    setAdding(false);
+    setFilling({
+      snippet,
+      mode,
+      values: Object.fromEntries(params.map((p) => [p.name, p.defaultValue])),
+    });
   };
 
   const all: ShellSnippet[] = [
@@ -116,12 +157,14 @@ export function SnippetsPanel({ currentInput, insert, run, close }: { currentInp
   ];
   const q = query.trim().toLowerCase();
   const shown = all.filter((s) => !q || s.name.toLowerCase().includes(q) || s.command.toLowerCase().includes(q));
+  const fillingParams = filling ? extractSnippetParams(filling.snippet.command) : [];
+  const filledPreview = filling ? fillSnippetParams(filling.snippet.command, filling.values) : "";
 
   return <aside className="term-help absolute top-2 right-2 bottom-[52px] z-6 flex flex-col w-[min(460px,calc(100%-16px))] border border-line-strong rounded-md bg-surface shadow-pop font-sans cursor-default" aria-label={t("shell.snippetsTitle")} onMouseUp={(e) => e.stopPropagation()}>
     <div className={PANEL_HEAD}>
       <span className={PANEL_TITLE}>{t("shell.snippetsTitle")}</span>
       <span className="flex items-center gap-1">
-        <Button size="sm" variant={adding ? "accent" : "ghost"} onClick={() => { setAdding((v) => !v); if (!adding) setCmd(currentInput.trim()); }}><Icon name="plus" />{t("shell.saveSnippet")}</Button>
+        <Button size="sm" variant={adding ? "accent" : "ghost"} onClick={() => { setFilling(null); setAdding((v) => !v); if (!adding) setCmd(currentInput.trim()); }}><Icon name="plus" />{t("shell.saveSnippet")}</Button>
         <IconButton size="sm" aria-label={t("common.close")} onClick={close}><Icon name="x" /></IconButton>
       </span>
     </div>
@@ -137,22 +180,47 @@ export function SnippetsPanel({ currentInput, insert, run, close }: { currentInp
         setAdding(false);
       }}>
         <input autoFocus maxLength={80} placeholder={t("shell.snippetName")} value={name} onChange={(e) => setName(e.target.value)} />
-        <input className="mono text-xs!" placeholder="search res.partner -l 20" value={cmd} onChange={(e) => setCmd(e.target.value)} />
+        <input className="mono text-xs!" placeholder="search res.partner -d [('name','ilike','{{partner}}')] -l {{limit:20}}" value={cmd} onChange={(e) => setCmd(e.target.value)} />
+        <small className="text-2xs text-fg-3">{t("shell.snippetParamsHint")}</small>
         <div className="flex justify-end gap-1.5">
           <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>{t("common.cancel")}</Button>
           <Button size="sm" variant="primary" type="submit" disabled={!name.trim() || !cmd.trim()}>{t("common.save")}</Button>
+        </div>
+      </form>}
+      {filling && <form className="grid gap-1.5 p-2 rounded-md border border-accent/40 bg-surface-2" onSubmit={(e) => {
+        e.preventDefault();
+        const result = fillSnippetParams(filling.snippet.command, filling.values);
+        const mode = filling.mode;
+        setFilling(null);
+        if (mode === "run") run(result); else insert(result);
+      }}>
+        <div className="flex items-center justify-between gap-2">
+          <strong className="text-xs font-medium text-fg truncate">{filling.snippet.name}</strong>
+          <IconButton size="sm" aria-label={t("common.cancel")} onClick={() => setFilling(null)}><Icon name="x" /></IconButton>
+        </div>
+        {fillingParams.map((p, idx) => (
+          <label key={p.name} className="grid grid-cols-[96px_1fr] items-center gap-2 text-xs">
+            <span className="mono text-fg-3 truncate">{p.name}</span>
+            <input autoFocus={idx === 0} className="mono text-xs!" value={filling.values[p.name] ?? ""} placeholder={p.defaultValue || p.name}
+              onChange={(e) => setFilling((cur) => cur && { ...cur, values: { ...cur.values, [p.name]: e.target.value } })} />
+          </label>
+        ))}
+        <code className="px-2 py-1 rounded-sm bg-surface border border-line text-2xs text-fg-2 break-all">{filledPreview}</code>
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" onClick={() => { const r = filledPreview; setFilling(null); insert(r); }}>{t("shell.insertSnippet")}</Button>
+          <Button size="sm" variant="primary" type="submit"><Icon name="arrow" />{t("views.run")}</Button>
         </div>
       </form>}
     </div>
     <div className="flex-1 min-h-0 overflow-auto px-2 py-1.5">
       <ul className="grid gap-1">
         {shown.map((snippet) => <li key={snippet.id} className="group flex items-start gap-1.5 px-2 py-1.5 rounded-sm hover:bg-hover">
-          <button type="button" className="grid gap-0.5 flex-1 min-w-0 text-left cursor-pointer bg-transparent border-0 p-0" onClick={() => insert(expandSnippetDates(snippet.command))}>
+          <button type="button" className="grid gap-0.5 flex-1 min-w-0 text-left cursor-pointer bg-transparent border-0 p-0" onClick={() => trigger(snippet, "insert")}>
             <span className="text-xs font-medium text-fg truncate">{snippet.name}</span>
             <code className="text-2xs text-fg-3 truncate">{snippet.command}</code>
           </button>
           <span className="flex items-center gap-0.5 flex-none">
-            <IconButton size="sm" aria-label={t("views.run")} data-tip={t("views.run")} onClick={() => run(expandSnippetDates(snippet.command))}><Icon name="arrow" /></IconButton>
+            <IconButton size="sm" aria-label={t("views.run")} data-tip={t("views.run")} onClick={() => trigger(snippet, "run")}><Icon name="arrow" /></IconButton>
             {!snippet.builtin && <IconButton size="sm" aria-label={t("common.delete")} data-tip={t("common.delete")} onClick={() => saveCustom(custom.filter((c) => c.id !== snippet.id))}><Icon name="trash" /></IconButton>}
           </span>
         </li>)}
@@ -179,6 +247,71 @@ export function WritePreview({ pending, answer }: { pending: Confirmation; answe
     </header>
     {values?.length ? <ValuesTable values={values} /> : <CallDetails item={{ args: call.args, kwargs: call.kwargs, context: {} }} />}
   </section>;
+}
+
+/** Quick Odoo context editor popover in the Terminal bottom bar (`active_test`, `lang`, `tz`, `allowed_company_ids`). */
+export function ContextPanel({ context, onChange, close }: {
+  context: Record<string, unknown>;
+  onChange: (next: Record<string, unknown>) => void;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [lang, setLang] = useState(typeof context.lang === "string" ? context.lang : "");
+  const [tz, setTz] = useState(typeof context.tz === "string" ? context.tz : "");
+  const [companies, setCompanies] = useState(
+    Array.isArray(context.allowed_company_ids) ? context.allowed_company_ids.join(", ") : "",
+  );
+  const includeArchived = context.active_test === false;
+  const keys = Object.keys(context);
+
+  const patch = (key: string, value: unknown) => {
+    const next = { ...context };
+    if (value === undefined || value === "") delete next[key];
+    else next[key] = value;
+    onChange(next);
+  };
+
+  const applyCompanies = (raw: string) => {
+    setCompanies(raw);
+    const ids = raw.split(/[\s,]+/).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0);
+    patch("allowed_company_ids", ids.length ? ids : undefined);
+  };
+
+  return <aside className="term-help absolute right-2 bottom-[52px] z-6 flex flex-col w-[min(340px,calc(100%-16px))] border border-line-strong rounded-md bg-surface shadow-pop font-sans cursor-default" aria-label={t("shell.contextTitle")} onMouseUp={(e) => e.stopPropagation()}>
+    <div className={PANEL_HEAD}>
+      <span className={PANEL_TITLE}>{t("shell.contextTitle")}</span>
+      <span className="flex items-center gap-1">
+        {keys.length > 0 && <Button size="sm" variant="ghost" onClick={() => { setLang(""); setTz(""); setCompanies(""); onChange({}); }}>{t("approvals.clear")}</Button>}
+        <IconButton size="sm" aria-label={t("common.close")} onClick={close}><Icon name="x" /></IconButton>
+      </span>
+    </div>
+    <div className="grid gap-2.5 p-3 text-sm">
+      <label className="flex items-center gap-2 cursor-pointer text-fg">
+        <input type="checkbox" className="accent-[var(--accent)]" checked={includeArchived}
+          onChange={(e) => patch("active_test", e.target.checked ? false : undefined)} />
+        <span>{t("shell.includeArchived")}</span>
+        <code className="ml-auto text-2xs text-fg-3">active_test: false</code>
+      </label>
+      <label className="grid grid-cols-[96px_1fr] items-center gap-2 text-xs">
+        <span className="mono text-fg-3">lang</span>
+        <input className="mono text-xs!" placeholder="es_ES" value={lang}
+          onChange={(e) => { setLang(e.target.value); patch("lang", e.target.value.trim() || undefined); }} />
+      </label>
+      <label className="grid grid-cols-[96px_1fr] items-center gap-2 text-xs">
+        <span className="mono text-fg-3">tz</span>
+        <input className="mono text-xs!" placeholder="Europe/Madrid" value={tz}
+          onChange={(e) => { setTz(e.target.value); patch("tz", e.target.value.trim() || undefined); }} />
+      </label>
+      <label className="grid grid-cols-[96px_1fr] items-center gap-2 text-xs">
+        <span className="mono text-fg-3">companies</span>
+        <input className="mono text-xs!" placeholder="1, 2" value={companies}
+          onChange={(e) => applyCompanies(e.target.value)} />
+      </label>
+      {keys.length > 0 && (
+        <code className="px-2 py-1 rounded-sm bg-surface-2 border border-line text-2xs text-fg-2 break-all">{JSON.stringify(context)}</code>
+      )}
+    </div>
+  </aside>;
 }
 
 

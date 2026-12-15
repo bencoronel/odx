@@ -102,21 +102,23 @@ const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
 
+const metaPill = "inline-flex items-center px-1.5 py-px rounded-sm border border-line bg-surface-2 font-mono text-xs text-fg";
+
 function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: Record<string, string> }) {
   const { t } = useTranslation();
-  const scope = <p className="text-fg-2 text-sm">{t("plugins.environments")}: {plugin.environments?.length ? plugin.environments.map((id) => envNames[id] ?? id).join(", ") : t("plugins.allEnvironments")}</p>;
-  const placements = <><p className="text-fg-2 text-sm">{t("plugins.shows")}: {plugin.placements.map((place) => t(`plugins.placement.${place}`)).join(", ")}</p>{scope}</>;
+  const scope = <p className="text-fg-3 text-sm">{t("plugins.environments")}: <span className="text-fg-2">{plugin.environments?.length ? plugin.environments.map((id) => envNames[id] ?? id).join(", ") : t("plugins.allEnvironments")}</span></p>;
+  const placements = <><p className="text-fg-3 text-sm">{t("plugins.shows")}: <span className="text-fg-2">{plugin.placements.map((place) => t(`plugins.placement.${place}`)).join(", ")}</span></p>{scope}</>;
   // Run hidden on request: by a Terminal command, or by an agent through plugin_run.
-  const tools = plugin.tools?.length ? <li className="text-fg-2">{t("plugins.tools")}: <span className="mono">{plugin.tools.map((tool) => tool.name).join(", ")}</span></li> : null;
-  if (!plugin.permissions.length) return <>{placements}<p className="text-fg-3 text-sm">{t("plugins.noPermissions")}</p>{tools && <ul className="grid gap-1 text-sm">{tools}</ul>}</>;
-  return <>{placements}<ul className="grid gap-1 text-sm">
+  const tools = plugin.tools?.length ? <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tools")}:</span>{plugin.tools.map((tool) => <code key={tool.name} className={metaPill}>{tool.name}</code>)}</li> : null;
+  if (!plugin.permissions.length) return <>{placements}<p className="text-fg-3 text-sm">{t("plugins.noPermissions")}</p>{tools && <ul className="grid gap-1.5 text-sm">{tools}</ul>}</>;
+  return <>{placements}<ul className="grid gap-1.5 text-sm">
     {plugin.permissions.map((permission) => <li key={permission} className="flex items-start gap-1.5">
       <Icon name={PERMISSION_ICON[permission]} className="mt-0.5 text-fg-3" />
-      <span><code>{permission}</code> · {t(`plugins.permission.${PERMISSION_TEXT[permission]}`)}</span>
+      <span><code className={metaPill}>{permission}</code> <span className="text-fg-2">· {t(`plugins.permission.${PERMISSION_TEXT[permission]}`)}</span></span>
     </li>)}
-    {plugin.models.length > 0 && <li className="text-fg-2">{t("plugins.models")}: <span className="mono">{plugin.models.join(", ")}</span></li>}
-    {plugin.hosts.length > 0 && <li className="text-fg-2">{t("plugins.hosts")}: <span className="mono">{plugin.hosts.join(", ")}</span></li>}
-    {plugin.actions.length > 0 && <li className="text-fg-2">{t("plugins.actions")}: {plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</li>}
+    {plugin.models.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.models")}:</span>{plugin.models.map((model) => <code key={model} className={metaPill}>{model}</code>)}</li>}
+    {plugin.hosts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.hosts")}:</span>{plugin.hosts.map((host) => <code key={host} className={metaPill}>{host}</code>)}</li>}
+    {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;
 }

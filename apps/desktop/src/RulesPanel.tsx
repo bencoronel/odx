@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ipc, type Environment, type Pending, type Rule, type RuleAction, type RuleKind, type RuleSelector } from "./ipc";
+import { ipc, type ActivityEvent, type AuditPayload, type Environment, type Pending, type Rule, type RuleAction, type RuleKind, type RuleSelector } from "./ipc";
 import { Icon } from "./Icon";
+import { MoreMenu } from "./Menu";
 import Select from "./Select";
 import PanelTitle, { useCollapsed } from "./PanelTitle";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -31,6 +32,50 @@ export function fromApproval(item: Pending): Initial {
     fields: [...new Set(values?.flatMap(Object.keys))].join(", "),
     values: same ? JSON.stringify(values[0], null, 2) : "{}",
     maxRecords: Math.max(1, recordIds(item)?.length ?? values?.length ?? 1),
+  };
+}
+
+export function fromActivity(event: ActivityEvent, request?: AuditPayload | null): Initial {
+  const colon = event.operation.indexOf(":");
+  const method = colon === -1 ? event.operation : event.operation.slice(0, colon);
+  const model = colon === -1 ? "" : event.operation.slice(colon + 1);
+  let fields: string[] = [];
+  if (request?.text && !request.truncated) {
+    try {
+      const parsed = JSON.parse(request.text) as { args?: unknown[]; kwargs?: Record<string, unknown> };
+      const kwFields = parsed.kwargs?.fields;
+      if (Array.isArray(kwFields)) fields = kwFields.filter((f): f is string => typeof f === "string");
+      else if (method === "write" && Array.isArray(parsed.args) && parsed.args[1] && typeof parsed.args[1] === "object" && !Array.isArray(parsed.args[1])) {
+        fields = Object.keys(parsed.args[1] as Record<string, unknown>);
+      } else if (method === "create" && Array.isArray(parsed.args) && parsed.args[0] && typeof parsed.args[0] === "object") {
+        const first = Array.isArray(parsed.args[0]) ? parsed.args[0][0] : parsed.args[0];
+        if (first && typeof first === "object" && !Array.isArray(first)) fields = Object.keys(first as Record<string, unknown>);
+      }
+    } catch { /* Ignore non-JSON or truncated payloads. */ }
+  }
+  const isDelete = method === "unlink";
+  const isRead = !event.write;
+  const action: RuleAction = isRead || isDelete ? "block" : "approve";
+  const operations = isDelete ? ["delete"] : isRead ? ["read"] : ["write"];
+  return {
+    target: {
+      environment_id: event.environment_id,
+      environment_name: event.environment_name ?? "",
+      model,
+      method: method || "all",
+      context: {},
+    },
+    kind: fields.length > 0 ? "fields" : "method",
+    action,
+    scope: event.environment_id ? "environment" : "global",
+    operations,
+    regexFields: false,
+    modelMode: model ? "exact" : "all",
+    methodMode: method && !isRead && !isDelete ? "exact" : "all",
+    name: "",
+    fields: fields.join(", "),
+    values: "{}",
+    maxRecords: 10,
   };
 }
 
@@ -163,6 +208,7 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [error, setError] = useState<ErrorState>("");
   const [collapsed, setCollapsed] = useCollapsed(globalOnly ? "global-rules" : "rules", false);
+  const folded = globalOnly && collapsed;
   const load = () => ipc.rules(env?.id).then((all) => {
     const filtered = globalOnly ? all.filter((r) => r.scope?.kind === "global") : all;
     setRules([...filtered].sort((a, b) => b.created_at.localeCompare(a.created_at)));
@@ -172,8 +218,16 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const [editing, setEditing] = useState<Rule | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const newRule: Initial = { target: { environment_id: env?.id ?? "", environment_name: env?.name ?? "", model: "", method: "all", context: {} }, kind: "method", fields: "", values: "{}", maxRecords: 1, action: "block", scope: "global", operations: ["read"], regexFields: true, modelMode: "all", methodMode: "all", name: "" };
+  const [creating, setCreating] = useState<Initial | null>(null);
+  const baseTarget = { environment_id: env?.id ?? "", environment_name: env?.name ?? "", model: "", method: "all", context: {} };
+  const newRule: Initial = { target: baseTarget, kind: "method", fields: "", values: "{}", maxRecords: 1, action: "block", scope: "global", operations: ["read"], regexFields: true, modelMode: "all", methodMode: "all", name: "" };
+  const presetRule = (preset: "secrets" | "blockDeletes" | "protectAccounting" | "protectUsers"): Initial => {
+    const scope = globalOnly ? "global" : "environment";
+    if (preset === "secrets") return { ...newRule, scope, name: t("rules.presets.secrets"), operations: ["read"], kind: "fields", regexFields: true, fields: "(?i)(token|password|passwd|secret|api_key|apikey)" };
+    if (preset === "blockDeletes") return { ...newRule, scope, name: t("rules.presets.blockDeletes"), operations: ["delete"], kind: "method", regexFields: false, fields: "" };
+    if (preset === "protectAccounting") return { ...newRule, scope, name: t("rules.presets.protectAccounting"), target: { ...baseTarget, model: "^account\\.(move|payment)" }, modelMode: "regex", operations: ["write", "delete"], kind: "method", regexFields: false, fields: "" };
+    return { ...newRule, scope, name: t("rules.presets.protectUsers"), target: { ...baseTarget, model: "^res\\.(users|groups)" }, modelMode: "regex", operations: ["write", "delete"], kind: "method", regexFields: false, fields: "" };
+  };
   const condition = (rule: Rule) => rule.kind === "fields"
     ? rule.field_selectors.map((s) => s.kind === "regex" ? `/${s.pattern}/` : s.value).join(", ")
     : rule.kind === "values" ? <Json value={rule.values} /> : t("rules.kinds.method");
@@ -190,12 +244,20 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const emptyText = t(globalOnly ? "rules.globalEmpty" : "rules.empty");
 
   return <section className={panel} aria-label={heading}>
-    <PanelHeader className={collapsed && rules ? "flex-wrap gap-y-1" : undefined}>
-      <div className="flex-auto min-w-0"><PanelTitle title={heading} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} /></div>
-      {collapsed && rules && <span className={panelSummary}>{rules.length ? t("rules.count", { count: rules.length }) : emptyText}</span>}
-      {!collapsed && <Button size="sm" onClick={() => setCreating(true)}><Icon name="plus" />{t("rules.create")}</Button>}
+    <PanelHeader className={folded && rules ? "flex-wrap gap-y-1" : undefined}>
+      <div className="flex-auto min-w-0">{globalOnly ? <PanelTitle title={heading} collapsed={folded} toggle={() => setCollapsed(!collapsed)} /> : <h3>{heading}</h3>}</div>
+      {folded && rules && <span className={panelSummary}>{rules.length ? t("rules.count", { count: rules.length }) : emptyText}</span>}
+      {!folded && <span className="flex items-center gap-1.5 flex-none">
+        <MoreMenu label={t("rules.presetsLabel")} items={[
+          { label: t("rules.presets.secrets"), icon: "eyeOff", run: () => setCreating(presetRule("secrets")) },
+          { label: t("rules.presets.blockDeletes"), icon: "trash", run: () => setCreating(presetRule("blockDeletes")) },
+          { label: t("rules.presets.protectAccounting"), icon: "shield", run: () => setCreating(presetRule("protectAccounting")) },
+          { label: t("rules.presets.protectUsers"), icon: "user", run: () => setCreating(presetRule("protectUsers")) },
+        ]} />
+        <Button size="sm" onClick={() => setCreating(newRule)}><Icon name="plus" />{t("rules.create")}</Button>
+      </span>}
     </PanelHeader>
-    {!collapsed && <>
+    {!folded && <>
       {error && <div className={panelBody}><Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
       {rules && !rules.length && <p className={cx(panelBody, "text-fg-3 text-sm")}>{emptyText}</p>}
       {rules && rules.length > 0 && <div className={valuesTables}><table className={valuesTable}>
@@ -225,7 +287,7 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
       </table></div>}
     </>}
     {editing && <RuleDialog key={editing.id} initial={fromRule(editing, env?.name ?? "")} open onOpenChange={(open) => { if (!open) setEditing(null); }} onSaved={() => void load()} />}
-    {creating && <RuleDialog initial={newRule} open onOpenChange={(open) => { if (!open) setCreating(false); }} onSaved={() => { setCreating(false); void load(); }} />}
+    {creating && <RuleDialog key={creating.name || "new"} initial={creating} open onOpenChange={(open) => { if (!open) setCreating(null); }} onSaved={() => { setCreating(null); void load(); }} />}
     <ConfirmDialog
       open={deleting !== null}
       busy={busyDelete}

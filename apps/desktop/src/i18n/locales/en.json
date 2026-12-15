@@ -676,6 +676,8 @@
     "filterPlaceholder": "Filter, or # for tags",
     "filterLabel": "Filter environments",
     "checkAll": "Check all environments",
+    "collapseAll": "Collapse all groups",
+    "expandAll": "Expand all groups",
     "newEnvironment": "New environment",
     "environments": "Environments",
     "noMatches": "No matches",
@@ -1114,9 +1116,13 @@
     "filtered_other": "{{shown}} of {{count}} rows",
     "helpTitle": "Commands",
     "snippetsTitle": "Snippets",
+    "contextTitle": "Session context",
+    "includeArchived": "Include archived",
     "saveSnippet": "Save",
     "searchSnippets": "Filter snippets…",
     "snippetName": "Snippet name",
+    "snippetParamsHint": "Use {{param}} or {{param:default}} for prompts, plus {{today}}, {{now}}, {{days_ago:7}}.",
+    "insertSnippet": "Insert",
     "builtinSnippets": {
       "failedEmails": "Failed outgoing emails",
       "activeCrons": "Active scheduled actions",
@@ -1347,8 +1353,7 @@
     "connectionLabel": "Connection: {{title}}, {{label}}",
     "stateLabel": "Connection status: {{title}}, {{label}}{{detail}}. {{retry}}",
     "retry": "Check again",
-    "checkedAt": "Checked at {{time}}",
-    "reviewConnection": "Review the URL, database, user, API key and proxy in the Connection section."
+    "checkedAt": "Checked at {{time}}"
   },
   "desktop": {
     "trayUnavailable": "System tray unavailable. Closing the window locks the vault and stops Odx.",
@@ -1425,6 +1430,13 @@
   "rules": {
     "title": "Rules",
     "create": "Create rule",
+    "presetsLabel": "Rule presets",
+    "presets": {
+      "secrets": "Redact tokens and passwords",
+      "blockDeletes": "Block all deletes",
+      "protectAccounting": "Protect accounting entries",
+      "protectUsers": "Protect users and groups"
+    },
     "createTitle": "Create rule",
     "createDescription": "Create a rule for {{environment}}. Blocking rules take precedence over approvals and apply in every write mode.",
     "createGlobalDescription": "Applies to every environment. Blocking rules take precedence over approvals and apply in every write mode.",
@@ -1586,6 +1598,7 @@
     "clearDate": "Clear",
     "edit": "Edit",
     "doneEditing": "Done",
+    "compact": "Compact",
     "editingChip": "Editing",
     "searchRecord": "Search…",
     "filters": "Filters",
@@ -1814,6 +1827,10 @@
     "autoRefresh": "Auto-refresh",
     "autoRefreshOff": "Auto-refresh off",
     "autoRefreshEvery": "Every {{count}} min",
+    "autoRefreshCustom": "Custom…",
+    "autoRefreshInherit": "Use dashboard default",
+    "autoRefreshMinutes": "Minutes (1–60)",
+    "updatedAgo": "Updated {{time}}",
     "hideHeader": "Hide header (title and buttons show on hover; always shown while editing)",
     "widgetCss": "Custom style (CSS)",
     "widgetCssHint": "Applies to this card only. :scope is the card; [data-part=header], [data-part=title] and [data-part=body] are its parts. Pictures only as data:image URLs.",

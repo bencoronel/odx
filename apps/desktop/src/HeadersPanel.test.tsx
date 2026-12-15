@@ -232,8 +232,6 @@ describe("HeadersPanel", () => {
     localStorage.removeItem("odx.collapsed.headers");
     vi.mocked(ipc.headers).mockResolvedValue({ headers: [], inherited: [] });
     render(<SettingsTable kind="headers" environmentId="fixture-env" />);
-    expect(screen.queryByRole("table")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Expand HTTP headers" }));
     await screen.findByLabelText("New header name");
     const collapse = screen.getByRole("button", { name: "Collapse HTTP headers" });
     expect(collapse.getAttribute("aria-expanded")).toBe("true");

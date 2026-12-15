@@ -5,6 +5,7 @@ import { jsonNodes, jsonTextNodes } from "./json";
 import { rowsTable, saveTable, type ExportFormat } from "./table";
 import { ipc, type AuditDetails, type AuditPayload, type ActivityCursor, type ActivityEvent, type ActivityFilter, type ActivityPage as Page, type Environment, type Client, type Stage } from "./ipc";
 import { Icon } from "./Icon";
+import { RuleDialog, fromActivity } from "./RulesPanel";
 import SearchField from "./SearchField";
 import { STAGES, StageBadge, stageShortLabel } from "./StageBadge";
 import { MoreMenu } from "./Menu";
@@ -67,6 +68,14 @@ function Payload({ title, payload, tableTitle }: { title: string; payload: Audit
   </section>;
 }
 
+/** Unwrap JSON-quoted error strings stored by AuditPayload so plain error text renders without outer quotes. */
+function plainErrorText(text: string): string {
+  if (text.startsWith("\"") && text.endsWith("\"")) {
+    try { const parsed = JSON.parse(text); if (typeof parsed === "string") return parsed; } catch { /* Keep raw text. */ }
+  }
+  return text;
+}
+
 function Detail({ event, stage, filterBy, openInShell }: {
   event: ActivityEvent;
   stage?: Stage | null;
@@ -79,6 +88,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
   // The list carries no details; read them for the opened request, again when its outcome changes. undefined: loading.
   const [detail, setDetail] = useState<AuditDetails | null | undefined>(undefined);
   const [ruleNames, setRuleNames] = useState<Record<string, string>>({});
+  const [creatingRule, setCreatingRule] = useState(false);
   useEffect(() => {
     if (!event.request_id) { setDetail(null); return; }
     let live = true;
@@ -112,8 +122,10 @@ function Detail({ event, stage, filterBy, openInShell }: {
         </p>
       </div>
       <Chip tone={outcome.tone}>{outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label}</Chip>
+      {model && <Button size="sm" onClick={() => setCreatingRule(true)}><Icon name="shield" />{t("rules.create")}</Button>}
       {replay && <Button size="sm" onClick={() => openInShell!(event.environment_name!, replay)}><Icon name="terminal" />{t("activity.replay")}</Button>}
     </header>
+    {creatingRule && <RuleDialog initial={fromActivity(event, detail?.request)} open onOpenChange={(open) => { if (!open) setCreatingRule(false); }} onSaved={() => setCreatingRule(false)} />}
     {detail === undefined ? null : !detail ? <p className="text-fg-3 text-sm">{t("activity.oldRecord")}</p> : <>
       {detail.request && <Payload title={t("activity.request")} payload={detail.request} />}
       {detail.redacted_fields?.length ? <Banner tone="info" className="flex-col gap-1">
@@ -121,7 +133,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
         <span className="flex flex-wrap items-center gap-1.5">{detail.redacted_fields.map((f) => <code key={f} className="px-1.5 py-0.5 rounded-sm bg-surface border border-line text-fg text-xs">{f}</code>)}</span>
         {detail.policy_rules?.length ? <small className="text-fg-3 text-xs">{t("activity.redactionRules", { rules: detail.policy_rules.map((rule) => `${ruleNames[rule.rule_id] ?? rule.rule_id} · r${rule.rule_revision}`).join(", ") })}</small> : null}
       </Banner> : null}
-      {detail.error_code ? <section><h4 className="flex items-center gap-1.5 mb-2 text-sm">{t("activity.error")}</h4><p>{formatAppError({ code: detail.error_code, params: detail.error_params ?? undefined })}</p>{detail.error && <pre className={PAYLOAD_CODE}>{detail.error.text}</pre>}</section>
+      {detail.error_code ? <section><h4 className="flex items-center gap-1.5 mb-2 text-sm">{t("activity.error")}</h4><p>{formatAppError({ code: detail.error_code, params: detail.error_params ?? undefined })}</p>{detail.error && <pre className={PAYLOAD_CODE}>{plainErrorText(detail.error.text)}</pre>}</section>
         : detail.error ? <><p>{formatAppError({ code: "unknown" })}</p><Payload title={t("activity.error")} payload={detail.error} /></>
         : detail.response ? <Payload title={t("activity.response")} payload={detail.response} tableTitle={`${model ?? name}${event.environment_name ? ` · ${event.environment_name}` : ""}`} />
         : <p className="text-fg-3 text-sm">{event.outcome === "pending" ? t("activity.pendingExecution") : event.outcome === "attempted" ? t("activity.waitingResponse") : ["rejected", "denied", "cancelled"].includes(event.outcome) ? t("activity.notExecuted") : t("activity.noResponse")}</p>}
@@ -396,7 +408,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
       </div>
       <div className={cx(COLUMNS, "px-3 py-1.5 border-b border-line text-fg-3 text-xs font-semibold")} aria-hidden="true"><span>{t("activity.time")}</span><span>{t("activity.operation")}</span><span>{t("common.environment")}</span><span className={CLIENT_CELL}>{t("activity.client")}</span><span>{t("activity.outcome")}</span></div>
       {fresh > 0 && <button type="button" className="inline-flex items-center justify-center gap-1.5 mx-2 mt-1.5 px-2.5 py-1 border border-accent rounded-full bg-accent-soft text-accent-text text-xs cursor-pointer" onClick={() => { show(incoming!); if (list.current) list.current.scrollTop = 0; }}><Icon name="caretUp" />{t("activity.newEvents", { count: fresh })}</button>}
-      <ul className={envList} role="listbox" aria-label={t("activity.listLabel")} ref={list}
+      <ul className={cx(envList, "scroll-list")} role="listbox" aria-label={t("activity.listLabel")} ref={list}
         onScroll={(e) => { if (incoming && e.currentTarget.scrollTop <= 4) show(incoming); }}
         onKeyDown={(e) => {
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

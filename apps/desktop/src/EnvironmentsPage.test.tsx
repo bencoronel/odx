@@ -13,7 +13,7 @@ vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environment
 // Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
 const health = vi.hoisted(() => new Map<string, string>());
 vi.mock("./HealthChip", () => ({
-  HealthChip: () => null, HealthDot: () => null, HealthProblem: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
+  HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
   hasConnectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
 }));
 afterEach(() => {
@@ -38,9 +38,8 @@ it("starts with only write mode expanded and hides Edit in collapsed sections", 
   expect(within(screen.getByRole("form", { name: "Connection" })).queryByRole("button", { name: "Edit" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Context & headers" }));
   for (const title of ["Context", "HTTP headers"]) {
-    expect(screen.getByRole("button", { name: `Expand ${title}` }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: `Collapse ${title}` }).getAttribute("aria-expanded")).toBe("true");
   }
-  fireEvent.click(screen.getByRole("button", { name: "Expand Context" }));
   await screen.findByLabelText("New context key");
   expect(within(screen.getByRole("form", { name: "Environment context" })).queryByRole("button", { name: "Edit" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Collapse Context" }));
@@ -139,7 +138,7 @@ it("rotates the key through an empty secret field and never shows the previous o
   expect(secret.value).toBe("");
   expect(secret.autocomplete).toBe("new-password");
   // Saving revokes pending approvals and invalidates authentication.
-  expect(screen.getByLabelText("Save warning").textContent).toContain("Pending requests for this environment are revoked");
+  expect(within(screen.getByRole("form", { name: "Connection" })).getByLabelText("Save warning").textContent).toContain("Pending requests for this environment are revoked");
   fireEvent.change(secret, { target: { value: "fixture-new-key" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

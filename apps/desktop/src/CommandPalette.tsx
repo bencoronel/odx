@@ -91,7 +91,7 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
     else if (event.key === "ArrowUp") move(at - 1);
     else if (event.key === "Home" && event.ctrlKey) move(0);
     else if (event.key === "End" && event.ctrlKey) move(shown.length - 1);
-    else if (event.key === "Enter" && active) { event.preventDefault(); choose(active, event.ctrlKey || event.metaKey); }
+    else if (event.key === "Enter" && active) { event.preventDefault(); choose(active, event.ctrlKey || event.metaKey || event.shiftKey); }
   };
 
   return <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -103,7 +103,7 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
           <input role="combobox" aria-expanded="true" aria-controls="palette-list" aria-label={t("palette.description")} aria-activedescendant={active ? `palette-${active.id}` : undefined} aria-autocomplete="list" className="pl-[27px] h-7 text-base"
             placeholder={t("palette.placeholder")} value={query} onChange={(event) => { setQuery(event.target.value); setIndex(0); }} onKeyDown={onKeyDown} />
         </label>
-        <ul id="palette-list" className="grid gap-px max-h-[min(360px,60dvh)] overflow-auto" role="listbox" aria-label={t("palette.results")}>
+        <ul id="palette-list" className="scroll-list grid gap-px max-h-[min(460px,65dvh)] overflow-auto" role="listbox" aria-label={t("palette.results")}>
           {drawn.map((action, i) => <PaletteRow key={action.id} action={action} active={action === active}
             heading={shown[i - 1]?.group !== action.group ? (action.group === "dashboards" ? t("navigation.views.title") : t(`palette.groups.${action.group}`)) : undefined}
             hover={() => setIndex(i)} choose={(alt) => choose(action, alt)} />)}
@@ -125,7 +125,7 @@ function PaletteRow({ action, active, heading, hover, choose }: { action: Action
   return <>
     {heading && <li className="px-2 pt-2 pb-[3px] first:pt-0.5 text-fg-3 text-2xs font-semibold tracking-[.06em] uppercase" role="presentation">{heading}</li>}
     <li id={`palette-${action.id}`} role="option" aria-selected={active} aria-label={action.label}
-      className={cx(selectOption(active), "cv-row group gap-2 min-h-8! pt-[5px] pb-[5px]")} onMouseMove={hover} onClick={() => choose(false)}>
+      className={cx(selectOption(active), "group gap-2 min-h-8! pt-[5px] pb-[5px]")} onMouseMove={hover} onClick={() => choose(false)}>
       {env
         ? <span className="relative inline-grid place-items-center flex-none"><Icon name="server" /><span className={cx("size-[7px] rounded-full bg-tone flex-none absolute -right-[3px] -bottom-[3px] shadow-[0_0_0_2px_var(--surface)]", tones[modeTone[env.write_mode]])} /></span>
         : <Icon name={action.icon} />}

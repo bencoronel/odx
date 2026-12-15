@@ -13,7 +13,7 @@ import { Banner, Button, IconButton, PanelHeader, cx, inlineInput, panel, panelB
 /** Returning the backend placeholder preserves sensitive header values. */
 export const HEADER_MASK = "••••••••••••";
 /** Headers whose values the core shows back (headers.rs VISIBLE); any other value is a secret and stays dotted while typed. */
-const VISIBLE_HEADERS = ["accept", "accept-language", "cache-control", "user-agent", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-request-id"];
+const VISIBLE_HEADERS = ["accept", "accept-language", "cache-control", "content-type", "user-agent", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-request-id"];
 
 const emptyHeader = (): HeaderEntry => ({ name: "", value: "", enabled: true });
 const defaults: HeaderEntry[] = [
@@ -41,7 +41,7 @@ export default function SettingsTable({ kind, environmentId, pendingCount = 0, o
   const mounted = useRef(true);
   const [saveStatus, setSaveStatus] = useState<"common.saving" | "">("");
   const [showHidden, setShowHidden] = useState(false);
-  const [collapsed, setCollapsed] = useCollapsed(kind);
+  const [collapsed, setCollapsed] = useCollapsed(kind, false);
   const folded = Boolean(environmentId && collapsed);
   const [error, setError] = useState<ErrorState>("");
   const [confirm, setConfirm] = useState<{ headers: HeaderEntry[]; signature: string } | null>(null);

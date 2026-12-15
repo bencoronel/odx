@@ -14,7 +14,7 @@ import CopyButton from "./CopyButton";
 import { RuleDialog, fromApproval } from "./RulesPanel";
 import { modalOpen } from "./modal";
 import { usePageVisible } from "./pageVisibility";
-import { Banner, Button, Props, banner, button, chip, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodTone, panel, searchIcon, searchInput, split, valuesTable, type Tone } from "./ui";
+import { Banner, Button, Props, banner, button, chip, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, panel, searchIcon, searchInput, split, valuesTable, type Tone } from "./ui";
 
 function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId, renderPlugins }: {
   pending: Pending[];
@@ -216,10 +216,10 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
         </span>
       </div>}
       {!item ? <ul className={envList}><li className={listEmpty}><span className={listEmptyIcon}><Icon name="search" /></span><strong>{t("approvals.noMatches")}</strong><Button size="sm" className="mt-2" onClick={() => setFilter("")}><Icon name="x" />{t("approvals.clearFilter")}</Button></li></ul>
-      : <ul className={envList} role="listbox" aria-multiselectable="true" aria-label={t("approvals.listLabel")} ref={list}>
+      : <ul className={cx(envList, "scroll-list")} role="listbox" aria-multiselectable="true" aria-label={t("approvals.listLabel")} ref={list}>
         {withLeaving(visible, leaving).map((p) => {
           if ("leaving" in p) return <li key={`leaving-${p.item.id}`} aria-hidden="true" className="grid! grid-rows-[0fr] p-0! opacity-0 pointer-events-none transition-[grid-template-rows,opacity] duration-150 ease-in starting:grid-rows-[1fr] starting:opacity-100">
-            <span className="flex items-center gap-2.5 min-h-0 overflow-hidden px-2 py-[7px]"><code className={method(methodTone(p.item.method))}>{p.item.method}</code><span className={envListText}><strong className="mono">{p.item.model}</strong><small>{p.item.environment_name}</small></span></span>
+            <span className="flex items-center gap-2.5 min-h-0 overflow-hidden px-2 py-[7px]"><code className={cx(method(methodTone(p.item.method)), methodColumn)}><span>{p.item.method}</span></code><span className={envListText}><strong className="mono">{p.item.model}</strong><small>{p.item.environment_name}</small></span></span>
           </li>;
           if (!fresh.current.has(p.id)) fresh.current.set(p.id, mounted.current);
           const remaining = remainingOf(p);
@@ -228,7 +228,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           const tone = urgency(remaining) ?? "neutral";
           return <li key={p.id} role="option" aria-selected={marking ? picked.has(p.id) : p.id === item.id} tabIndex={p.id === item.id ? 0 : -1}
             aria-label={t("approvals.requestLabel", { method: p.method, model: p.model, environment: p.environment_name })}
-            className={`cv-row relative pl-3${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
+            className={`relative pl-3${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
             // WebKit also clicks a focused option on Space (detail 0); the key handler already marked it.
             onClick={(event) => { if (event.detail) choose(p.id, event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "single"); }}>
             {showBatchBar && <input type="checkbox" tabIndex={-1} checked={picked.has(p.id)}
@@ -236,7 +236,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
               aria-label={tr("approvals.selectRequest", "Select {{method}} on {{model}}", { method: p.method, model: p.model })}
               onClick={(event) => event.stopPropagation()}
               onChange={() => choose(p.id, "mark")} />}
-            <code className={method(methodTone(p.method))}>{p.method}</code>
+            <code className={cx(method(methodTone(p.method)), methodColumn)}><span>{p.method}</span></code>
             <span className={cx(envListText, "grow")}>
               <strong className="mono">{p.model}</strong>
               <span className="flex items-center gap-1.5 min-w-0"><StageBadge stage={envs.find((e) => e.id === p.environment_id)?.stage} compact /><small className="min-w-0">{p.environment_name} · {p.client_label ?? t("approvals.local")} · {relativeTime(p.created_at, now)}</small>
@@ -272,7 +272,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           <StageBadge stage={env?.stage} />
           <strong className="mono truncate">{item.model}</strong>
           <span className="flex items-center gap-2 ml-auto">
-            <Button variant="dangerGhost" size="sm" iconOnly disabled={busy} onClick={() => setRejecting(true)} aria-label={t("approvals.rejectWithReason")} aria-keyshortcuts="Shift+R" data-tip={`${t("approvals.rejectWithReason")} · ⇧R`}><Icon name="pencil" /></Button>
+            <Button variant="dangerGhost" size="sm" disabled={busy} onClick={() => setRejecting(true)} aria-keyshortcuts="Shift+R" data-tip="⇧R"><Icon name="message" />{t("approvals.rejectWithReason")}</Button>
             <Button variant="dangerGhost" size="sm" disabled={busy} onClick={() => decide(item, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.reject")}</Button>
             <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired} onClick={() => decide(item, true)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t("approvals.approve")}</Button>
           </span>

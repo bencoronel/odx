@@ -124,8 +124,8 @@ function EnvironmentDefaultsPanel() {
   };
   return <section className={panel}>
     <PanelHeader><h3>{t("settingsPage.environmentDefaults")}</h3></PanelHeader>
-    <label className={settingRow}><strong>{t("environmentForm.user")}</strong><input className="w-[260px] max-sm:w-full" autoComplete="off" value={defaults.login} onChange={set("login")} /></label>
-    <label className={settingRow}><strong>{t("common.database")}</strong><input className="w-[260px] max-sm:w-full" autoComplete="off" value={defaults.database} onChange={set("database")} /></label>
+    <label className={settingRow}><strong>{t("environmentForm.user")}</strong><input className="w-[260px] max-sm:w-full" autoComplete="off" placeholder="admin" value={defaults.login} onChange={set("login")} /></label>
+    <label className={settingRow}><strong>{t("common.database")}</strong><input className="w-[260px] max-sm:w-full" autoComplete="off" placeholder="odoo" value={defaults.database} onChange={set("database")} /></label>
   </section>;
 }
 

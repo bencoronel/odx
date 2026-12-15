@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { currentShellFlush, registerShellFlush } from "./shellFlush";
 import { ipc, type AgentRequest, type Environment, type HistoryEntry, type SavedViewDraft, type ShellCall } from "./ipc";
 import { highlight } from "./shell/highlight";
-import { EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
+import { ContextPanel, EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
 import { isIds, isM2o, rowsTable, saveTable, type ExportFormat, type Link, type Table } from "./table";
 import type { PluginRecordAction } from "./pluginHost";
@@ -489,6 +489,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
   const [search, setSearch] = useState<{ query: string; skip: number; original: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   /** Why the last connection attempt failed; formatted when shown, so it follows the language. */
   const [failure, setFailure] = useState<ConnectionErrorPresentation | AppError | null>(null);
   const failureNow = useRef(failure);
@@ -821,8 +822,8 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
 
   /** Ctrl+F and font zoom work from the editor and the find bar alike. */
   function onTermKey(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "F1") { event.preventDefault(); setSnippetsOpen(false); setHelp((open) => !open); return; }
-    if (event.key === "Escape" && (help || snippetsOpen)) { event.preventDefault(); setHelp(false); setSnippetsOpen(false); field.current?.focus(); return; }
+    if (event.key === "F1") { event.preventDefault(); setSnippetsOpen(false); setContextOpen(false); setHelp((open) => !open); return; }
+    if (event.key === "Escape" && (help || snippetsOpen || contextOpen)) { event.preventDefault(); setHelp(false); setSnippetsOpen(false); setContextOpen(false); field.current?.focus(); return; }
     const inTable = (event.target as HTMLElement).classList.contains("term-scroll");
     if (inTable && event.key === "Escape") { event.preventDefault(); field.current?.focus(); return; }
     // Typing in a table goes back to the editor; the key lands there.
@@ -1290,13 +1291,13 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
       <IconButton size="sm" aria-label={t("shell.nextMatch")} disabled={!matches.length} onClick={() => setFind({ ...find, index: findIndex + 1 })}><Icon name="caretDown" /></IconButton>
       <IconButton size="sm" aria-label={t("common.close")} onClick={closeFind}><Icon name="x" /></IconButton>
     </div>}
-    <div className="term-out flex-1 min-h-0 overflow-auto pt-2.5 px-3.5 pb-1 leading-[1.55] [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent]" ref={out} role="log" aria-live="polite" aria-label={t("shell.output")}>
+    <div className="term-out scroll-list flex-1 min-h-0 overflow-auto pt-2.5 px-3.5 pb-1 leading-[1.55] [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent]" ref={out} role="log" aria-live="polite" aria-label={t("shell.output")}>
       <SessionActions.Provider value={sessionActions}>
         <CellActions.Provider value={cellActions}>
           {groups(visible(session.entries)).map((group) => {
             const outcome = outcomeOf(group.map(({ entry }) => entry));
-            // Off-screen entries skip layout and paint; a thin mark sits in the output's padding, so text does not move.
-            return <div key={group[0].entry.id} className={`term-group group/cmd not-last:[content-visibility:auto] not-last:[contain-intrinsic-size:auto_400px] ${outcome ? `-ml-2 pl-1.5 border-l-2 ${OUTCOME_LINE[outcome]}` : ""}`} data-outcome={outcome}>
+            // A thin mark sits in the output's padding, so text does not move.
+            return <div key={group[0].entry.id} className={`term-group group/cmd ${outcome ? `-ml-2 pl-1.5 border-l-2 ${OUTCOME_LINE[outcome]}` : ""}`} data-outcome={outcome}>
               {group.map(({ entry, hidden }) => <Line key={entry.id} entry={entry} hidden={hidden} onToggle={toggle} />)}
             </div>;
           })}
@@ -1307,6 +1308,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     </div>
     {help && <HelpPanel insert={insert} close={() => { setHelp(false); field.current?.focus(); }} />}
     {snippetsOpen && <SnippetsPanel currentInput={input} insert={insert} run={(cmd) => { setSnippetsOpen(false); if (!busy && !confirming) void submit(cmd); }} close={() => { setSnippetsOpen(false); field.current?.focus(); }} />}
+    {contextOpen && <ContextPanel context={session.context} onChange={(next) => update((s) => ({ ...s, context: next }))} close={() => { setContextOpen(false); field.current?.focus(); }} />}
     {confirming && <WritePreview pending={confirming} answer={(yes) => void submit(yes ? "y" : "n")} />}
     {pasted && <div className={BAR} role="group" aria-label={t("shell.pastedCommands", { count: pasted.length })} onMouseUp={(e) => e.stopPropagation()}>
       <span className="grow">{t("shell.pastedCommands", { count: pasted.length })}</span>
@@ -1362,10 +1364,14 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
               <Icon name="refresh" className={connecting ? "animate-spin" : undefined} />{connecting ? connectingLabel : failure ? t("shell.connectionFailed") : t("shell.notConnected")}
             </button>}
         </>}
+        <IconButton size="sm" className={Object.keys(session.context).length > 0 ? "text-accent-text! border-accent/40!" : undefined}
+          aria-label={t("shell.contextTitle")} aria-pressed={contextOpen}
+          data-tip={Object.keys(session.context).length > 0 ? `${t("shell.contextTitle")}\n${JSON.stringify(session.context)}` : `${t("shell.contextTitle")} · \\context`}
+          onClick={() => { setHelp(false); setSnippetsOpen(false); setContextOpen((open) => !open); }}><Icon name="settings" /></IconButton>
         <IconButton size="sm" aria-label={t("shell.snippetsTitle")} aria-pressed={snippetsOpen} data-tip={t("shell.snippetsTitle")}
-          onClick={() => { setHelp(false); setSnippetsOpen((open) => !open); }}><Icon name="rows" /></IconButton>
+          onClick={() => { setHelp(false); setContextOpen(false); setSnippetsOpen((open) => !open); }}><Icon name="rows" /></IconButton>
         <IconButton size="sm" aria-label={t("shell.helpTitle")} aria-pressed={help} data-tip={`${t("shell.helpTitle")} · \\?`}
-          onClick={() => { setSnippetsOpen(false); setHelp((open) => !open); }}><span className="font-mono text-xs font-semibold leading-none" aria-hidden="true">?</span></IconButton>
+          onClick={() => { setSnippetsOpen(false); setContextOpen(false); setHelp((open) => !open); }}><span className="font-mono text-xs font-semibold leading-none" aria-hidden="true">?</span></IconButton>
       </span>}
       {hint && !menu && <span className={HINT} role="status">{hint}</span>}
       {saveFailed && !hint && <span className={HINT} role="status">{t("shell.sessionsNotSaved")}</span>}

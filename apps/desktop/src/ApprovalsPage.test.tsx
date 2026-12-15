@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import ApprovalsPage from "./ApprovalsPage";
@@ -238,12 +238,13 @@ it("keeps the legend short and shows every shortcut on ?", () => {
   page([request("a", "write", [])]);
   const toggle = screen.getByRole("button", { name: "? Shortcuts" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByText("Reject with reason")).toBeNull();
+  expect(document.getElementById("approval-keys")).toBeNull();
   fireEvent.keyDown(document.body, { key: "?" });
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  for (const text of ["Navigate", "Decide", "Select several", "Reject with reason", "Mark or unmark", "Select all shown", "Space"]) expect(screen.getByText(text)).toBeTruthy();
+  const sheet = document.getElementById("approval-keys")!;
+  for (const text of ["Navigate", "Decide", "Select several", "Reject with reason", "Mark or unmark", "Select all shown", "Space"]) expect(within(sheet).getByText(text)).toBeTruthy();
   fireEvent.click(toggle);
-  expect(screen.queryByText("Reject with reason")).toBeNull();
+  expect(document.getElementById("approval-keys")).toBeNull();
 });
 
 it("spells out relational commands and marks every one that can remove records", () => {

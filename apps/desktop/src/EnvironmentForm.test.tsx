@@ -6,7 +6,7 @@ import { ipc, type Health } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
 vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn() }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, HealthProblem: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
+vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); localStorage.removeItem("odx.collapsed.connection"); });
 
 it("creates with automatic detection without opening advanced options", async () => {

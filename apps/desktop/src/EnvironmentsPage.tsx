@@ -14,7 +14,7 @@ import { ModeSelect, modeIcons, modeLabels, modeShortLabels, modeTone } from "./
 import { StageBadge, StagePicker, stageShortLabel, stageTone } from "./StageBadge";
 import Select from "./Select";
 import EnvironmentActivity, { ROOM_FOR_ACTIVITY, useWiderThan } from "./EnvironmentActivity";
-import { HealthChip, HealthDot, HealthProblem, checkHealth, hasConnectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
+import { HealthChip, HealthDot, checkHealth, hasConnectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
 import { formatRemaining, useNow } from "./time";
 import { usePageVisible } from "./pageVisibility";
 import { useTranslation } from "react-i18next";
@@ -120,13 +120,14 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       setFilter("");
       setTagFilter([]);
       setStageFilter([]);
+      setProblemFilter(false);
       setModeFilter(["temporary", "permanent"]);
       setCreating(false);
       // With a single one, go straight to it.
       const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
       if (open.length === 1) setSelectedId(open[0].id);
     }
-  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setModeFilter, setCreating, setSelectedId, envs]);
+  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setProblemFilter, setModeFilter, setCreating, setSelectedId, envs]);
   // Tags differing only in case are one tag, shown with the first spelling.
   const allTags = useMemo(() => uniqueTags(envs.flatMap((env) => env.tags)).sort((a, b) => a.localeCompare(b)), [envs]);
   const allProjects = useMemo(() => uniqueTags(envs.map((env) => env.project?.trim() ?? "").filter(Boolean)).sort((a, b) => a.localeCompare(b)), [envs]);
@@ -204,6 +205,8 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   const [confirmCloseWrites, setConfirmCloseWrites] = useState(false);
   const openWriteEnvs = useMemo(() => envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent"), [envs]);
   const openWritesCount = openWriteEnvs.length;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const problemEnvs = useMemo(() => envs.filter(hasConnectionProblem), [envs, healthVersion]);
   function addToProject(project: string) {
     if (creating) return;
     if (draftRef) draftRef.current = {
@@ -224,7 +227,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     };
     setCreating(true);
   }
-  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} className="cv-row" aria-selected={activeBulkMode ? bulkIds.has(env.id) : (!creating && env.id === selected?.id)}
+  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} aria-selected={activeBulkMode ? bulkIds.has(env.id) : (!creating && env.id === selected?.id)}
     // One tab stop; arrows move within the list.
     tabIndex={env.id === selected?.id || (env.id === shown[0]?.id && !shown.some((v) => v.id === selected?.id)) ? 0 : -1}
     onClick={() => activeBulkMode ? toggleBulkId(env.id) : select(env.id)}
@@ -309,11 +312,18 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
             } }} />
           <div className="flex items-center gap-2 flex-none ml-auto">
           <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter}
-            problems={problemFilter} setProblems={setProblemFilter} problemCount={envs.filter(hasConnectionProblem).length} />
+            problems={problemFilter} setProblems={setProblemFilter} problemCount={problemEnvs.length} />
           {envs.length > 1 && <GroupByButton value={groupBy} onChange={changeGroupBy} />}
+          {problemEnvs.length > 0 && <ProblemsButton envs={problemEnvs} select={select} retry={() => void Promise.all(problemEnvs.map((e) => checkHealth(e)))} />}
           {openWritesCount > 0 && <OpenWritesButton envs={openWriteEnvs} select={select} close={closeOpenWrites && !busy ? () => setConfirmCloseWrites(true) : undefined} />}
           <MoreMenu label={t("environments.listActions")} items={[
             ...envs.length > 1 ? [{ label: t(activeBulkMode ? "environments.exitSelection" : "environments.selectMultiple"), icon: "check" as const, run: toggleBulkMode }] : [],
+            ...(() => {
+              const keys = !filtered ? groups.filter((g) => g.kind !== "plain").map((g) => g.key) : [];
+              if (!keys.length) return [];
+              const allCollapsed = keys.every((k) => collapsed.includes(k));
+              return [{ label: t(allCollapsed ? "environments.expandAll" : "environments.collapseAll"), icon: (allCollapsed ? "caretDown" : "caretUp") as "caretDown" | "caretUp", run: () => setCollapsed(allCollapsed ? [] : keys) }];
+            })(),
             { label: t("environments.checkAll"), icon: "refresh", disabled: rechecking, run: () => void recheckAll() },
           ]} />
           <Button variant="primary" size="sm" iconOnly className="flex-none" disabled={busy || creating} onClick={() => setCreating(true)} aria-label={t("environments.newEnvironment")} aria-keyshortcuts="Control+N" data-tip={`${t("environments.newEnvironment")} · Ctrl+N`}><Icon name="plus" /></Button>
@@ -334,7 +344,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           {tagMatches.length === 0 && <li className={`${SUGGESTION} cursor-default`}>{allTags.length ? t("environments.noMatches") : t("environments.noTagsYet")}</li>}
         </ul>}
       </div>
-      <ul className={envList} role="listbox" aria-multiselectable={activeBulkMode || undefined} aria-label={t("environments.environments")} aria-keyshortcuts="Delete F2 Control+D" onKeyDown={(e) => {
+      <ul className={cx(envList, "scroll-list")} role="listbox" aria-multiselectable={activeBulkMode || undefined} aria-label={t("environments.environments")} aria-keyshortcuts="Delete F2 Control+D" onKeyDown={(e) => {
         // Desktop list keys act on the focused environment: Delete, F2 to rename, Ctrl+D to duplicate.
         const command = e.ctrlKey || e.metaKey;
         const onOption = (e.target as HTMLElement).getAttribute("role") === "option";
@@ -431,9 +441,17 @@ function RowTags({ tags, chip }: { tags: string[]; chip: (tag: string) => ReactN
     const el = box.current!;
     // Chips wrap onto hidden lines when they do not fit; count those still on the first line and inside the box.
     const measure = () => {
-      // Rects, not offsetLeft: offsets are relative to the nearest positioned ancestor, not this box.
-      const box = el.getBoundingClientRect();
-      const fits = ([...el.children] as HTMLElement[]).map((c) => { const r = c.getBoundingClientRect(); const whole = r.top < box.bottom && r.right <= box.right + 0.5; c.style.visibility = whole ? "" : "hidden"; return whole; });
+      // Batch DOM reads before style writes to avoid forced synchronous layout thrashing.
+      const rect = el.getBoundingClientRect();
+      const children = [...el.children] as HTMLElement[];
+      const fits = children.map((c) => {
+        const r = c.getBoundingClientRect();
+        return r.top < rect.bottom && r.right <= rect.right + 0.5;
+      });
+      for (let i = 0; i < children.length; i++) {
+        const nextVis = fits[i] ? "" : "hidden";
+        if (children[i].style.visibility !== nextVis) children[i].style.visibility = nextVis;
+      }
       setFit(fits.filter(Boolean).length);
     };
     measure();
@@ -578,7 +596,6 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
     </nav>
 
     <div className="grid gap-3" hidden={tab !== "general"}>
-      <HealthProblem env={env} />
       <section className={panel}>
         <PanelHeader><h3>{t("environments.writeMode")}</h3>
           {Number.isFinite(until) && <span className="flex items-center gap-2 flex-none"><span className={countdown("warn")} data-tip={t("environments.readOnlyAt", { time: formatDateTime(new Date(until), { hour: "2-digit", minute: "2-digit" }) })}><Icon name="clock" /><time dateTime={env.write_until!}>{formatRemaining(until - now, { hour: t("common.hourShort"), minute: t("common.minuteShort") })}</time></span><Button size="sm" disabled={busy} onClick={() => changeMode("temporary")}>{t("environments.changeDeadline")}</Button></span>}
@@ -656,6 +673,25 @@ function PanelActions({ busy, editing, start, cancel, canSave }: { busy: boolean
 const proxyValue = (view: EnvironmentProxyView) => view.mode === "profile" && view.id ? `p:${view.id}` : view.mode === "direct" ? "direct" : "inherit";
 const GROUP_BY_OPTIONS: GroupBy[] = ["project", "host", "mode", "flat"];
 /** Shown only while some environment writes without approval: which ones, a way to each, and closing them all. */
+function ProblemsButton({ envs, select, retry }: { envs: Environment[]; select: (id: string) => void; retry: () => void }) {
+  const { t } = useTranslation();
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const dismiss = useCallback(() => setAt(null), []);
+  const label = `${t("environments.connectionProblems")} (${envs.length})`;
+  return <>
+    <Button ref={button} size="sm" iconOnly className="relative flex-none text-danger!" aria-haspopup="menu" aria-expanded={!!at} aria-label={label} data-tip={at ? undefined : label}
+      onClick={() => { const rect = button.current!.getBoundingClientRect(); setAt(at ? null : { left: rect.right, top: rect.bottom + 4 }); }}>
+      <Icon name="alert" /><span className={cx(filterBadge, "bg-danger! text-bg!")} aria-hidden="true">{envs.length}</span>
+    </Button>
+    {at && <FloatingMenu at={at} alignEnd label={label} className={moreMenu} close={dismiss}><MenuItems close={dismiss} items={[
+      ...envs.map((env) => ({ label: env.name, icon: "alert" as const, run: () => select(env.id) })),
+      null,
+      { label: t("health.retry"), icon: "refresh" as const, run: retry },
+    ]} /></FloatingMenu>}
+  </>;
+}
+
 function OpenWritesButton({ envs, select, close }: { envs: Environment[]; select: (id: string) => void; close?: () => void }) {
   const { t } = useTranslation();
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);

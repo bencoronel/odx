@@ -676,6 +676,8 @@
     "filterPlaceholder": "Filtrar o #etiqueta",
     "filterLabel": "Filtrar entornos",
     "checkAll": "Comprobar todos los entornos",
+    "collapseAll": "Contraer todos los grupos",
+    "expandAll": "Expandir todos los grupos",
     "newEnvironment": "Nuevo entorno",
     "environments": "Entornos",
     "noMatches": "Sin coincidencias",
@@ -1114,9 +1116,13 @@
     "filtered_other": "{{shown}} de {{count}} filas",
     "helpTitle": "Comandos",
     "snippetsTitle": "Snippets",
+    "contextTitle": "Contexto de sesión",
+    "includeArchived": "Incluir archivados",
     "saveSnippet": "Guardar",
     "searchSnippets": "Filtrar snippets…",
     "snippetName": "Nombre del snippet",
+    "snippetParamsHint": "Usa {{param}} o {{param:default}} para pedir parámetros, además de {{today}}, {{now}}, {{days_ago:7}}.",
+    "insertSnippet": "Insertar",
     "builtinSnippets": {
       "failedEmails": "Correos salientes en error",
       "activeCrons": "Acciones planificadas activas",
@@ -1347,8 +1353,7 @@
     "connectionLabel": "Conexión: {{title}}, {{label}}",
     "stateLabel": "Estado de conexión: {{title}}, {{label}}{{detail}}. {{retry}}",
     "retry": "Volver a comprobar",
-    "checkedAt": "Comprobado a las {{time}}",
-    "reviewConnection": "Revisa la URL, la base de datos, el usuario, la clave API y el proxy en la sección Conexión."
+    "checkedAt": "Comprobado a las {{time}}"
   },
   "desktop": {
     "trayUnavailable": "La bandeja del sistema no está disponible. Al cerrar la ventana se bloquea el almacén y se detiene Odx.",
@@ -1425,6 +1430,13 @@
   "rules": {
     "title": "Reglas",
     "create": "Crear regla",
+    "presetsLabel": "Plantillas de reglas",
+    "presets": {
+      "secrets": "Ocultar tokens y contraseñas",
+      "blockDeletes": "Bloquear todos los borrados",
+      "protectAccounting": "Proteger asientos contables",
+      "protectUsers": "Proteger usuarios y grupos"
+    },
     "createTitle": "Crear regla",
     "createDescription": "Crea una regla para {{environment}}. Los bloqueos prevalecen sobre las aprobaciones y se aplican en todos los modos de escritura.",
     "createGlobalDescription": "Se aplica a todos los entornos. Los bloqueos prevalecen sobre las aprobaciones y se aplican en todos los modos de escritura.",
@@ -1586,6 +1598,7 @@
     "clearDate": "Quitar",
     "edit": "Editar",
     "doneEditing": "Hecho",
+    "compact": "Compactar",
     "editingChip": "Editando",
     "searchRecord": "Buscar…",
     "filters": "Filtros",
@@ -1814,6 +1827,10 @@
     "autoRefresh": "Actualización automática",
     "autoRefreshOff": "Sin actualización automática",
     "autoRefreshEvery": "Cada {{count}} min",
+    "autoRefreshCustom": "Personalizado…",
+    "autoRefreshInherit": "Usar el del dashboard",
+    "autoRefreshMinutes": "Minutos (1–60)",
+    "updatedAgo": "Actualizado {{time}}",
     "hideHeader": "Ocultar cabecera (título y botones aparecen al pasar el ratón; siempre visible al editar)",
     "widgetCss": "Estilo propio (CSS)",
     "widgetCssHint": "Solo se aplica a esta tarjeta. :scope es la tarjeta; [data-part=header], [data-part=title] y [data-part=body] son sus partes. Imágenes solo como URLs data:image.",
