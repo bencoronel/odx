@@ -930,7 +930,7 @@ async fn compact_output_truncates_long_text_by_default_and_json_keeps_types() {
     assert_eq!(cell("empty"), "");
     assert_eq!(cell("none"), "null");
     assert_eq!(cell("big"), u64::MAX.to_string());
-    assert_eq!(cell("float"), "1.5e300");
+    assert_eq!(cell("float"), json!(1.5e300).to_string());
     assert_eq!(cell("nested"), r#"{"a":[1,{"b":"ç"}]}"#);
     assert!(rendered.text.len() <= MAX_OUTPUT);
 
