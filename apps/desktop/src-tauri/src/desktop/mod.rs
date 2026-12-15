@@ -493,6 +493,9 @@ pub async fn lock(app: &AppHandle) {
         let core = core.inner().clone();
         core.lock().await;
     }
+    set_tray_attention(app, false);
+    clear_window_attention(app);
+    update_tray_state(app, true, 0, 0);
 }
 
 pub async fn unlocked(core: &Core) -> bool {

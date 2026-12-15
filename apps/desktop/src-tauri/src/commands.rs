@@ -576,14 +576,21 @@ pub async fn approval_decide(
     id: String,
     approve: bool,
     reason: Option<String>,
+    app: tauri::AppHandle,
     core: State<'_, Arc<Core>>,
 ) -> Result<Value, AppError> {
-    if approve {
+    let result = if approve {
         core.decide(&id, true).await
     } else {
         core.reject(&id, reason).await
     }
-    .map_err(AppError::from)
+    .map_err(AppError::from)?;
+    crate::desktop::refresh_tray_state(&app, &core).await;
+    if core.approvals().await.map_or(true, |pending| pending.is_empty()) {
+        crate::desktop::set_tray_attention(&app, false);
+        crate::desktop::clear_window_attention(&app);
+    }
+    Ok(result)
 }
 #[tauri::command]
 pub async fn rules_list(

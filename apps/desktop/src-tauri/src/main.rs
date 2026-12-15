@@ -107,6 +107,9 @@ fn main() {
             tauri::WindowEvent::Destroyed if window.label().starts_with("table-") => {
                 desktop::take_table(window.app_handle(), window.label());
             }
+            tauri::WindowEvent::Focused(true) if window.label() == "main" => {
+                let _ = window.request_user_attention(None);
+            }
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                 desktop::remember_main_bounds(window);
                 desktop::remember_table_size(window);

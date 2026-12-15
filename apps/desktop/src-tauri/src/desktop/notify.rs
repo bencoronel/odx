@@ -94,11 +94,25 @@ pub fn watch_views(app: AppHandle, core: Arc<Core>) {
     });
 }
 
-/// Notify a scheduled view monitor alert; clicking opens Odx on the Views page and requests taskbar attention.
-pub fn notify_view_alert(app: &AppHandle, title: String, body: String) {
-    if let Some(window) = app.get_webview_window("main") {
+/// Request taskbar attention only when the main window is not already focused.
+fn request_window_attention(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main")
+        && !window.is_focused().unwrap_or(false)
+    {
         let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
+}
+
+/// Clear taskbar urgency/demands-attention hint on the main window (KDE/KWin keeps it set until cleared).
+pub fn clear_window_attention(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.request_user_attention(None);
+    }
+}
+
+/// Notify a scheduled view monitor alert; clicking opens Odx on the Views page and requests taskbar attention.
+pub fn notify_view_alert(app: &AppHandle, title: String, body: String) {
+    request_window_attention(app);
     notify_target(app, title, body, Some(NotifyTarget::Page("views".into())));
 }
 
@@ -223,10 +237,7 @@ pub fn notify_approvals(
                         last_shown = Some(Instant::now());
                         notify_approval(&app, &notice);
                     }
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window
-                            .request_user_attention(Some(tauri::UserAttentionType::Informational));
-                    }
+                    request_window_attention(&app);
                 }
                 _ = tokio::time::sleep_until(summary_at), if !held.is_empty() => {
                     // Only held requests still waiting; decided, expired or already notified ones are no longer news.
@@ -245,6 +256,9 @@ pub fn notify_approvals(
                     if pending != attention {
                         attention = pending;
                         set_tray_attention(&app, pending);
+                        if !pending {
+                            clear_window_attention(&app);
+                        }
                     }
                 }
             }
