@@ -8,9 +8,17 @@ export type DashboardWidget = { id: string, title: string, description: string, 
  */
 col_start?: number, 
 /**
+ * First grid row (1-based); the widget flows automatically when omitted.
+ */
+row_start?: number, 
+/**
  * Fixed height in pixels; the content fits it. Grows with the content when omitted.
  */
 height?: number, 
+/**
+ * Per-widget auto-refresh override in minutes: `None` inherits dashboard default, `Some(0)` disables it, `Some(1..=60)` refreshes every N minutes.
+ */
+refresh_minutes?: number, 
 /**
  * Hides the card header (title and buttons) outside edit mode; its buttons then float on hover.
  */

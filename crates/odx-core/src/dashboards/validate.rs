@@ -214,11 +214,24 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
         ));
     }
     if widget
+        .row_start
+        .is_some_and(|start| start < 1 || start > 500)
+    {
+        return Err(invalid_widget(
+            "widget row_start must be between 1 and 500",
+        ));
+    }
+    if widget
         .height
         .is_some_and(|h| !(MIN_WIDGET_HEIGHT..=MAX_WIDGET_HEIGHT).contains(&h))
     {
         return Err(invalid_widget(
             "widget height must be between 120 and 1600 pixels",
+        ));
+    }
+    if widget.refresh_minutes.is_some_and(|m| m > 60) {
+        return Err(invalid_widget(
+            "widget refresh_minutes must be between 0 and 60",
         ));
     }
     crate::extensions::clean_css(widget.css.as_deref(), crate::extensions::MAX_WIDGET_CSS)

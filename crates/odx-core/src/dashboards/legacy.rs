@@ -12,6 +12,8 @@ impl Dashboard {
             description: view.description.clone(),
             col_span: 12,
             col_start: None,
+            row_start: None,
+            refresh_minutes: None,
             hide_header: false,
             css: None,
             height: None,

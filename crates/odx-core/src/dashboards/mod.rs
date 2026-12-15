@@ -366,10 +366,18 @@ pub struct DashboardWidget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub col_start: Option<u8>,
+    /// First grid row (1-based); the widget flows automatically when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub row_start: Option<u16>,
     /// Fixed height in pixels; the content fits it. Grows with the content when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub height: Option<u32>,
+    /// Per-widget auto-refresh override in minutes: `None` inherits dashboard default, `Some(0)` disables it, `Some(1..=60)` refreshes every N minutes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub refresh_minutes: Option<u16>,
     /// Hides the card header (title and buttons) outside edit mode; its buttons then float on hover.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(as = "Option<bool>", optional))]
@@ -817,6 +825,8 @@ mod tests {
                         description: String::new(),
                         col_span: 4,
                         col_start: None,
+                        row_start: None,
+            refresh_minutes: None,
                         hide_header: false,
                         css: None,
                         height: None,
@@ -843,6 +853,8 @@ mod tests {
                         description: String::new(),
                         col_span: 8,
                         col_start: None,
+                        row_start: None,
+            refresh_minutes: None,
                         hide_header: false,
                         css: None,
                         height: None,
@@ -868,6 +880,8 @@ mod tests {
                         description: String::new(),
                         col_span: 12,
                         col_start: None,
+                        row_start: None,
+            refresh_minutes: None,
                         hide_header: false,
                         css: None,
                         height: None,
@@ -922,6 +936,8 @@ mod tests {
             description: String::new(),
             col_span: 12,
             col_start: None,
+            row_start: None,
+            refresh_minutes: None,
             hide_header: false,
             css: None,
             height: None,
@@ -947,6 +963,8 @@ mod tests {
             description: String::new(),
             col_span: 12,
             col_start: None,
+            row_start: None,
+            refresh_minutes: None,
             hide_header: false,
             css: None,
             height: None,
