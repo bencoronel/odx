@@ -166,6 +166,25 @@ impl Database {
         tx.commit()?;
         Ok(result)
     }
+    /// A compact copy of the whole database at `target` (a new file), encrypted with the same password.
+    pub fn copy_to(&self, target: &Path) -> Result<()> {
+        // SQLite would create it readable by others; it accepts an empty file.
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(target)?;
+        self.lock()?.execute(
+            "VACUUM INTO ?1",
+            [target.to_str().ok_or(OdxError::Persistence)?],
+        )?;
+        file.sync_all()?;
+        Ok(())
+    }
+    /// Close this database leaving a single file, with no journal beside it.
+    pub fn close_as_file(self) -> Result<()> {
+        self.set_journal("DELETE")
+    }
     pub fn load(&self) -> Result<VaultData> {
         let conn = self.lock()?;
         let clear = Zeroizing::new(conn.query_row(

@@ -153,6 +153,7 @@ fn main() {
             app.manage(services);
             desktop::notify_approvals(app.handle().clone(), core.clone(), core.approval_notices());
             desktop::watch_views(app.handle().clone(), core.clone());
+            desktop::watch_backups(app.handle().clone(), core.clone());
             let (agent_requests, agent_queue) = tokio::sync::mpsc::unbounded_channel();
             core.set_desktop(agent_requests);
             desktop::serve_agents(app.handle().clone(), agent_queue);

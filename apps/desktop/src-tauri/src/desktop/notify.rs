@@ -94,6 +94,24 @@ pub fn watch_views(app: AppHandle, core: Arc<Core>) {
     });
 }
 
+/// Copy the vault once a day while it is unlocked, and tell the user when it cannot be done.
+pub fn watch_backups(app: AppHandle, core: Arc<Core>) {
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            if core.backup_if_due().await.is_err() {
+                notify(
+                    &app,
+                    crate::APP_NAME.into(),
+                    texts(&app).backup_failed,
+                    None,
+                );
+            }
+        }
+    });
+}
+
 /// Request taskbar attention only when the main window is not already focused.
 fn request_window_attention(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main")

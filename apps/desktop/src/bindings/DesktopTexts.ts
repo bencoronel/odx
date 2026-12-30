@@ -5,4 +5,4 @@
  * language (`desktop_set_texts`); English until then. `{who}`, `{method}`, `{model}`, `{environment}`
  * and `{n}`, `{count}` are filled in here.
  */
-export type DesktopTexts = { open: string, lock: string, quit: string, terminal: string, views: string, approvals: string, closeOpenWrites: string, locked: string, openWritesOne: string, openWritesOther: string, aClient: string, pendingApproval: string, pendingApprovals: string, request: string, moreOne: string, moreOther: string, viewResults: string, };
+export type DesktopTexts = { open: string, lock: string, quit: string, terminal: string, views: string, approvals: string, closeOpenWrites: string, locked: string, openWritesOne: string, openWritesOther: string, aClient: string, pendingApproval: string, pendingApprovals: string, request: string, moreOne: string, moreOther: string, viewResults: string, backupFailed: string, };

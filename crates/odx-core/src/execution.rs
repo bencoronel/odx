@@ -126,7 +126,7 @@ fn superseded(s: &Inner, session: u64) -> Result<()> {
 }
 
 pub struct Core {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     pub(crate) usage: std::sync::Mutex<Usage>,
     pub(crate) notices: tokio::sync::broadcast::Sender<ApprovalNotice>,
     /// Client whose capabilities were saved, for `list_changed` notices.
@@ -147,6 +147,7 @@ pub struct Core {
     pub(crate) session_watch: tokio::sync::watch::Sender<u64>,
     /// Added to the name of browser profiles created after one was cleared; see `credential_profile_dir`.
     pub(crate) profile_suffix: std::sync::Mutex<String>,
+    pub(crate) backup_failure: crate::backup::BackupFailure,
 }
 impl Core {
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>> {
@@ -175,6 +176,7 @@ impl Core {
             fact_cache: Default::default(),
             session_watch,
             profile_suffix: Default::default(),
+            backup_failure: Default::default(),
         }))
     }
     /// Managed `download`/`to_file` directory beside the vault.

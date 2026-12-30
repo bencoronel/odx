@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { formatAppError, type ErrorState } from "./appError";
 import { LanguageSelect } from "./LanguageSelector";
 import { usePreventUnload } from "./windowState";
+import RestoreBackup from "./RestoreBackup";
 import { Banner, Button, IconButton, field } from "./ui";
 
 /** Rough 0–4 score from length and character variety; it only informs, it never blocks. */
@@ -13,13 +14,14 @@ export function passwordStrength(password: string) {
 }
 const strengthLabels = ["weak", "weak", "fair", "good", "strong"] as const;
 
-export default function UnlockScreen({ status, busy, error, retry, submit, reset }: {
+export default function UnlockScreen({ status, busy, error, retry, submit, reset, restore }: {
   status: string;
   busy: boolean;
   error: ErrorState;
   retry: () => void;
   submit: (password: string) => Promise<boolean>;
   reset: () => Promise<boolean>;
+  restore: (path: string, password: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const [password, setPassword] = useState("");
@@ -28,6 +30,7 @@ export default function UnlockScreen({ status, busy, error, retry, submit, reset
   const [confirm, setConfirm] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [resetWord, setResetWord] = useState("");
   // Hides the last error once the user starts typing a new attempt.
   const [dismissedError, setDismissedError] = useState<ErrorState>("");
@@ -52,7 +55,9 @@ export default function UnlockScreen({ status, busy, error, retry, submit, reset
         <Icon name={error ? "alert" : "lock"} className={`size-[22px] ${error ? "text-danger" : "animate-pulse text-accent-text"}`} />
         <strong>{error ? t("unlock.openError") : t("unlock.opening")}</strong>
         {error && <Button disabled={busy} onClick={retry}><Icon name="refresh" />{t("common.retry")}</Button>}
-      </div> : resetting && !creating ? <form className="grid gap-3.5" onSubmit={(e) => {
+      </div> : restoring ? <RestoreBackup busy={busy} replaces={!creating} error={formError}
+        restore={(path, secret) => { setDismissedError(""); return restore(path, secret); }}
+        cancel={() => { setRestoring(false); if (error) setDismissedError(error); }} /> : resetting && !creating ? <form className="grid gap-3.5" onSubmit={(e) => {
         e.preventDefault();
         setDismissedError("");
         void reset().then((ok) => { if (ok) { setResetting(false); setResetWord(""); } });
@@ -106,6 +111,7 @@ export default function UnlockScreen({ status, busy, error, retry, submit, reset
           <Icon name={busy ? "refresh" : creating ? "key" : "unlock"} className={busy ? "animate-spin" : undefined} />{busy ? t("common.processing") : creating ? t("unlock.createTitle") : t("unlock.unlock")}
         </Button>
         {!creating && <Button variant="ghost" size="sm" className="justify-self-center" disabled={busy} onClick={() => { setResetting(true); setPassword(""); if (error) setDismissedError(error); }}>{t("unlock.forgot")}</Button>}
+        <Button variant="ghost" size="sm" className="justify-self-center" disabled={busy} onClick={() => { setRestoring(true); setPassword(""); if (error) setDismissedError(error); }}>{t("backup.restoreTitle")}</Button>
       </form>}
     </section>
     <div className="flex items-center gap-2 text-fg-3"><Icon name="globe" /><LanguageSelect className="min-w-[150px]" /></div>

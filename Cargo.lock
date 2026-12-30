@@ -2901,6 +2901,7 @@ dependencies = [
 name = "odx-desktop"
 version = "0.1.0-alpha.11"
 dependencies = [
+ "gtk",
  "notify-rust",
  "odx-core",
  "serde",

@@ -115,6 +115,27 @@
     "resetConfirm": "Escribe {{word}} para confirmar",
     "resetAction": "Restablecer almacén"
   },
+  "backup": {
+    "title": "Copias del almacén",
+    "subtitle": "Copias cifradas con tu contraseña maestra. Se guardan los últimos 7 días.",
+    "now": "Copiar ahora",
+    "daily": "Una copia al día",
+    "folder": "Carpeta",
+    "defaultFolder": "Usar la predeterminada",
+    "change": "Cambiar…",
+    "last": "Última copia",
+    "none": "Ninguna todavía",
+    "restoreHint": "Para restaurar una, bloquea el almacén y elige «Restaurar una copia». Cada copia conserva la contraseña que tenía al hacerse.",
+    "pickFolder": "Carpeta para las copias del almacén",
+    "pickFile": "Copia del almacén que quieres restaurar",
+    "restoreTitle": "Restaurar una copia",
+    "restoreReplaces": "La copia sustituye al almacén actual. Sus archivos se conservan, cifrados, en una carpeta reset-… dentro del directorio de datos de la aplicación.",
+    "restoreStart": "Odx empezará con los entornos, las reglas y la actividad que tenga la copia.",
+    "noneHere": "No hay copias en la carpeta predeterminada.",
+    "chooseFile": "Elegir un archivo…",
+    "password": "Contraseña que tenía entonces",
+    "restore": "Restaurar"
+  },
   "service": {
     "statusLabel": "Estado del servicio",
     "error": "error",
@@ -1267,6 +1288,7 @@
     "unknown": "Se produjo un error desconocido.",
     "technicalDetail": "Detalle técnico",
     "validation": {
+      "backupFolderMissing": "La carpeta de copias no existe o no se puede usar.",
       "clientCapabilityRequired": "Selecciona al menos una capacidad.",
       "clientEnvironmentRequired": "Selecciona al menos un entorno.",
       "clientEnvironmentUnknown": "El entorno seleccionado no está disponible.",
@@ -1499,7 +1521,8 @@
     "request": "{{who}} solicita {{method}} en {{model}} · {{environment}}",
     "moreOne": "Hay 1 aprobación más pendiente",
     "moreOther": "Hay {{n}} aprobaciones más pendientes",
-    "viewResults": "{{environment}}: {{count}} resultados"
+    "viewResults": "{{environment}}: {{count}} resultados",
+    "backupFailed": "La copia diaria del almacén ha fallado. Revísala en Ajustes > Seguridad."
   },
   "updates": {
     "title": "Actualizaciones",

@@ -383,6 +383,7 @@ pub(crate) struct VaultData {
     /// Saved expiry clock floor, restored on unlock.
     pub clock_floor: Option<chrono::DateTime<chrono::Utc>>,
     /// MCP tools answer in JSON (with structuredContent) when a call does not choose a format.
+    pub(crate) backup: crate::backup::BackupSettings,
     pub mcp_json: bool,
 }
 impl VaultData {
@@ -550,6 +551,8 @@ struct StoredVaultData {
     #[serde(default, deserialize_with = "stored_settings")]
     settings: Settings,
     #[serde(default)]
+    backup: crate::backup::BackupSettings,
+    #[serde(default)]
     mcp_json: bool,
     #[serde(default)]
     proxies: Vec<crate::proxy::ProxyProfile>,
@@ -581,6 +584,7 @@ impl Serialize for VaultData {
             dashboard_revisions: Vec::new(),
             views: Vec::new(),
             settings: self.settings,
+            backup: self.backup.clone(),
             mcp_json: self.mcp_json,
             proxies: self.proxies.clone(),
             default_proxy: self.default_proxy.clone(),
@@ -617,6 +621,7 @@ impl<'de> Deserialize<'de> for VaultData {
             dashboards,
             dashboard_revisions: stored.dashboard_revisions,
             settings: stored.settings,
+            backup: stored.backup,
             mcp_json: stored.mcp_json,
             proxies: stored.proxies,
             default_proxy: stored.default_proxy,

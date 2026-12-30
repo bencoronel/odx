@@ -115,6 +115,27 @@
     "resetConfirm": "Type {{word}} to confirm",
     "resetAction": "Reset vault"
   },
+  "backup": {
+    "title": "Vault backups",
+    "subtitle": "Encrypted copies with your master password. The last 7 days are kept.",
+    "now": "Back up now",
+    "daily": "One backup a day",
+    "folder": "Folder",
+    "defaultFolder": "Use the default",
+    "change": "Change…",
+    "last": "Last backup",
+    "none": "None yet",
+    "restoreHint": "To restore one, lock the vault and choose “Restore a backup”. Each copy keeps the password it had when it was made.",
+    "pickFolder": "Folder for the vault backups",
+    "pickFile": "Vault backup to restore",
+    "restoreTitle": "Restore a backup",
+    "restoreReplaces": "The current vault is replaced by the backup. Its files are kept, encrypted, in a reset-… folder inside the app data directory.",
+    "restoreStart": "Odx starts with the environments, rules and activity the backup holds.",
+    "noneHere": "There are no backups in the default folder.",
+    "chooseFile": "Choose a file…",
+    "password": "Password it had then",
+    "restore": "Restore"
+  },
   "service": {
     "statusLabel": "Service status",
     "error": "error",
@@ -1267,6 +1288,7 @@
     "unknown": "An unknown error occurred.",
     "technicalDetail": "Technical detail",
     "validation": {
+      "backupFolderMissing": "The backup folder does not exist or cannot be used.",
       "clientCapabilityRequired": "Select at least one capability.",
       "clientEnvironmentRequired": "Select at least one environment.",
       "clientEnvironmentUnknown": "The selected environment is unavailable.",
@@ -1499,7 +1521,8 @@
     "request": "{{who}} requests {{method}} on {{model}} · {{environment}}",
     "moreOne": "1 more approval is pending",
     "moreOther": "{{n}} more approvals are pending",
-    "viewResults": "{{environment}}: {{count}} results"
+    "viewResults": "{{environment}}: {{count}} results",
+    "backupFailed": "The daily vault backup failed. Check it in Settings > Security."
   },
   "updates": {
     "title": "Updates",

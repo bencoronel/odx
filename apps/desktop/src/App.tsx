@@ -165,7 +165,7 @@ export default function App() {
       pendingApproval: t("desktop.pendingApproval"), pendingApprovals: t("desktop.pendingApprovals"),
       request: t("desktop.request", { who: "{who}", method: "{method}", model: "{model}", environment: "{environment}" }),
       moreOne: t("desktop.moreOne"), moreOther: t("desktop.moreOther", { n: "{n}" }),
-      viewResults: t("desktop.viewResults", { environment: "{environment}", count: "{count}" }) };
+      viewResults: t("desktop.viewResults", { environment: "{environment}", count: "{count}" }), backupFailed: t("desktop.backupFailed") };
     void invoke("desktop_set_texts", { texts }).catch(() => undefined);
   }, [i18n.resolvedLanguage, t]);
 
@@ -620,7 +620,7 @@ export default function App() {
 
   if (status !== "unlocked") {
     return <div className={appWindow}><div className="odx-theme-bg" aria-hidden="true" /><TooltipLayer /><WindowTitleBar>{themeToggle}</WindowTitleBar>
-      <UnlockScreen status={status} busy={busy} error={error} retry={() => void run()} submit={(password) => run(() => status === "absent" ? ipc.create(password) : ipc.unlock(password))} reset={() => run(ipc.reset)} />
+      <UnlockScreen status={status} busy={busy} error={error} retry={() => void run()} submit={(password) => run(() => status === "absent" ? ipc.create(password) : ipc.unlock(password))} reset={() => run(ipc.reset)} restore={(path, password) => run(async () => { await ipc.restoreBackup(path, password); await ipc.unlock(password); })} />
       <ServiceStatusBar vault={status} services={services} />
       <div className="fixed right-4 bottom-10 z-50 flex flex-col items-end gap-2 max-w-[calc(100%-2rem)] pointer-events-none"><DesktopNotices /></div>
     </div>;

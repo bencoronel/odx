@@ -2,6 +2,7 @@ import { memo, useEffect, useState, type ChangeEvent } from "react";
 import SettingsTable from "./SettingsTable";
 import ProxyPanel from "./ProxyPanel";
 import PasswordPage from "./PasswordPage";
+import BackupPanel from "./BackupPanel";
 import RulesPanel from "./RulesPanel";
 import TeamBundlePanel from "./TeamBundlePanel";
 import { LanguageSelect } from "./LanguageSelector";
@@ -110,6 +111,7 @@ function SettingsPage({ theme, setTheme, savedThemes = null, plugins = null, rel
           <div className={settingRow}><div><strong>{t("settingsPage.lockNow")}</strong>{pendingCount > 0 && <p className="text-fg-3 text-sm mt-px">{t("settingsPage.lockPending", { count: pendingCount })}</p>}</div><Button disabled={busy} onClick={lock}><Icon name="lock" />{t("navigation.lock")}</Button></div>
         </section>
         <PageVisibleProvider value={pageVisible && active === "security"}><RulesPanel /></PageVisibleProvider>
+        <BackupPanel />
         <PasswordPage busy={busy} change={changePassword} />
       </section>
     </div></div>

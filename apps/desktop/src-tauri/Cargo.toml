@@ -27,6 +27,8 @@ zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "=5.19.0"
+# The file dialogs; the same copy webkit2gtk uses.
+gtk = "=0.18.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 
 [dev-dependencies]

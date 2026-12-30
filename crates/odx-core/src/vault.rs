@@ -28,7 +28,9 @@ impl Vault {
     /// Synchronous I/O; call outside Tokio worker threads.
     pub fn reset(path: impl AsRef<Path>) -> Result<()> {
         let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-        let path = path.as_ref();
+        Self::set_aside(path.as_ref())
+    }
+    fn set_aside(path: &Path) -> Result<()> {
         let parent = path.parent().ok_or(OdxError::Persistence)?;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -57,6 +59,35 @@ impl Vault {
         }
         File::open(parent)?.sync_all()?;
         Ok(())
+    }
+    /// Put a backup in the place of the vault, whose files are set aside as `reset` does. The backup is only read.
+    /// Synchronous I/O and KDF; call outside Tokio worker threads.
+    pub(crate) fn restore(path: &Path, backup: &Path, password: &str) -> Result<()> {
+        let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+        fs::create_dir_all(path.parent().ok_or(OdxError::Persistence)?)?;
+        let temp = path.with_extension("sqlite3.creating");
+        remove_stale(&temp)?;
+        let checked = (|| {
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut copy = options.open(&temp)?;
+            std::io::copy(&mut File::open(backup)?, &mut copy)?;
+            copy.sync_all()?;
+            // Everything that could refuse it happens before the current vault moves.
+            let database = Database::open(&temp, password)?;
+            crate::policy::validate_persisted_rules(&database.load()?.rules)?;
+            database.close_as_file()
+        })();
+        if let Err(error) = checked {
+            let _ = remove_stale(&temp);
+            return Err(error);
+        }
+        if Self::exists(path) {
+            Self::set_aside(path)?;
+        }
+        publish(&temp, path)
     }
     /// Synchronous I/O and KDF; call outside Tokio worker threads.
     pub fn create(path: impl AsRef<Path>, password: &str) -> Result<Self> {
@@ -211,7 +242,7 @@ impl Vault {
 }
 
 /// Orphaned temporary files and journals must not block retries.
-fn remove_stale(temp: &Path) -> Result<()> {
+pub(crate) fn remove_stale(temp: &Path) -> Result<()> {
     for file in [
         temp.to_owned(),
         PathBuf::from(format!("{}-journal", temp.display())),

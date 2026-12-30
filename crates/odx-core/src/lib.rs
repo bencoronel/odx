@@ -5,6 +5,7 @@ extern crate self as odx_core;
 pub(crate) mod activity;
 pub(crate) mod approval;
 pub mod audit;
+pub(crate) mod backup;
 pub(crate) mod clients;
 pub(crate) mod config;
 pub mod context;
@@ -31,6 +32,7 @@ pub(crate) mod views;
 pub use activity::{ActivityCursor, ActivityEvent, ActivityFilter, ActivityPage};
 pub use approval::{ApprovalNotice, PendingApproval};
 pub use audit::AuditDetails;
+pub use backup::{BackupFile, BackupView};
 pub use clients::{
     AgentProcess, Capability, ClientIdentity, ClientScope, ClientView, ConnectionGuard,
     IssuedToken, McpConnectionInfo,

@@ -121,6 +121,7 @@ pub struct DesktopTexts {
     pub more_one: String,
     pub more_other: String,
     pub view_results: String,
+    pub backup_failed: String,
 }
 impl Default for DesktopTexts {
     fn default() -> Self {
@@ -142,6 +143,7 @@ impl Default for DesktopTexts {
             more_one: "1 more approval is pending".into(),
             more_other: "{n} more approvals are pending".into(),
             view_results: "{environment}: {count} results".into(),
+            backup_failed: "The daily vault backup failed. Check it in Settings > Security.".into(),
         }
     }
 }

@@ -4,7 +4,9 @@ use std::sync::Arc;
 use tauri::State;
 use zeroize::Zeroizing;
 
+mod backup;
 mod plugins;
+pub use backup::*;
 pub use plugins::*;
 
 pub use crate::error::AppError;
