@@ -782,7 +782,6 @@
     "bulk": {
       "addTag": "Añadir etiqueta",
       "applyProxy": "Aplicar proxy",
-      "applying": "Actualizando {{count}} entornos…",
       "credentialsHint": "Deja un campo vacío para conservar el valor actual de cada entorno.",
       "credentialsWarning_one": "Hay {{count}} solicitud pendiente de aprobación en los entornos seleccionados. Al actualizar las credenciales se revoca y se vuelve a autenticar con Odoo.",
       "credentialsWarning_other": "Hay {{count}} solicitudes pendientes de aprobación en los entornos seleccionados. Al actualizar las credenciales se revocan y se vuelve a autenticar con Odoo.",
@@ -793,13 +792,21 @@
       "partial": "Actualizados {{updated}} entornos; {{failed}} fallaron ({{error}}).",
       "removeTag": "Quitar etiqueta {{tag}} de los seleccionados",
       "removeTagHint": "Quitar de seleccionados:",
-      "selectedCount": "{{count}} entornos seleccionados",
       "selectedCount_one": "{{count}} entorno seleccionado",
       "selectedCount_other": "{{count}} entornos seleccionados",
       "title": "Acciones en lote",
       "updateCredentials": "Actualizar credenciales",
       "updatedMany": "Actualizados {{count}} entornos",
-      "updatedOne": "Actualizado 1 entorno"
+      "updatedOne": "Actualizado 1 entorno",
+      "applying_one": "Actualizando {{count}} entorno…",
+      "applying_other": "Actualizando {{count}} entornos…",
+      "applyAuth": "Cambiar autenticación",
+      "authKeysLost_one": "{{count}} entorno tiene una clave guardada: al vincular el flujo se borra y tendrás que iniciar sesión con él antes de volver a usarlo.",
+      "authKeysLost_other": "{{count}} entornos tienen una clave guardada: al vincular el flujo se borran y tendrás que iniciar sesión con él antes de volver a usarlos.",
+      "skippedLinked_one": "Se ha omitido {{count}} entorno vinculado a un flujo de inicio de sesión.",
+      "skippedLinked_other": "Se han omitido {{count}} entornos vinculados a un flujo de inicio de sesión.",
+      "linkedHint_one": "{{count}} entorno seleccionado obtiene su credencial de un flujo de inicio de sesión y no cambiará.",
+      "linkedHint_other": "{{count}} entornos seleccionados obtienen su credencial de un flujo de inicio de sesión y no cambiarán."
     },
     "listActions": "Acciones de la lista",
     "selectMultiple": "Seleccionar varios",
@@ -820,13 +827,14 @@
       "cancelling": "Cancelando…",
       "summary": "{{succeeded}} correctos · {{failed}} fallidos · {{skipped}} omitidos",
       "cancelledNotice": "El inicio de sesión en lote se canceló antes de terminar.",
-      "bulkHint": "Inicia sesión uno a uno en los {{count}} entornos seleccionados con sus flujos de credenciales.",
       "statuses": {
         "succeeded": "Conectado",
         "failed": "Falló",
         "skipped": "Omitido",
         "cancelled": "Cancelado"
-      }
+      },
+      "bulkHint_one": "Inicia sesión en {{count}} entorno seleccionado con su flujo de credenciales.",
+      "bulkHint_other": "Inicia sesión uno a uno en {{count}} entornos seleccionados con sus flujos de credenciales."
     },
     "metadata": {
       "title": "Metadatos",
@@ -836,20 +844,53 @@
       "title": "Sincronizar desde {{plugin}} · {{source}}",
       "syncMenu": "Sincronizar: {{plugin}} · {{source}}",
       "readOnlyNote": "Los entornos nuevos entran en solo lectura y nunca incluyen secretos. Elige los cambios que quieres aplicar.",
-      "upToDate": "Ya está actualizado ({{count}} sin cambios).",
       "added": "Nuevos ({{count}})",
       "changed": "Cambiados ({{count}})",
       "removed": "Desaparecidos de la fuente ({{count}})",
-      "unchanged": "{{count}} entornos sin cambios.",
       "newBadge": "Nuevo",
       "changedBadge": "Actualizado",
       "removedBadge": "Eliminar",
       "apply": "Aplicar selección ({{count}})",
-      "appliedNotice": "Entornos sincronizados: {{created}} creados, {{updated}} actualizados, {{removed}} eliminados."
+      "appliedNotice": "Entornos sincronizados: {{created}} creados, {{updated}} actualizados, {{removed}} eliminados.",
+      "fields": {
+        "name": "Nombre",
+        "url": "Dirección",
+        "database": "Base de datos",
+        "login": "Usuario",
+        "project": "Proyecto",
+        "stage": "Etapa",
+        "tags": "Etiquetas",
+        "headers": "Cabeceras",
+        "credentialProvider": "Flujo de inicio de sesión",
+        "source": "Se sincroniza desde"
+      },
+      "emptyValue": "(vacío)",
+      "becomes": "pasa a",
+      "retargetBadge": "Cambia el destino",
+      "retargetWarning": "Apuntaría a otro servidor, base de datos o usuario. Al aplicarlo se borran la clave guardada, las cabeceras sensibles y las reglas de este entorno, y vuelve a solo lectura.",
+      "nameConflicts": "Otro entorno, u otra fila de esta sincronización, ya tiene este nombre: {{names}}. Cambia el nombre de uno de los dos antes de aplicarlo.",
+      "skipped_one": "Se ha dejado fuera {{count}} fila:",
+      "skipped_other": "Se han dejado fuera {{count}} filas:",
+      "confirmTitle": "¿Aplicar estos cambios?",
+      "confirmRetarget_one": "{{names}} pasará a apuntar a otro destino: se borran su clave guardada, sus cabeceras sensibles y sus reglas propias, y vuelve a solo lectura.",
+      "confirmRetarget_other": "{{count}} entornos pasarán a apuntar a otro destino ({{names}}): se borran sus claves guardadas, sus cabeceras sensibles y sus reglas propias, y vuelven a solo lectura.",
+      "confirmRemove_one": "{{names}} se eliminará de Odx con su clave guardada. No se puede deshacer.",
+      "confirmRemove_other": "{{count}} entornos se eliminarán de Odx con sus claves guardadas ({{names}}). No se puede deshacer.",
+      "upToDate_one": "Ya está actualizado ({{count}} entorno sin cambios).",
+      "upToDate_other": "Ya está actualizado ({{count}} entornos sin cambios).",
+      "unchanged_one": "{{count}} entorno sin cambios.",
+      "unchanged_other": "{{count}} entornos sin cambios.",
+      "busy": "Termina o cierra la sincronización de entornos abierta antes de empezar otra.",
+      "needsRemoval": "{{name}} todavía existe y tiene este nombre. Márcalo en «Desaparecidos de la fuente» para eliminarlo o no apliques esta fila."
     },
     "externalLinks": {
       "title": "Enlaces externos"
-    }
+    },
+    "signInContinue": "Continúa en la ventana del navegador que se ha abierto.",
+    "signInRunning": "Iniciando sesión…",
+    "searchTagsAndFacts": "Buscar etiquetas y metadatos",
+    "moreFacts_one": "{{count}} valor más: búscalo arriba.",
+    "moreFacts_other": "{{count}} valores más: búscalos arriba."
   },
   "headerInput": {
     "suggestionsFor": "Sugerencias para {{field}}",
@@ -1254,6 +1295,7 @@
       "environmentDurationOutOfRange": "La duración está fuera del intervalo admitido.",
       "environmentDurationPositive": "La duración debe ser mayor que cero.",
       "environmentNameExists": "Ya existe un entorno con ese nombre.",
+      "environmentSourceNameExists": "{{name}}: otro entorno ya usa este nombre.",
       "environmentNameRequired": "Escribe el nombre del entorno.",
       "environmentRequiredFields": "Escribe el nombre del entorno, la base de datos, el usuario y el secreto.",
       "environmentTemporaryDeadlineRequired": "La escritura temporal requiere un plazo futuro.",
@@ -1297,6 +1339,7 @@
       "ruleRelationalDeleteNotAllowed": "Los comandos relacionales de borrado requieren aprobación individual.",
       "ruleShapeInvalid": "Las reglas de método no llevan campos ni valores; las de campos necesitan una lista y las de valores un objeto.",
       "ruleUnlinkNotAllowed": "unlink siempre requiere aprobación individual y no admite reglas.",
+      "rulePackUnreadable": "No se puede leer un paquete de reglas activo, así que no se ha enviado nada. Desactiva el paquete en Reglas o corrige su plugin.",
       "ruleRegexInvalid": "Escribe una expresión regular válida (máximo 256 caracteres).",
       "ruleNameInvalid": "El nombre de la regla puede tener como máximo 120 caracteres.",
       "ruleOperationsInvalid": "Selecciona una o más operaciones válidas para bloquear.",
@@ -1361,6 +1404,7 @@
       "clientNotFound": "No se encontró el cliente.",
       "environmentNotFound": "No se encontró el entorno o no está disponible.",
       "denied": "La política del entorno denegó la operación.",
+      "ruleDenied": "Bloqueado por la regla {{rule}}.",
       "approvalUnavailable": "La aprobación ya no está disponible.",
       "uncertainResult": "El resultado de la escritura es incierto. Odoo pudo aplicarla; no se reintentó. Comprueba el estado antes de volver a intentarlo.",
       "persistence": "Odx no pudo guardar ni auditar esta operación.",
@@ -1384,7 +1428,10 @@
       "credentialFlowCancelled": "Se canceló el inicio de sesión.",
       "credentialFlowInProgress": "Ya hay un inicio de sesión abierto para este entorno.",
       "batchSignInInProgress": "Ya hay un inicio de sesión en lote en curso.",
-      "credentialBrowserUnavailable": "El inicio de sesión en navegador requiere la ventana de escritorio de Odx."
+      "credentialBrowserUnavailable": "El inicio de sesión en navegador requiere la ventana de escritorio de Odx.",
+      "credentialHttpStatus": "Falló el paso {{step}} del inicio de sesión: {{host}} respondió con el estado HTTP {{status}}.",
+      "credentialEnvironmentChanged": "El entorno o su plugin de inicio de sesión cambió mientras iniciabas sesión, así que no se guardó la credencial. Vuelve a iniciar sesión.",
+      "credentialBrowserProxyUnsupported": "La ventana de inicio de sesión no puede usar el proxy de este entorno. Necesita un proxy HTTP o SOCKS5H sin usuario ni contraseña."
     }
   },
   "health": {
@@ -1582,7 +1629,15 @@
     "globalEmpty": "Todavía no hay reglas globales.",
     "packsTitle": "Paquetes de reglas de plugins",
     "fromPlugin": "del plugin {{name}}",
-    "packGlobalActive": "Activo globalmente"
+    "packGlobalActive": "Activo globalmente",
+    "packBlocks_one": "{{count}} bloquea",
+    "packBlocks_other": "{{count}} bloquean",
+    "packApproves_one": "{{count}} aprueba escrituras sin preguntar",
+    "packApproves_other": "{{count}} aprueban escrituras sin preguntar",
+    "packConfirmTitle": "¿Activar {{name}}?",
+    "packConfirmEnvironment": "Este paquete aprueba escrituras: en {{environment}}, las llamadas que coincidan con sus reglas de aprobación se envían sin preguntarte.",
+    "packConfirmGlobal": "Este paquete aprueba escrituras: en todos los entornos, las llamadas que coincidan con sus reglas de aprobación se envían sin preguntarte.",
+    "packConfirm": "Activar paquete"
   },
   "stage": {
     "label": "Etapa del entorno",
@@ -2054,7 +2109,7 @@
     "enableTitle": "¿Activar {{name}}?",
     "enableDescription": "Guardado por {{author}}. Su código solo se ejecuta cuando lo activas, y solo con estos permisos:",
     "sandbox": "Se ejecuta aislado de Odx y sin red. Cualquier cambio en su código o permisos lo desactiva de nuevo.",
-    "noPermissions": "Sin permisos: solo muestra contenido, copia texto y abre enlaces que confirmes.",
+    "noPermissions": "Sin permisos: no puede leer Odoo ni llamar a otros servicios. Si tiene página, solo muestra contenido, copia texto y te pregunta antes de abrir una dirección.",
     "models": "Modelos",
     "copied": "El plugin ha copiado texto al portapapeles",
     "permission": {
@@ -2140,6 +2195,28 @@
     "profileCleared": "Se ha borrado el perfil del navegador guardado para {{flow}}.",
     "profileEmpty": "No había ningún perfil de navegador guardado para {{flow}}.",
     "persistentProfileWarning": "Un flujo usa un perfil de navegador persistente: las cookies de sesión se guardan en un directorio dedicado por flujo entre inicios de sesión (menos aislamiento a cambio de menos fricción). Puedes borrarlo en cualquier momento en Ajustes > Plugins.",
-    "links": "Enlaces externos"
+    "links": "Enlaces externos (se abren en tu navegador en cuanto haces clic)",
+    "environmentServer": "el servidor del propio entorno",
+    "browserHosts": "La ventana de inicio de sesión abre y vigila",
+    "httpHosts": "Odx llama a",
+    "contextSet": "pone",
+    "contextAltersOdoo": "puede cambiar lo que hace Odoo",
+    "contextUnset": "quita",
+    "notImported": "El plugin {{name}} no se ha importado.",
+    "scope": {
+      "plugin": "{{plugin}} no se ha importado: está limitado a {{names}}, que aquí no existe.",
+      "resource": "{{plugin}}: no se ha importado el recurso «{{item}}»; está limitado a {{names}}, que aquí no existe.",
+      "prompt": "{{plugin}}: no se ha importado el prompt «{{item}}»; está limitado a {{names}}, que aquí no existe.",
+      "contextRule": "{{plugin}}: no se ha importado la regla de contexto «{{item}}»; está limitada a {{names}}, que aquí no existe.",
+      "unscopedRules": "{{plugin}}: el archivo es de una versión anterior y no dice a qué entornos se limitaban sus reglas de contexto. Se aplicarán a todos: revísalo antes de activarlo.",
+      "hint": "Crea esos entornos con los mismos nombres y vuelve a importar el archivo para traer lo que falta."
+    },
+    "next": {
+      "title": "{{name}} está activo. Ahora:",
+      "flows": "Inicio de sesión: edita la conexión de un entorno y elige el flujo de este plugin en Autenticación.",
+      "packs": "Paquetes de reglas: actívalos en Ajustes > Seguridad o en la pestaña Reglas de un entorno.",
+      "sources": "Entornos: abre Entornos > Acciones de la lista y sincroniza desde este plugin."
+    },
+    "linkUnresolved": "{{label}} no tiene dirección para este registro: falta algún dato que necesita en este entorno."
   }
 }

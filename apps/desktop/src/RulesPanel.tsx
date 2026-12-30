@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { listen } from "@tauri-apps/api/event";
 import { ipc, type ActivityEvent, type AuditPayload, type Environment, type Pending, type Rule, type RuleAction, type RuleKind, type RulePackView, type RuleSelector } from "./ipc";
+import { PackCounts, PackRules, RuleCondition, approves, useRuleTarget } from "./RuleSummary";
+import { useOnShow, useStable } from "./pageVisibility";
 import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
 import Select from "./Select";
@@ -208,18 +211,22 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [packs, setPacks] = useState<RulePackView[]>([]);
   const [togglingPack, setTogglingPack] = useState<string | null>(null);
+  const [confirmingPack, setConfirmingPack] = useState<RulePackView | null>(null);
   const [error, setError] = useState<ErrorState>("");
   const [collapsed, setCollapsed] = useCollapsed(globalOnly ? "global-rules" : "rules", false);
   const folded = globalOnly && collapsed;
-  const load = () => Promise.all([
-    ipc.rules(env?.id),
+  const loads = useRef(0);
+  const load = () => { const current = ++loads.current; return Promise.all([
+    // An active pack that cannot be read fails this list: the packs still show, so it can be turned off.
+    ipc.rules(env?.id).catch((reason) => { if (current === loads.current) setError(normalizeAppError(reason)); return []; }),
     Promise.resolve().then(() => ipc.rulePacks(env?.id)).catch(() => [] as RulePackView[]),
   ]).then(([all, packList]) => {
+    if (current !== loads.current) return;
     const filtered = globalOnly ? all.filter((r) => r.scope?.kind === "global") : all;
     setRules([...filtered].sort((a, b) => b.created_at.localeCompare(a.created_at)));
     setPacks(Array.isArray(packList) ? packList : []);
     onCount?.(filtered.length);
-  }, (reason) => setError(normalizeAppError(reason)));
+  }, (reason) => { if (current === loads.current) setError(normalizeAppError(reason)); }); };
   const togglePack = async (view: RulePackView, enabled: boolean) => {
     const key = `${view.plugin_id}:${view.pack.id}`;
     setTogglingPack(key);
@@ -235,6 +242,13 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
     }
   };
   useEffect(() => { setRules(null); setError(""); void load(); }, [env?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Packs change outside this panel: a plugin saved, turned on or off, or the same pack toggled for every environment.
+  const reload = useStable(() => void load());
+  useOnShow(reload);
+  useEffect(() => {
+    const stop = Promise.resolve().then(() => listen("extensions-changed", reload)).catch(() => undefined);
+    return () => { void stop.then((unlisten) => unlisten?.()); };
+  }, [reload]);
   const [editing, setEditing] = useState<Rule | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
@@ -248,18 +262,8 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
     if (preset === "protectAccounting") return { ...newRule, scope, name: t("rules.presets.protectAccounting"), target: { ...baseTarget, model: "^account\\.(move|payment)" }, modelMode: "regex", operations: ["write", "delete"], kind: "method", regexFields: false, fields: "" };
     return { ...newRule, scope, name: t("rules.presets.protectUsers"), target: { ...baseTarget, model: "^res\\.(users|groups)" }, modelMode: "regex", operations: ["write", "delete"], kind: "method", regexFields: false, fields: "" };
   };
-  const condition = (rule: Rule) => rule.kind === "fields"
-    ? rule.field_selectors.map((s) => s.kind === "regex" ? `/${s.pattern}/` : s.value).join(", ")
-    : rule.kind === "values" ? <Json value={rule.values} /> : t("rules.kinds.method");
-  const title = (rule: Rule) => {
-    if (rule.name) return rule.name;
-    const method = rule.method === "all" ? t("rules.methodAny") : rule.method;
-    const model = rule.model_selector?.kind === "all" ? t("rules.selectors.all")
-      : rule.model_selector?.kind === "regex" ? `/${rule.model_selector.pattern}/`
-      : rule.model_selector?.kind === "exact" ? rule.model_selector.value
-      : rule.model;
-    return `${method} ${model}`;
-  };
+  const target = useRuleTarget();
+  const title = (rule: Rule) => rule.name || target(rule);
   const heading = t(globalOnly ? "rules.globalTitle" : "rules.title");
   const emptyText = t(globalOnly ? "rules.globalEmpty" : "rules.empty");
 
@@ -289,12 +293,12 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
             return <li key={key} className="flex items-start gap-2.5 text-sm">
               <label className="flex items-start gap-2 flex-1 min-w-0 cursor-pointer">
                 <input type="checkbox" className="mt-1 accent-[var(--accent)]" checked={checked} disabled={busyPack}
-                  onChange={(e) => void togglePack(view, e.target.checked)} />
+                  onChange={(e) => { if (e.target.checked && approves(view.pack)) setConfirmingPack(view); else void togglePack(view, e.target.checked); }} />
                 <span className="min-w-0 flex-1 grid gap-0.5">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-fg">{view.pack.name}</span>
                     <Chip tone="accent">{t("rules.fromPlugin", { name: view.plugin_name })}</Chip>
-                    <span className="text-xs text-fg-3">{t("rules.count", { count: view.pack.rules.length })}</span>
+                    <PackCounts pack={view.pack} />
                     {!globalOnly && view.enabled_global && <Chip tone="info">{t("rules.packGlobalActive")}</Chip>}
                   </span>
                   {view.pack.description && <small className="text-xs text-fg-3">{view.pack.description}</small>}
@@ -311,13 +315,13 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
           const isGlobal = (rule.scope?.kind ?? "environment") === "global";
           const fromPlugin = !!rule.plugin_name;
           return <tr key={rule.id} className={rule.expired ? "opacity-55" : undefined}>
-            <th scope="row" className="mono">{title(rule)}</th>
+            <th scope="row" className="mono">{title(rule)}{rule.name && <small className="block text-fg-3 text-xs font-normal">{target(rule)}</small>}</th>
             <td>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Chip tone={isBlock ? "danger" : "ok"}>{t(isBlock ? "rules.badges.block" : "rules.badges.approve")}</Chip>
                 {!globalOnly && <Chip tone={isGlobal ? "info" : undefined}>{t(`rules.scopes.${isGlobal ? "global" : "environment"}`)}</Chip>}
                 {rule.plugin_name && <Chip tone="accent">{t("rules.fromPlugin", { name: rule.plugin_name })}</Chip>}
-                <code>{condition(rule)}</code>
+                <code><RuleCondition rule={rule} /></code>
               </div>
               <small className="block text-fg-3 text-xs mt-1">
                 {rule.pack_name ? `${rule.pack_name} · ` : ""}
@@ -336,6 +340,19 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
     </>}
     {editing && <RuleDialog key={editing.id} initial={fromRule(editing, env?.name ?? "")} open onOpenChange={(open) => { if (!open) setEditing(null); }} onSaved={() => void load()} />}
     {creating && <RuleDialog key={creating.name || "new"} initial={creating} open onOpenChange={(open) => { if (!open) setCreating(null); }} onSaved={() => { setCreating(null); void load(); }} />}
+    <ConfirmDialog
+      open={confirmingPack !== null}
+      busy={togglingPack !== null}
+      wide
+      tone="danger"
+      title={t("rules.packConfirmTitle", { name: confirmingPack?.pack.name ?? "" })}
+      description={env ? t("rules.packConfirmEnvironment", { environment: env.name }) : t("rules.packConfirmGlobal")}
+      confirmLabel={t("rules.packConfirm")}
+      onOpenChange={(open) => { if (!open) setConfirmingPack(null); }}
+      onConfirm={async () => { if (confirmingPack) await togglePack(confirmingPack, true); }}
+    >
+      {confirmingPack && <div className="max-h-[45dvh] overflow-auto text-sm"><PackRules rules={confirmingPack.pack.rules} /></div>}
+    </ConfirmDialog>
     <ConfirmDialog
       open={deleting !== null}
       busy={busyDelete}

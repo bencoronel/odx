@@ -425,6 +425,33 @@ pub(super) fn visible_to_client(
     })
 }
 
+/// Strip MCP resources and prompts whose effective environment scope does not intersect
+/// `client_environments`, so tools like `plugins` never disclose context restricted to other
+/// environments.
+pub(crate) fn filter_plugin_mcp_context(
+    plugin: &mut Plugin,
+    client_environments: &[String],
+    vault_environments: &[String],
+) {
+    let plugin_envs = plugin.environments.clone();
+    plugin.resources.retain(|resource| {
+        visible_to_client(
+            client_environments,
+            vault_environments,
+            &plugin_envs,
+            &resource.environments,
+        )
+    });
+    plugin.prompts.retain(|prompt| {
+        visible_to_client(
+            client_environments,
+            vault_environments,
+            &plugin_envs,
+            &prompt.environments,
+        )
+    });
+}
+
 /// Whether `environment_id` is inside a plugin resource/prompt's effective environment scope.
 fn covers_environment(
     plugin_environments: &[String],
@@ -484,9 +511,9 @@ impl Core {
         let data = v.data();
         let client_environments = current_client_environments(data, client)?;
         let vault_environments = vault_environment_ids(data);
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
+        let plugins = plugins_in(v)?;
         let mut entries = Vec::new();
-        for plugin in plugins {
+        for plugin in plugins.iter() {
             if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::McpContext) {
                 continue;
             }
@@ -556,9 +583,9 @@ impl Core {
         let data = v.data();
         let client_environments = current_client_environments(data, client)?;
         let vault_environments = vault_environment_ids(data);
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
+        let plugins = plugins_in(v)?;
         let mut entries = Vec::new();
-        for plugin in plugins {
+        for plugin in plugins.iter() {
             if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::McpContext) {
                 continue;
             }
@@ -615,19 +642,21 @@ impl Core {
             return Err(invalid(format!("prompt {name} not found")));
         }
         let provided = arguments.unwrap_or_default();
-        for (key, value) in &provided {
+        for key in provided.keys() {
             if !prompt.arguments.iter().any(|a| a.name == *key) {
                 return Err(invalid(format!("prompt {name} has no argument {key}")));
-            }
-            if !value.is_string() {
-                return Err(invalid(format!("prompt argument {key} must be text")));
             }
         }
         let mut values: HashMap<&str, String> = HashMap::new();
         for argument in &prompt.arguments {
             let value = match provided.get(&argument.name) {
                 Some(Value::String(text)) => text.clone(),
-                Some(_) => unreachable!("checked above"),
+                Some(_) => {
+                    return Err(invalid(format!(
+                        "prompt argument {} must be text",
+                        argument.name
+                    )));
+                }
                 None if argument.required => {
                     return Err(invalid(format!(
                         "prompt {name} requires argument {}",
@@ -644,69 +673,40 @@ impl Core {
         })
     }
 
-    /// Static resource hints for `model` on `environment_id`, for the `fields` tool.
-    pub(crate) async fn plugin_model_context_hints(
+    /// Static resource hints covering `environment_id` for each of `models` that has any.
+    pub(crate) async fn plugin_model_context(
         &self,
         environment_id: &str,
-        model: &str,
-    ) -> Result<Vec<Value>> {
+        models: &[&str],
+    ) -> Result<JsonMap<String, Value>> {
         let s = self.inner.lock().await;
-        let v = s.vault()?;
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
-        let mut hints = Vec::new();
-        for plugin in plugins {
+        let plugins = plugins_in(s.vault()?)?;
+        let mut by_model: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+        for plugin in plugins.iter() {
             if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::McpContext) {
                 continue;
             }
             for resource in &plugin.resources {
-                if resource.model.as_deref() == Some(model)
+                if let Some(model) = resource.model.as_deref()
+                    && models.contains(&model)
                     && covers_environment(
                         &plugin.environments,
                         &resource.environments,
                         environment_id,
                     )
                 {
-                    hints.push(json!({
+                    by_model.entry(model).or_default().push(json!({
                         "uri": resource_uri(&plugin.id, &resource.slug),
                         "name": resource.name,
                         "description": resource.description,
-                    }));
-                }
-            }
-        }
-        Ok(hints)
-    }
-
-    /// Model-to-resource hints covering `environment_id`, for the `models` tool.
-    pub(crate) async fn plugin_model_context_map(
-        &self,
-        environment_id: &str,
-    ) -> Result<serde_json::Map<String, Value>> {
-        let s = self.inner.lock().await;
-        let v = s.vault()?;
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
-        let mut by_model: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-        for plugin in plugins {
-            if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::McpContext) {
-                continue;
-            }
-            for resource in &plugin.resources {
-                let Some(model) = &resource.model else {
-                    continue;
-                };
-                if covers_environment(&plugin.environments, &resource.environments, environment_id)
-                {
-                    by_model.entry(model.clone()).or_default().push(json!({
-                        "uri": resource_uri(&plugin.id, &resource.slug),
-                        "name": resource.name,
-                        "description": resource.description,
+                        "plugin": plugin.name,
                     }));
                 }
             }
         }
         Ok(by_model
             .into_iter()
-            .map(|(model, hints)| (model, Value::Array(hints)))
+            .map(|(model, hints)| (model.to_owned(), Value::Array(hints)))
             .collect())
     }
 }

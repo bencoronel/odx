@@ -140,9 +140,14 @@ impl Core {
             via,
         } = spec;
         let mut env = target.env.clone();
-        let context = self
+        let (context, context_rules) = self
             .effective_context(&env, &target.global, call_context, model, method)
             .await?;
+        if write && crate::tools::mutations::has_relational_delete(&context) {
+            return Err(ToolError::invalid(
+                "context cannot contain relational delete commands; send them in values",
+            ));
+        }
         kwargs.insert("context".into(), context);
         self.reject_credential_call(
             actor,
@@ -161,29 +166,36 @@ impl Core {
         let operation = format!("{method}:{model}");
         let denied =
             |message: &str| ToolError::new(ErrorCode::Forbidden, message, Outcome::NotSent);
-        let log_denied = |rules: Option<Vec<policy::RuleTrace>>| {
+        let log_denied = |rules: Vec<policy::RuleTrace>| {
             self.log_as(
                 actor,
                 &env_id,
                 &operation,
                 AuditOutcome::Denied,
                 AuditDetails {
-                    error_code: Some("app.denied".into()),
-                    policy_rules: rules,
-                    ..Default::default()
+                    context_rules: context_rules.clone(),
+                    ..AuditDetails::denied(rules)
                 },
             )
+        };
+        // Refusals because of field protection name the rule that asks for it.
+        let protected = |message: &str| {
+            let rule = policy::first_field_block(&policy_rules, &target.env.id, model, method, now);
+            match rule {
+                Some(rule) => ToolError::blocked(message, vec![policy::trace_rule(rule)]),
+                None => denied(message),
+            }
         };
         // Odx cannot inspect what an opaque write method does, so field protection refuses it.
         if write
             && !matches!(method, "create" | "write" | "unlink")
             && let Some(rule) = policy::first_any_field_block(&policy_rules, &env.id, model, now)
         {
-            log_denied(Some(vec![policy::trace_rule(rule)]))
-                .await
-                .map_err(ToolError::from)?;
-            return Err(denied(
+            let rules = vec![policy::trace_rule(rule)];
+            log_denied(rules.clone()).await.map_err(ToolError::from)?;
+            return Err(ToolError::blocked(
                 "opaque methods are blocked while field protection applies",
+                rules,
             ));
         }
         let mut positional = args(None);
@@ -235,10 +247,12 @@ impl Core {
                             &[(*field).to_owned()],
                             now,
                         );
-                        log_denied((!traces.is_empty()).then_some(traces))
-                            .await
-                            .map_err(ToolError::from)?;
-                        return Err(denied("relation metadata unavailable"));
+                        log_denied(traces.clone()).await.map_err(ToolError::from)?;
+                        return Err(if traces.is_empty() {
+                            denied("relation metadata unavailable")
+                        } else {
+                            ToolError::blocked("relation metadata unavailable", traces)
+                        });
                     };
                     relations.push((current.clone(), (*field).to_owned()));
                     if index + 1 < parts.len() {
@@ -259,30 +273,36 @@ impl Core {
         if !write && field_rule && method != "fields_get" && !policy::is_value_free_read(method) {
             let values = positional
                 .as_array_mut()
-                .ok_or_else(|| denied("ambiguous read arguments under field protection"))?;
+                .ok_or_else(|| protected("ambiguous read arguments under field protection"))?;
             let (field_index, named_fields) = match method {
                 "read" | "search_read" if kwargs.contains_key("fields") => {
                     if values.len() > 1 {
-                        return Err(denied("ambiguous field selection under field protection"));
+                        return Err(protected(
+                            "ambiguous field selection under field protection",
+                        ));
                     }
                     (None, true)
                 }
                 "read" | "search_read" => (Some(1usize), false),
                 _ => {
-                    return Err(denied(
+                    return Err(protected(
                         "this read method cannot be safely filtered under field protection",
                     ));
                 }
             };
             let request_fields = if named_fields {
                 if kwargs.get("fields").is_some_and(|v| !v.is_array()) {
-                    return Err(denied("ambiguous field selection under field protection"));
+                    return Err(protected(
+                        "ambiguous field selection under field protection",
+                    ));
                 }
                 kwargs.get("fields").and_then(Value::as_array)
             } else {
                 let max_positional = if method == "search_read" { 5 } else { 2 };
                 if kwargs.contains_key("fields") || values.len() > max_positional {
-                    return Err(denied("ambiguous field selection under field protection"));
+                    return Err(protected(
+                        "ambiguous field selection under field protection",
+                    ));
                 }
                 field_index
                     .and_then(|index| values.get(index))
@@ -292,7 +312,7 @@ impl Core {
             let requested = match named {
                 Some(fields) => fields,
                 None if field_index.and_then(|index| values.get(index)).is_some() => {
-                    return Err(denied(
+                    return Err(protected(
                         "explicit fields are required when field protection applies",
                     ));
                 }
@@ -328,7 +348,7 @@ impl Core {
                         .map(Value::String)
                         .collect();
                     if names.is_empty() {
-                        return Err(denied(
+                        return Err(protected(
                             "explicit fields are required when field protection applies",
                         ));
                     }
@@ -338,7 +358,7 @@ impl Core {
             let mut allowed = Vec::new();
             for value in &requested {
                 let Some(field) = value.as_str() else {
-                    return Err(denied("invalid field selection under field protection"));
+                    return Err(protected("invalid field selection under field protection"));
                 };
                 if policy::field_is_blocked(&policy_rules, &env.id, model, method, field, now) {
                     if !redacted_fields.iter().any(|f| f == field) {
@@ -349,17 +369,19 @@ impl Core {
                 }
             }
             if allowed.is_empty() {
-                log_denied(Some(policy::trace_field_rules(
+                let rules = policy::trace_field_rules(
                     &policy_rules,
                     &env.id,
                     model,
                     method,
                     &redacted_fields,
                     now,
-                )))
-                .await
-                .map_err(ToolError::from)?;
-                return Err(denied("all requested fields are blocked by a rule"));
+                );
+                log_denied(rules.clone()).await.map_err(ToolError::from)?;
+                return Err(ToolError::blocked(
+                    "all requested fields are blocked",
+                    rules,
+                ));
             }
             if named_fields {
                 kwargs.insert("fields".into(), Value::Array(allowed));
@@ -397,10 +419,9 @@ impl Core {
                 resolved_domain.as_ref(),
             ) && let Some(rule) = blocks.rule
             {
-                log_denied(Some(vec![policy::trace_rule(rule)]))
-                    .await
-                    .map_err(ToolError::from)?;
-                return Err(denied("operation blocked by a rule"));
+                let rules = vec![policy::trace_rule(rule)];
+                log_denied(rules.clone()).await.map_err(ToolError::from)?;
+                return Err(ToolError::blocked("operation blocked", rules));
             }
         }
         // Confirmation stands in for approval but never overrides read-only or an expired deadline.
@@ -416,6 +437,7 @@ impl Core {
             &positional,
             &Value::Object(kwargs.clone()),
         );
+        audit_details.context_rules = context_rules.clone();
         if !redacted_fields.is_empty() {
             audit_details.redacted_fields = Some(redacted_fields.clone());
             audit_details.policy_rules = Some(policy::trace_field_rules(

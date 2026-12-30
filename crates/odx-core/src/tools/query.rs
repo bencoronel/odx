@@ -177,15 +177,10 @@ pub(crate) fn prepare_read(
     }
     Ok(out)
 }
-pub fn effective_context(global: &Value, environment: &Value, call: &Value) -> Value {
-    effective_context_with_rules(global, environment, &[], &Map::new(), call)
-}
-
-pub(crate) fn effective_context_with_rules(
+pub(crate) fn effective_context(
     global: &Value,
     environment: &Value,
-    rules: &[&crate::extensions::PluginContextRule],
-    disabled: &Map<String, Value>,
+    apply_rules: impl FnOnce(&mut Map<String, Value>),
     call: &Value,
 ) -> Value {
     let mut out = Map::new();
@@ -198,9 +193,7 @@ pub(crate) fn effective_context_with_rules(
     }
     merge_into(&mut out, global);
     merge_into(&mut out, environment);
-    for rule in rules {
-        rule.apply(&mut out, disabled);
-    }
+    apply_rules(&mut out);
     merge_into(&mut out, call);
     Value::Object(out)
 }
@@ -216,6 +209,7 @@ mod tests {
             effective_context(
                 &json!({"lang":"global","tz":"UTC","active_test":true}),
                 &json!({"lang":"environment","allowed_company_ids":[1]}),
+                |_| {},
                 &json!({"lang":"call"}),
             ),
             json!({

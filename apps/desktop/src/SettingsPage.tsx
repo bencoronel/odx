@@ -15,6 +15,7 @@ import { i18n } from "./i18n";
 import { formatNumber } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { usePreventUnload, type Theme } from "./windowState";
+import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
 import { loadEnvironmentDefaults, saveEnvironmentDefaults, type EnvironmentDefaults, type FormDraft } from "./EnvironmentForm";
 import { SHELL_FONT, clampShellFont, readShellFont, writeShellFont } from "./prefs";
 import { Banner, Button, PanelHeader, Props, panel, panelBody, settingRow } from "./ui";
@@ -62,6 +63,7 @@ function SettingsPage({ theme, setTheme, savedThemes = null, plugins = null, rel
 }) {
   const { t } = useTranslation();
   const [active, setActive] = useState<SectionId>("general");
+  const pageVisible = usePageVisible();
   // Hidden, not unmounted, so unsaved drafts survive switching sections.
   const section = (id: SectionId) => ({ className: "grid gap-3.5", "aria-labelledby": `${id}-title`, hidden: active !== id });
   const title = (id: SectionId) => <header className="grid gap-[3px] mb-1">
@@ -107,7 +109,7 @@ function SettingsPage({ theme, setTheme, savedThemes = null, plugins = null, rel
           <PanelHeader><h3>{t("unlock.vault")}</h3></PanelHeader>
           <div className={settingRow}><div><strong>{t("settingsPage.lockNow")}</strong>{pendingCount > 0 && <p className="text-fg-3 text-sm mt-px">{t("settingsPage.lockPending", { count: pendingCount })}</p>}</div><Button disabled={busy} onClick={lock}><Icon name="lock" />{t("navigation.lock")}</Button></div>
         </section>
-        <RulesPanel />
+        <PageVisibleProvider value={pageVisible && active === "security"}><RulesPanel /></PageVisibleProvider>
         <PasswordPage busy={busy} change={changePassword} />
       </section>
     </div></div>

@@ -11,4 +11,8 @@ error_code?: string, error_params?: Record<string, string | number>, duration_ms
 /**
  * Write authorization: individual approval, rule ID or free-write mode.
  */
-authorization?: Authorization, policy_rules?: Array<RuleTrace>, redacted_fields?: Array<string>, };
+authorization?: Authorization, policy_rules?: Array<RuleTrace>, redacted_fields?: Array<string>, 
+/**
+ * Plugin context rules that changed the call's context, as `plugin name/rule id`.
+ */
+context_rules?: Array<string>, };

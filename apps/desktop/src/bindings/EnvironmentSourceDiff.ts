@@ -2,8 +2,13 @@
 import type { EnvironmentSourceDraft } from "./EnvironmentSourceDraft";
 import type { SourceDiffChanged } from "./SourceDiffChanged";
 import type { SourceDiffRemoved } from "./SourceDiffRemoved";
+import type { SourceDiffSkipped } from "./SourceDiffSkipped";
 
 /**
  * Preview shown to the user before creating, updating, or removing any environment.
  */
-export type EnvironmentSourceDiff = { plugin_id: string, plugin_name: string, source_id: string, source_label: string, added: Array<EnvironmentSourceDraft>, changed: Array<SourceDiffChanged>, unchanged: number, removed: Array<SourceDiffRemoved>, };
+export type EnvironmentSourceDiff = { plugin_id: string, plugin_name: string, source_id: string, source_label: string, added: Array<EnvironmentSourceDraft>, changed: Array<SourceDiffChanged>, unchanged: number, removed: Array<SourceDiffRemoved>, skipped: Array<SourceDiffSkipped>, 
+/**
+ * External keys whose name another environment keeps, so importing them fails until one is renamed.
+ */
+name_conflicts: Array<string>, };

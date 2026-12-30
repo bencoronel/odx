@@ -154,7 +154,7 @@ impl Core {
         if dry_run {
             // Match rules against the call the real run sends: its kwargs carry the effective context.
             let mut effective_kwargs = call.kwargs.clone();
-            let context = self
+            let (context, _) = self
                 .effective_context(
                     &target.env,
                     &target.global,
@@ -163,6 +163,11 @@ impl Core {
                     &call.method,
                 )
                 .await?;
+            if mutations::has_relational_delete(&context) {
+                return Err(ToolError::invalid(
+                    "context cannot contain relational delete commands; send them in values",
+                ));
+            }
             effective_kwargs.insert("context".into(), context);
             let effective = policy::EffectiveCall {
                 environment_id: &target.env.id,
@@ -611,7 +616,7 @@ impl Core {
             mut kwargs,
             call_context,
         } = call;
-        let context = self
+        let (context, context_rules) = self
             .effective_context(
                 &target.env,
                 &target.global,
@@ -620,6 +625,11 @@ impl Core {
                 &method,
             )
             .await?;
+        if mutations::has_relational_delete(&context) {
+            return Err(ToolError::invalid(
+                "context cannot contain relational delete commands; send them in values",
+            ));
+        }
         kwargs.insert("context".into(), context);
         self.submit(
             client,
@@ -629,6 +639,7 @@ impl Core {
             Value::Array(positional),
             Value::Object(kwargs),
             effect,
+            context_rules,
             detach,
         )
         .await
@@ -718,17 +729,32 @@ impl Core {
                 "dry_run supports create, write and unlink; call methods run code Odx cannot preview",
             ));
         }
-        let authorization = {
+        let (authorization, reason) = {
             let s = self.inner.lock().await;
             let v = s.vault()?;
             let now = v.now();
-            let rules = crate::extensions::effective_rules(v);
+            let rules = crate::extensions::effective_rules(v)?;
             match policy::decide(&rules, &target.env, &call, effect, now) {
-                policy::Decision::Blocked(_) => "blocked",
-                policy::Decision::ReadOnly => "read_only",
-                policy::Decision::Free => "free",
-                policy::Decision::Rule { .. } => "rule",
-                policy::Decision::Individual => "approval",
+                policy::Decision::Blocked(blocks) => (
+                    "blocked",
+                    blocks
+                        .first()
+                        .map(|rule| format!("blocked by {}", policy::trace_rule(rule).describe())),
+                ),
+                policy::Decision::ReadOnly => ("read_only", None),
+                policy::Decision::Free => ("free", None),
+                policy::Decision::Rule { .. } => ("rule", None),
+                policy::Decision::Individual => (
+                    "approval",
+                    policy::rule_missing_context(&rules, &call, effect, now).map(|rule| {
+                        format!(
+                            "{} would approve this, but it needs the context {} and the call has {}",
+                            policy::trace_rule(rule).describe(),
+                            Value::Object(rule.context.clone()),
+                            call.kwargs.get("context").unwrap_or(&json!({})),
+                        )
+                    }),
+                ),
             }
         };
         let mut data = json!({
@@ -737,6 +763,9 @@ impl Core {
             "authorization": authorization,
             "effect": if *effect == policy::Effect::Delete { "delete" } else { "write" },
         });
+        if let Some(reason) = reason {
+            data["reason"] = json!(reason);
+        }
         let mut meta = Map::new();
         let mut up = Upstream::start();
         if method == "create" {

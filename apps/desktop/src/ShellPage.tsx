@@ -4,8 +4,9 @@ import { ipc, type AgentRequest, type Environment, type HistoryEntry, type Plugi
 import { highlight } from "./shell/highlight";
 import { ContextPanel, EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
+import { isZoomKey } from "./zoom";
 import { isIds, isM2o, rowsTable, saveTable, type ExportFormat, type Link, type Table } from "./table";
-import type { PluginRecordAction, PluginRecordLink } from "./pluginHost";
+import { covers, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
 import type { ToolResult } from "./PluginPage";
 import { CellActions, TableBlock, type TableViewAction } from "./TableBlock";
 import { environmentTableViews, PluginTableView } from "./shell/TableView";
@@ -19,7 +20,7 @@ import { Icon } from "./Icon";
 import CopyButton from "./CopyButton";
 import { useTranslation } from "react-i18next";
 import { formatDateTime, formatNumber } from "./i18n/format";
-import { formatAppError, normalizeAppError, type AppError } from "./appError";
+import { confirmedContext, formatAppError, normalizeAppError, type AppError } from "./appError";
 import { hasWindowState, useWindowState, usePreventUnload } from "./windowState";
 import { FloatingMenu, MenuItems } from "./Menu";
 import { modalOpen } from "./modal";
@@ -681,7 +682,8 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
       // The core classifies writes and requires confirmation before sending them.
       if (e?.code === "confirmation_required" && !confirmed) {
         const c = pending.call;
-        print({ kind: "warn", text: `${c.method} ${c.model} ${JSON.stringify(c.args)}${Object.keys(c.kwargs).length ? ` ${JSON.stringify(c.kwargs)}` : ""}` });
+        const sent = confirmedContext(e);
+        print({ kind: "warn", text: `${c.method} ${c.model} ${JSON.stringify(c.args)}${Object.keys(c.kwargs).length ? ` ${JSON.stringify(c.kwargs)}` : ""}${sent && `\ncontext ${sent}`}` });
         // Don't ask for a confirmation the core will refuse anyway; the core still rejects with `forbidden`.
         const blocked = writeBlocked(env.id);
         if (blocked) text("error", blocked);
@@ -861,6 +863,8 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     }
     if (!event.ctrlKey && !event.metaKey) return;
     const key = event.key.toLowerCase();
+    // Here these size the Terminal's text only, not the whole window as well.
+    if (isZoomKey(key)) event.stopPropagation();
     if (key === "f") { event.preventDefault(); openFind(); }
     else if (key === "+" || key === "=") { event.preventDefault(); setFontSize(fontSize + 1); }
     else if (key === "-") { event.preventDefault(); setFontSize(fontSize - 1); }
@@ -1298,7 +1302,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     popOut: (table, footer) => latest.current.popOut(table, footer), aliases: aliasNames,
     recordActions: recordActions?.map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
     tableViews: tableViewActions,
-    recordLinks: recordLinks?.map((link) => ({ ...link, run: (id: number) => link.run({ environment: latest.current.tabEnv, model: link.model, id }) })),
+    recordLinks: recordLinks?.filter((link) => tabEnv && covers(link, tabEnv.id)).map((link) => ({ ...link, run: (id: number) => link.run({ environment: latest.current.tabEnv, model: link.model, id }) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions, recordLinks, tableViewActions]);
   const toggle = useCallback((id: number) => update((s) => ({

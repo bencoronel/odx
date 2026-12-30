@@ -67,14 +67,6 @@ enum TemplatePart<'a> {
     Id,
 }
 
-fn valid_fact_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= MAX_FACT_KEY_CHARS
-        && key
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
 fn parse_link_template<'a>(
     template: &'a str,
     has_model: bool,
@@ -118,7 +110,7 @@ fn parse_link_template<'a>(
                     "id" => return Err("{id} is only allowed on a link with a model".into()),
                     _ => {
                         if let Some(key) = tag.strip_prefix("fact:") {
-                            if !valid_fact_key(key) {
+                            if !valid_id(key) {
                                 return Err(format!(
                                     "invalid fact placeholder {{{tag}}}: keys are 1 to {MAX_FACT_KEY_CHARS} letters, digits, _ or -"
                                 ));
@@ -142,7 +134,7 @@ fn parse_link_template<'a>(
 }
 
 /// Percent-encode a substituted value for path or query safety (RFC 3986 unreserved characters stay).
-fn url_encode(value: &str) -> String {
+pub(super) fn url_encode(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -157,7 +149,7 @@ fn url_encode(value: &str) -> String {
     out
 }
 
-fn stage_name(stage: Option<crate::config::Stage>) -> &'static str {
+pub(super) fn stage_name(stage: Option<crate::config::Stage>) -> &'static str {
     match stage {
         Some(crate::config::Stage::Dev) => "dev",
         Some(crate::config::Stage::Test) => "test",
@@ -167,18 +159,9 @@ fn stage_name(stage: Option<crate::config::Stage>) -> &'static str {
     }
 }
 
-fn loopback_prefix_ok(url: &str, lower: &str, prefix: &str) -> bool {
-    if !lower.starts_with(prefix) {
-        return false;
-    }
-    match url.as_bytes().get(prefix.len()) {
-        None => true,
-        Some(b'/' | b'?' | b'#' | b':') => true,
-        Some(_) => false,
-    }
-}
-
-fn validate_final_url(url: &str) -> std::result::Result<(), String> {
+/// The one check every link passes, on save (rendered with sample values) and when shown: `https`,
+/// loopback `http`, or `http` to the environment's own host when the template starts with `{env.url}`.
+fn validate_final_url(url: &str, template: &str, env_url: &str) -> std::result::Result<(), String> {
     if url.is_empty()
         || url.len() > MAX_RENDERED_LINK_URL
         || url.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -186,21 +169,18 @@ fn validate_final_url(url: &str) -> std::result::Result<(), String> {
         return Err("must be a single-line URL up to 2048 characters".into());
     }
     let parsed = url::Url::parse(url).map_err(|_| "is not a valid URL".to_string())?;
+    let own_host = || {
+        template.starts_with("{env.url}")
+            && url::Url::parse(env_url).is_ok_and(|env| env.host_str() == parsed.host_str())
+    };
+    let loopback = || matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    // The window only opens URLs written with `//`, which the parser does not require.
+    let written_in_full = url[parsed.scheme().len()..].starts_with("://");
     match parsed.scheme() {
-        "https" => Ok(()),
-        "http" => {
-            let host = parsed
-                .host_str()
-                .unwrap_or_default()
-                .trim_matches(['[', ']'])
-                .to_ascii_lowercase();
-            if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
-                Ok(())
-            } else {
-                Err("http is only allowed for localhost, 127.0.0.1 and [::1]".into())
-            }
-        }
-        _ => Err("must start with https:// or a loopback http:// URL".into()),
+        "https" if written_in_full => Ok(()),
+        "http" if written_in_full && (loopback() || own_host()) => Ok(()),
+        "http" => Err("http is only allowed for localhost, 127.0.0.1, [::1] and {env.url}".into()),
+        _ => Err("must start with https://, a loopback http:// URL or {env.url}".into()),
     }
 }
 
@@ -209,33 +189,14 @@ fn validate_link_url_template(url: &str, link_id: &str, has_model: bool) -> Resu
     if url.is_empty() || url.chars().count() > MAX_LINK_URL {
         return Err(fail(format!("url must be 1 to {MAX_LINK_URL} characters")));
     }
-    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(fail(
-            "url must not contain whitespace or control characters".into(),
-        ));
-    }
-    let lower = url.to_ascii_lowercase();
-    if url.contains("{{") || lower.contains("{secret") {
-        return Err(fail("links never allow secrets".into()));
-    }
-    let allowed_prefix = lower.starts_with("https://")
-        || url.starts_with("{env.url}")
-        || loopback_prefix_ok(url, &lower, "http://localhost")
-        || loopback_prefix_ok(url, &lower, "http://127.0.0.1")
-        || loopback_prefix_ok(url, &lower, "http://[::1]");
-    if !allowed_prefix {
-        return Err(fail(
-            "url must start with https://, http://localhost, http://127.0.0.1, http://[::1] or {env.url}"
-                .into(),
-        ));
-    }
     let parts = parse_link_template(url, has_model).map_err(fail)?;
-    // Sample-render the template and parse it so static shape errors (missing host, bad port...) fail on save.
+    // Sample-render the template so static errors (scheme, missing host, bad port...) fail on save.
+    const SAMPLE_ENV: &str = "https://example.test";
     let mut sample = String::new();
     for part in parts {
         match part {
             TemplatePart::Literal(text) => sample.push_str(text),
-            TemplatePart::EnvUrl => sample.push_str("https://example.test"),
+            TemplatePart::EnvUrl => sample.push_str(SAMPLE_ENV),
             TemplatePart::EnvHost => sample.push_str("example.test"),
             TemplatePart::EnvDatabase => sample.push_str("db"),
             TemplatePart::EnvName => sample.push_str("Name"),
@@ -246,7 +207,7 @@ fn validate_link_url_template(url: &str, link_id: &str, has_model: bool) -> Resu
             TemplatePart::Id => sample.push('1'),
         }
     }
-    validate_final_url(&sample).map_err(fail)
+    validate_final_url(&sample, url, SAMPLE_ENV).map_err(fail)
 }
 
 /// Validate and normalize `links` in a plugin draft.
@@ -261,13 +222,7 @@ pub(super) fn clean_plugin_links(links: &[PluginLink]) -> Result<Vec<PluginLink>
         .iter()
         .map(|link| {
             let id = link.id.trim();
-            if id.is_empty()
-                || id.chars().count() > MAX_LINK_ID
-                || !id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                || !seen.insert(id.to_owned())
-            {
+            if !valid_id(id) || !seen.insert(id.to_owned()) {
                 return Err(invalid(format!(
                     "link ids are 1 to {MAX_LINK_ID} ASCII letters, digits, _ or -, each used once"
                 )));
@@ -308,14 +263,14 @@ pub(super) fn clean_plugin_links(links: &[PluginLink]) -> Result<Vec<PluginLink>
 /// - `{env.database}`, `{env.name}`, `{env.stage}`, `{env.tags}`, `{fact:KEY}`, `{model}` and
 ///   `{id}` are percent-encoded. `{env.tags}` is the sorted tags joined with `,`; an unset stage
 ///   is empty.
-/// - `{fact:KEY}` takes the first matching fact in `facts` (the caller orders the declaring
-///   plugin's facts first, then other enabled plugins in the environment's scope, by plugin id and
-///   key). A missing fact returns `Ok(None)` so a link is never shown with a broken placeholder.
+/// - `{fact:KEY}` takes the fact of `plugin_id`, else the one of the first other plugin by id. A
+///   missing or empty fact returns `Ok(None)` so a link is never shown with a broken placeholder.
 /// - A model link only renders when `record` matches its model (`Ok(None)` otherwise).
 ///
-/// The final URL is parsed and limited to `https` or loopback `http`.
+/// The final URL is parsed and limited to `https`, loopback `http` or the environment's own `http` host.
 pub fn render_plugin_link(
     link: &PluginLink,
+    plugin_id: &str,
     env: &Environment,
     facts: &[EnvironmentFactValue],
     record: Option<(&str, i64)>,
@@ -343,7 +298,11 @@ pub fn render_plugin_link(
                 out.push_str(&url_encode(&tags.join(",")));
             }
             TemplatePart::Fact(key) => {
-                let Some(fact) = facts.iter().find(|fact| fact.key == key) else {
+                let Some(fact) = facts
+                    .iter()
+                    .filter(|fact| fact.key == key && !fact.value.is_empty())
+                    .min_by_key(|fact| (fact.plugin_id != plugin_id, &fact.plugin_id))
+                else {
                     return Ok(None);
                 };
                 out.push_str(&url_encode(&fact.value));
@@ -362,54 +321,25 @@ pub fn render_plugin_link(
             }
         }
     }
-    validate_final_url(&out).map_err(|message| invalid(format!("link {}: {message}", link.id)))?;
+    validate_final_url(&out, &link.url, &env.url)
+        .map_err(|message| invalid(format!("link {}: {message}", link.id)))?;
     Ok(Some(out))
 }
 
 impl Core {
-    /// Facts ordered for a plugin: its own facts first, then other enabled plugins in scope
-    /// deterministically by plugin id and key.
-    fn facts_for_plugin(
-        &self,
-        plugin_id: &str,
-        facts: &[EnvironmentFactValue],
-    ) -> Vec<EnvironmentFactValue> {
-        let mut ordered: Vec<EnvironmentFactValue> = facts
-            .iter()
-            .filter(|fact| fact.plugin_id == plugin_id)
-            .cloned()
-            .collect();
-        let mut others: Vec<EnvironmentFactValue> = facts
-            .iter()
-            .filter(|fact| fact.plugin_id != plugin_id)
-            .cloned()
-            .collect();
-        others.sort_by(|a, b| {
-            (a.plugin_id.as_str(), a.key.as_str()).cmp(&(b.plugin_id.as_str(), b.key.as_str()))
-        });
-        ordered.extend(others);
-        ordered
-    }
-
     fn resolve_links_for(
         &self,
         plugins: &[Plugin],
         env: &Environment,
-        env_id: &str,
-        cached_facts: &[EnvironmentFactValue],
+        facts: &[EnvironmentFactValue],
         record: Option<(&str, i64)>,
         environment_links_only: bool,
-    ) -> Result<Vec<ResolvedPluginLink>> {
+    ) -> Vec<ResolvedPluginLink> {
         let mut out = Vec::new();
         for plugin in plugins {
-            if !plugin.enabled || plugin.links.is_empty() {
+            if plugin.links.is_empty() || !plugin.active_in(&env.id) {
                 continue;
             }
-            if !plugin.environments.is_empty() && !plugin.environments.iter().any(|id| id == env_id)
-            {
-                continue;
-            }
-            let facts = self.facts_for_plugin(&plugin.id, cached_facts);
             for link in &plugin.links {
                 if environment_links_only {
                     if link.model.is_some() {
@@ -420,8 +350,15 @@ impl Core {
                 {
                     continue;
                 }
-                let Some(url) = render_plugin_link(link, env, &facts, record)? else {
-                    continue;
+                // One unrenderable link (e.g. an invalid environment URL or a malformed template)
+                // must never hide valid links on this or other environments; log it for the plugin.
+                let url = match render_plugin_link(link, &plugin.id, env, facts, record) {
+                    Ok(Some(url)) => url,
+                    Ok(None) => continue,
+                    Err(err) => {
+                        self.plugin_log(&plugin.id, "warn", &format!("link {}: {err}", link.id));
+                        continue;
+                    }
                 };
                 out.push(ResolvedPluginLink {
                     plugin_id: plugin.id.clone(),
@@ -434,7 +371,7 @@ impl Core {
                 });
             }
         }
-        Ok(out)
+        out
     }
 
     /// Resolved links for one environment. Environment-level links (`model` unset) always resolve;
@@ -447,10 +384,10 @@ impl Core {
     ) -> Result<Vec<ResolvedPluginLink>> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
-        let env = v.data().connection_environment(env_id)?;
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
-        let cached = self.cached_facts_in(v, env_id);
-        self.resolve_links_for(&plugins, &env, env_id, &cached, record, false)
+        let env = v.data().environment(env_id)?;
+        let plugins = plugins_in(v)?;
+        let facts = self.cached_facts_in(v, env_id);
+        Ok(self.resolve_links_for(&plugins, env, &facts, record, false))
     }
 
     /// Environment-level resolved links (`model` unset) for every environment, keyed by id.
@@ -459,15 +396,19 @@ impl Core {
     ) -> Result<BTreeMap<String, Vec<ResolvedPluginLink>>> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
-        let ids: Vec<String> = v.data().environments.iter().map(|e| e.id.clone()).collect();
+        let plugins = plugins_in(v)?;
         let mut out = BTreeMap::new();
-        for id in ids {
-            let env = v.data().connection_environment(&id)?;
-            let cached = self.cached_facts_in(v, &id);
-            let links = self.resolve_links_for(&plugins, &env, &id, &cached, None, true)?;
+        if !plugins
+            .iter()
+            .any(|p| p.enabled && p.links.iter().any(|link| link.model.is_none()))
+        {
+            return Ok(out);
+        }
+        for env in &v.data().environments {
+            let facts = self.cached_facts_in(v, &env.id);
+            let links = self.resolve_links_for(&plugins, env, &facts, None, true);
             if !links.is_empty() {
-                out.insert(id, links);
+                out.insert(env.id.clone(), links);
             }
         }
         Ok(out)
@@ -603,6 +544,19 @@ mod tests {
             "http://example.test/x",
             "http://localhost.example.test/x",
             "http://127.0.0.1.example.test/x",
+            "http://localhost{env.database}/x",
+            "http://localhost@example.test/x",
+            "http://{env.host}/x",
+            "HTTP://example.test/x",
+            "https:example.test/x",
+            "http:localhost/x",
+            "//example.test/x",
+            "/web",
+            "{env.host}/x",
+            "{env.database}://example.test/x",
+            "{fact:url}",
+            " https://example.test/x",
+            "https://example.test/{SECRET:TOKEN}",
             "https://",
             "https://example.test/a b",
             "https://example.test/a\nb",
@@ -641,6 +595,7 @@ mod tests {
             &env_link(
                 "https://ops.example.test/instances/{env.database}?name={env.name}&stage={env.stage}&tags={env.tags}&host={env.host}&v={fact:version}&label={fact:label}",
             ),
+            "own",
             &env,
             &facts,
             None,
@@ -655,6 +610,7 @@ mod tests {
         // {env.url} replaces the env URL directly (trailing slash trimmed followed by the path).
         let from_env_url = render_plugin_link(
             &env_link("{env.url}/web?db={env.database}"),
+            "own",
             &env,
             &[],
             None,
@@ -672,6 +628,7 @@ mod tests {
         };
         let loopback = render_plugin_link(
             &env_link("{env.url}/web?stage={env.stage}&tags={env.tags}"),
+            "own",
             &local,
             &[],
             None,
@@ -684,6 +641,7 @@ mod tests {
         assert_eq!(
             render_plugin_link(
                 &env_link("https://ops.example.test/?v={fact:missing}"),
+                "own",
                 &env,
                 &facts,
                 None
@@ -692,30 +650,76 @@ mod tests {
             None
         );
 
+        // An empty fact is like a missing one, also when another plugin has the same key.
+        let version = env_link("https://ops.example.test/?v={fact:version}");
+        assert_eq!(
+            render_plugin_link(&version, "own", &env, &[fact("version", "")], None).unwrap(),
+            None
+        );
+        // The plugin's own fact wins, then the first other plugin by id.
+        let from = |plugin: &str, value: &str| EnvironmentFactValue {
+            plugin_id: plugin.into(),
+            ..fact("version", value)
+        };
+        for (facts, wanted) in [
+            (vec![from("b", "2"), from("a", "1"), from("own", "3")], "3"),
+            (vec![from("b", "2"), from("a", "1")], "1"),
+        ] {
+            assert_eq!(
+                render_plugin_link(&version, "own", &env, &facts, None).unwrap(),
+                Some(format!("https://ops.example.test/?v={wanted}"))
+            );
+        }
+
         // Record links only render for their model, and encode model/id.
         let rec = record_link("https://ops.example.test/{model}/{id}?m={model}&db={env.database}");
         assert_eq!(
-            render_plugin_link(&rec, &env, &[], Some(("res.partner", 42)))
+            render_plugin_link(&rec, "own", &env, &[], Some(("res.partner", 42)))
                 .unwrap()
                 .as_deref(),
             Some("https://ops.example.test/res.partner/42?m=res.partner&db=prod_db")
         );
         assert_eq!(
-            render_plugin_link(&rec, &env, &[], Some(("sale.order", 42))).unwrap(),
+            render_plugin_link(&rec, "own", &env, &[], Some(("sale.order", 42))).unwrap(),
             None
         );
-        assert_eq!(render_plugin_link(&rec, &env, &[], None).unwrap(), None);
+        assert_eq!(
+            render_plugin_link(&rec, "own", &env, &[], None).unwrap(),
+            None
+        );
 
         // Environment links can never use record placeholders.
         assert!(
             render_plugin_link(
                 &env_link("https://ops.example.test/{id}"),
+                "own",
                 &env,
                 &[],
                 Some(("res.partner", 2))
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn plain_http_is_only_for_the_environments_own_host() {
+        let env = Environment {
+            url: "http://erp.example.test:8069".into(),
+            ..sample_env()
+        };
+        let render = |url: &str| render_plugin_link(&env_link(url), "own", &env, &[], None);
+        assert_eq!(
+            render("{env.url}/web").unwrap().as_deref(),
+            Some("http://erp.example.test:8069/web")
+        );
+        for bad in [
+            "{env.url}.evil.test/web",
+            "{env.url}@evil.test/web",
+            "http://{env.host}/web",
+            "http://evil.test/?back={env.url}",
+        ] {
+            assert!(render(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -774,7 +778,7 @@ mod tests {
 
         // Restoring the earlier revision carries its links back.
         let restored = core
-            .restore_plugin_revision(&plugin.id, &plugin.updated_at.to_rfc3339(), "user")
+            .restore_plugin_revision(&plugin.id, &plugin.updated_at.to_rfc3339(), None)
             .await
             .unwrap();
         assert_eq!(restored.links[0].url, "https://ops.example.test/v1");

@@ -782,7 +782,6 @@
     "bulk": {
       "addTag": "Add tag",
       "applyProxy": "Apply proxy",
-      "applying": "Updating {{count}} environments…",
       "credentialsHint": "Leave a field blank to keep each environment's current value.",
       "credentialsWarning_one": "There is {{count}} pending approval in the selected environments. Updating credentials revokes it and reauthenticates with Odoo.",
       "credentialsWarning_other": "There are {{count}} pending approvals in the selected environments. Updating credentials revokes them and reauthenticates with Odoo.",
@@ -793,13 +792,21 @@
       "partial": "Updated {{updated}} environments; {{failed}} failed ({{error}}).",
       "removeTag": "Remove tag {{tag}} from selected",
       "removeTagHint": "Remove from selected:",
-      "selectedCount": "{{count}} environments selected",
       "selectedCount_one": "{{count}} environment selected",
       "selectedCount_other": "{{count}} environments selected",
       "title": "Bulk actions",
       "updateCredentials": "Update credentials",
       "updatedMany": "Updated {{count}} environments",
-      "updatedOne": "Updated 1 environment"
+      "updatedOne": "Updated 1 environment",
+      "applying_one": "Updating {{count}} environment…",
+      "applying_other": "Updating {{count}} environments…",
+      "applyAuth": "Change authentication",
+      "authKeysLost_one": "{{count}} environment has a saved key: linking the flow deletes it, and you have to sign in with the flow before using it again.",
+      "authKeysLost_other": "{{count}} environments have a saved key: linking the flow deletes them, and you have to sign in with the flow before using them again.",
+      "skippedLinked_one": "{{count}} environment linked to a sign-in flow was skipped.",
+      "skippedLinked_other": "{{count}} environments linked to a sign-in flow were skipped.",
+      "linkedHint_one": "{{count}} selected environment gets its credential from a sign-in flow and will not change.",
+      "linkedHint_other": "{{count}} selected environments get their credentials from a sign-in flow and will not change."
     },
     "listActions": "List actions",
     "selectMultiple": "Select multiple",
@@ -820,13 +827,14 @@
       "cancelling": "Cancelling…",
       "summary": "{{succeeded}} succeeded · {{failed}} failed · {{skipped}} skipped",
       "cancelledNotice": "Batch sign-in was cancelled before finishing.",
-      "bulkHint": "Sign in sequentially to {{count}} selected environments using their linked credential flows.",
       "statuses": {
         "succeeded": "Signed in",
         "failed": "Failed",
         "skipped": "Skipped",
         "cancelled": "Cancelled"
-      }
+      },
+      "bulkHint_one": "Sign in to {{count}} selected environment using its linked credential flow.",
+      "bulkHint_other": "Sign in one by one to {{count}} selected environments using their linked credential flows."
     },
     "metadata": {
       "title": "Metadata",
@@ -836,20 +844,53 @@
       "title": "Sync from {{plugin}} · {{source}}",
       "syncMenu": "Sync: {{plugin}} · {{source}}",
       "readOnlyNote": "New environments are imported read-only and never carry secrets. Select the changes you want to apply.",
-      "upToDate": "Already up to date ({{count}} unchanged).",
       "added": "New ({{count}})",
       "changed": "Changed ({{count}})",
       "removed": "Missing from source ({{count}})",
-      "unchanged": "{{count}} unchanged environments.",
       "newBadge": "New",
       "changedBadge": "Updated",
       "removedBadge": "Remove",
       "apply": "Apply selected ({{count}})",
-      "appliedNotice": "Synced environments: {{created}} created, {{updated}} updated, {{removed}} removed."
+      "appliedNotice": "Synced environments: {{created}} created, {{updated}} updated, {{removed}} removed.",
+      "fields": {
+        "name": "Name",
+        "url": "Address",
+        "database": "Database",
+        "login": "User",
+        "project": "Project",
+        "stage": "Stage",
+        "tags": "Tags",
+        "headers": "Headers",
+        "credentialProvider": "Sign-in flow",
+        "source": "Syncs from"
+      },
+      "emptyValue": "(empty)",
+      "becomes": "becomes",
+      "retargetBadge": "New target",
+      "retargetWarning": "It would point at another server, database or user. Applying it deletes the saved key, sensitive headers and the rules of this environment, and returns it to read-only.",
+      "nameConflicts": "Another environment, or another row of this sync, already has this name: {{names}}. Rename one of the two before applying it.",
+      "skipped_one": "{{count}} row was left out:",
+      "skipped_other": "{{count}} rows were left out:",
+      "confirmTitle": "Apply these changes?",
+      "confirmRetarget_one": "{{names}} will point at another target: its saved key, sensitive headers and own rules are deleted, and it returns to read-only.",
+      "confirmRetarget_other": "{{count}} environments will point at another target ({{names}}): their saved keys, sensitive headers and own rules are deleted, and they return to read-only.",
+      "confirmRemove_one": "{{names}} will be deleted from Odx with its saved key. This cannot be undone.",
+      "confirmRemove_other": "{{count}} environments will be deleted from Odx with their saved keys ({{names}}). This cannot be undone.",
+      "upToDate_one": "Already up to date ({{count}} environment unchanged).",
+      "upToDate_other": "Already up to date ({{count}} environments unchanged).",
+      "unchanged_one": "{{count}} environment unchanged.",
+      "unchanged_other": "{{count}} environments unchanged.",
+      "busy": "Finish or close the environment sync that is open before starting another.",
+      "needsRemoval": "{{name}} still exists and has this name. Select it under “Missing from source” to remove it, or leave this row out."
     },
     "externalLinks": {
       "title": "External links"
-    }
+    },
+    "signInContinue": "Continue in the browser window that opened.",
+    "signInRunning": "Signing in…",
+    "searchTagsAndFacts": "Search tags and metadata",
+    "moreFacts_one": "{{count}} more value: search to find it.",
+    "moreFacts_other": "{{count}} more values: search to find them."
   },
   "headerInput": {
     "suggestionsFor": "Suggestions for {{field}}",
@@ -1254,6 +1295,7 @@
       "environmentDurationOutOfRange": "The duration is outside the supported range.",
       "environmentDurationPositive": "The duration must be greater than zero.",
       "environmentNameExists": "An environment with this name already exists.",
+      "environmentSourceNameExists": "{{name}}: another environment already uses this name.",
       "environmentNameRequired": "Enter an environment name.",
       "environmentRequiredFields": "Enter the environment name, database, login, and secret.",
       "environmentTemporaryDeadlineRequired": "Temporary write access requires a future deadline.",
@@ -1297,6 +1339,7 @@
       "ruleRelationalDeleteNotAllowed": "Relational delete commands require individual approval.",
       "ruleShapeInvalid": "Method rules cannot include fields or values; field rules need a field list; value rules need an object.",
       "ruleUnlinkNotAllowed": "Unlink always requires individual approval and cannot use rules.",
+      "rulePackUnreadable": "An active rule pack cannot be read, so nothing was sent. Turn the pack off in Rules, or fix its plugin.",
       "ruleRegexInvalid": "Enter a valid regular expression (maximum 256 characters).",
       "ruleNameInvalid": "Rule names must be at most 120 characters.",
       "ruleOperationsInvalid": "Select one or more valid operations for a block rule.",
@@ -1361,6 +1404,7 @@
       "clientNotFound": "The client could not be found.",
       "environmentNotFound": "The environment could not be found or is unavailable.",
       "denied": "The operation was denied by the environment policy.",
+      "ruleDenied": "Blocked by the rule {{rule}}.",
       "approvalUnavailable": "The approval is no longer available.",
       "uncertainResult": "The write result is uncertain. Odoo may have applied it; it was not retried. Check the state before trying again.",
       "persistence": "Odx could not save or audit this operation.",
@@ -1384,7 +1428,10 @@
       "credentialFlowCancelled": "Sign-in was cancelled.",
       "credentialFlowInProgress": "A sign-in flow is already open for this environment.",
       "batchSignInInProgress": "A batch sign-in is already running.",
-      "credentialBrowserUnavailable": "Browser sign-in requires the Odx desktop window."
+      "credentialBrowserUnavailable": "Browser sign-in requires the Odx desktop window.",
+      "credentialHttpStatus": "Step {{step}} of the sign-in failed: {{host}} answered with HTTP status {{status}}.",
+      "credentialEnvironmentChanged": "The environment or its sign-in plugin changed during the sign-in, so the credential was not saved. Sign in again.",
+      "credentialBrowserProxyUnsupported": "The sign-in window cannot use this environment's proxy. It needs an HTTP or SOCKS5H proxy without a username and password."
     }
   },
   "health": {
@@ -1582,7 +1629,15 @@
     "globalEmpty": "No global rules yet.",
     "packsTitle": "Plugin rule packs",
     "fromPlugin": "from plugin {{name}}",
-    "packGlobalActive": "Active globally"
+    "packGlobalActive": "Active globally",
+    "packBlocks_one": "{{count}} blocks",
+    "packBlocks_other": "{{count}} block",
+    "packApproves_one": "{{count}} approves writes without asking",
+    "packApproves_other": "{{count}} approve writes without asking",
+    "packConfirmTitle": "Turn on {{name}}?",
+    "packConfirmEnvironment": "This pack approves writes: in {{environment}}, calls that match its approval rules are sent without asking you.",
+    "packConfirmGlobal": "This pack approves writes: in every environment, calls that match its approval rules are sent without asking you.",
+    "packConfirm": "Turn on pack"
   },
   "stage": {
     "label": "Environment stage",
@@ -2054,7 +2109,7 @@
     "enableTitle": "Turn on {{name}}?",
     "enableDescription": "Saved by {{author}}. Its code runs only after you turn it on, and only with these permissions:",
     "sandbox": "It runs isolated from Odx and without network. Any change to its code or permissions turns it off again.",
-    "noPermissions": "No permissions: it only shows content, copies text and opens links you confirm.",
+    "noPermissions": "No permissions: it cannot read Odoo or call other services. If it has a page, it only shows content, copies text and asks you before opening an address.",
     "models": "Models",
     "copied": "The plugin copied text to the clipboard",
     "permission": {
@@ -2140,6 +2195,28 @@
     "profileCleared": "Cleared the saved browser profile for {{flow}}.",
     "profileEmpty": "No saved browser profile was stored for {{flow}}.",
     "persistentProfileWarning": "A flow uses a persistent browser profile: session cookies stay in a dedicated per-flow directory between sign-ins (less isolation in exchange for less friction). You can clear it anytime in Settings > Plugins.",
-    "links": "External links"
+    "links": "External links (open in your browser as soon as you click them)",
+    "environmentServer": "the environment’s own server",
+    "browserHosts": "Sign-in window opens and watches",
+    "httpHosts": "Odx calls",
+    "contextSet": "sets",
+    "contextAltersOdoo": "may change what Odoo does",
+    "contextUnset": "removes",
+    "notImported": "Plugin {{name}} was not imported.",
+    "scope": {
+      "plugin": "{{plugin}} was left out: it is limited to {{names}}, which you do not have here.",
+      "resource": "{{plugin}}: the resource “{{item}}” was left out; it is limited to {{names}}, which you do not have here.",
+      "prompt": "{{plugin}}: the prompt “{{item}}” was left out; it is limited to {{names}}, which you do not have here.",
+      "contextRule": "{{plugin}}: the context rule “{{item}}” was left out; it is limited to {{names}}, which you do not have here.",
+      "unscopedRules": "{{plugin}}: this file comes from an older version and does not say which environments its context rules were limited to. They will apply to all of them: check it before turning it on.",
+      "hint": "Create those environments with the same names and import the file again to bring in what is missing."
+    },
+    "next": {
+      "title": "{{name}} is on. Next:",
+      "flows": "Sign-in: edit an environment’s connection and choose this plugin’s flow under Authentication.",
+      "packs": "Rule packs: turn them on in Settings > Security, or in an environment’s Rules tab.",
+      "sources": "Environments: open Environments > List actions and sync from this plugin."
+    },
+    "linkUnresolved": "{{label}} has no address for this record: some data it needs is missing in this environment."
   }
 }

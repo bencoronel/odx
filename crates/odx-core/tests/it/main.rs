@@ -24,6 +24,7 @@ mod links;
 mod mcp_context;
 mod parity;
 mod perf;
+mod plugin_policy;
 mod protocols;
 mod proxy;
 mod queries;

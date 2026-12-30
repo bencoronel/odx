@@ -308,9 +308,7 @@ async fn plugin_health_checks_enforce_policy_cache_interval_separate_level_and_e
     )
     .await
     .unwrap();
-    // Disable & re-enable plugin to clear check cache and force re-evaluation under the new block rule.
-    core.set_plugin_enabled(&plugin.id, false).await.unwrap();
-    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    // Saving the block rule clears the environment's health check cache immediately.
     let blocked_report = core.check_environment(&env.id).await.unwrap();
     assert_eq!(
         blocked_report.status, "ok",
@@ -360,7 +358,8 @@ async fn declarative_only_health_check_plugin_runs_without_page_or_html() {
                     "label": "Partner count",
                     "kind": "search_count",
                     "model": "res.partner",
-                    "domain": []
+                    "domain": [],
+                    "warn_above": 100
                 }]
             }))
             .unwrap(),

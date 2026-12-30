@@ -20,7 +20,8 @@ vi.mock("./ipc", async () => (await import("./test/terminal")).terminalIpc());
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
 
 const plugin = (id: string, table_views: Plugin["table_views"], overrides: Partial<Plugin> = {}): Plugin => ({
-  id, name: id, description: "", icon: "table", html: "<p>view</p>", permissions: [], models: [],
+  id, name: id, description: "", icon: "table", html: "<p>view</p>",
+  permissions: ["odoo:read"], models: (table_views ?? []).map((view) => view.model),
   placements: ["table_view"], table_views, actions: [], hosts: [], enabled: true, code_updates: false,
   author: "user", updated_at: "2026-01-01T00:00:00Z", ...overrides,
 });
@@ -53,6 +54,8 @@ it("matches only enabled table_view plugins for the model and environment scope"
     plugin("c", [{ model: "sale.order", label: "Orders" }]),
     plugin("d", [{ model: "res.partner", label: "Off" }], { enabled: false }),
     plugin("e", [{ model: "res.partner", label: "Page" }], { placements: ["page"] }),
+    plugin("f", [{ model: "res.partner", label: "No perm" }], { permissions: [], models: [] }),
+    plugin("g", [{ model: "res.partner", label: "Other model perm" }], { models: ["sale.order"] }),
   ];
   expect(matchingTableViews(plugins, "res.partner", "A").map(({ view }) => view.label)).toEqual(["Partners"]);
   expect(matchingTableViews(plugins, "res.partner", "B").map(({ view }) => view.label)).toEqual(["Partners", "B only"]);

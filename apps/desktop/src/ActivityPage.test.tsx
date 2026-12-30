@@ -182,6 +182,21 @@ it("localizes a structured activity error live while retaining its redacted deta
   expect(screen.getByText("Odoo devolvió un error.")).toBeTruthy();
 });
 
+it("names the rule, pack and plugin behind a denied event and the context rules that applied", async () => {
+  const denied = {
+    ...event("res.partner", true), outcome: "denied",
+    details: { error_code: "app.rule_denied", error_params: { rule: "Keep · Safety · Guard" }, context_rules: ["Language/spanish"],
+      policy_rules: [{ rule_id: "plugin:p:safety:global:0", rule_revision: 1764700000000000, name: "Keep", pack: "Safety", plugin: "Guard" }] },
+  } as unknown as Fixture;
+  vi.spyOn(ipc, "activity").mockResolvedValue({ events: [denied], next_cursor: null });
+  vi.spyOn(ipc, "rules").mockResolvedValue([]);
+  detailsOf(denied);
+  render(<ActivityPage envs={[]} refreshKey={0} />);
+  expect(await screen.findByText("Rules: Keep · Safety · Guard")).toBeTruthy();
+  expect(screen.getByText("Blocked by the rule Keep · Safety · Guard.")).toBeTruthy();
+  expect(screen.getByText("Context rules: Language/spanish")).toBeTruthy();
+});
+
 it("keeps loaded pages when the app refreshes and stops offering more past the row cap", async () => {
   const page = (from: number, count: number) => ({ events: Array.from({ length: count }, (_, i) => event(`m${from + i}`)), next_cursor: { at: from + count, key: `k${from + count}` } });
   const calls = vi.spyOn(ipc, "activity").mockImplementation(async (cursor) => cursor ? page(cursor.at, 500) : page(0, 500));

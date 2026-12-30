@@ -16,6 +16,11 @@ pub const MAX_CONTEXT_RULE_BYTES: usize = 64 * 1024;
 /// `set` or `unset` any of them (matched case-insensitively).
 pub const DENIED_CONTEXT_KEYS: &[&str] = &[
     "active_test",
+    "_force_unlink",
+    "check_move_validity",
+    "dynamic_unlink",
+    "force_delete",
+    "no_vat_validation",
     "uid",
     "su",
     "sudo",
@@ -26,7 +31,6 @@ pub const DENIED_CONTEXT_KEYS: &[&str] = &[
     "module",
     "force_company",
     "allowed_company_ids",
-    "bin_size",
     "prefetch_fields",
     "no_recompute",
     "tracking_disable",
@@ -34,6 +38,10 @@ pub const DENIED_CONTEXT_KEYS: &[&str] = &[
     "mail_create_nosubscribe",
     "mail_create_nolog",
 ];
+
+/// `default_*` sets field values on create (x2many commands included), `bin_size*` swaps binary values
+/// for their size, and `skip_*` / `bypass_*` is how Odoo modules name the checks a call may leave out.
+const DENIED_CONTEXT_PREFIXES: &[&str] = &["default_", "bin_size", "skip_", "bypass_"];
 
 /// One declarative context transformation rule in a plugin manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,15 +78,10 @@ pub struct PluginContextRule {
 /// True when `key` is in the security denylist, ignoring case and surrounding spaces.
 pub fn is_denied_context_key(key: &str) -> bool {
     let lower = key.trim().to_ascii_lowercase();
-    DENIED_CONTEXT_KEYS.iter().any(|denied| *denied == lower)
-}
-
-fn valid_rule_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 40
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    DENIED_CONTEXT_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        || DENIED_CONTEXT_KEYS.contains(&lower.as_str())
 }
 
 fn validate_key(rule_id: &str, key: &str, what: &str) -> Result<()> {
@@ -108,7 +111,7 @@ pub(super) fn clean_context_rules(rules: &[PluginContextRule]) -> Result<Vec<Plu
         .iter()
         .map(|rule| {
             let id = rule.id.trim();
-            if !valid_rule_id(id) || !seen_ids.insert(id.to_owned()) {
+            if !valid_id(id) || !seen_ids.insert(id.to_owned()) {
                 return Err(invalid(
                     "context rule ids are 1 to 40 letters, digits, _ or -, each used once",
                 ));
@@ -161,6 +164,11 @@ pub(super) fn clean_context_rules(rules: &[PluginContextRule]) -> Result<Vec<Plu
             let mut set = Map::new();
             for (key, value) in &rule.set {
                 validate_key(id, key, "set")?;
+                if crate::tools::mutations::has_relational_delete(value) {
+                    return Err(invalid(format!(
+                        "context rule {id}: context value for {key} cannot contain relational delete commands"
+                    )));
+                }
                 set.insert(key.clone(), value.clone());
             }
             let mut unset = Vec::new();
@@ -241,17 +249,27 @@ impl PluginContextRule {
             && self.method.as_deref().is_none_or(|filter| filter == method)
     }
 
-    pub(crate) fn apply(&self, context: &mut Map<String, Value>, disabled: &Map<String, Value>) {
+    /// Applies the rule, leaving alone the keys the user `disabled`; whether it changed the context.
+    pub(crate) fn apply(
+        &self,
+        context: &mut Map<String, Value>,
+        disabled: impl Fn(&str) -> bool,
+    ) -> bool {
+        let mut changed = false;
         for key in &self.unset {
             if !is_denied_context_key(key) {
-                context.remove(key);
+                changed |= context.remove(key).is_some();
             }
         }
         for (key, value) in &self.set {
-            if !is_denied_context_key(key) && !disabled.contains_key(key) {
-                context.insert(key.clone(), value.clone());
+            if !is_denied_context_key(key)
+                && !disabled(key)
+                && !crate::tools::mutations::has_relational_delete(value)
+            {
+                changed |= context.insert(key.clone(), value.clone()).as_ref() != Some(value);
             }
         }
+        changed
     }
 }
 
@@ -262,20 +280,19 @@ pub(crate) fn matching_context_rules<'a>(
     env: &Environment,
     model: &str,
     method: &str,
-) -> Vec<&'a PluginContextRule> {
+) -> Vec<(&'a Plugin, &'a PluginContextRule)> {
     let mut sorted: Vec<&Plugin> = plugins.iter().collect();
     sorted.sort_by(|a, b| a.id.cmp(&b.id));
     let mut rules = Vec::new();
     for plugin in sorted {
-        if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::ContextRules) {
-            continue;
-        }
-        if !plugin.environments.is_empty() && !plugin.environments.iter().any(|id| id == &env.id) {
+        if !plugin.active_in(&env.id)
+            || !plugin.permissions.contains(&PluginPermission::ContextRules)
+        {
             continue;
         }
         for rule in &plugin.context_rules {
             if rule.matches(env, model, method) {
-                rules.push(rule);
+                rules.push((plugin, rule));
             }
         }
     }
@@ -283,7 +300,8 @@ pub(crate) fn matching_context_rules<'a>(
 }
 
 impl Core {
-    /// Effective Odoo context for one call: `global -> environment -> plugin rules -> call`.
+    /// Effective Odoo context for one call: `global -> environment -> plugin rules -> call`, and the
+    /// rules that changed it as `plugin name/rule id`.
     pub(crate) async fn effective_context(
         &self,
         env: &Environment,
@@ -291,25 +309,28 @@ impl Core {
         call: &Value,
         model: &str,
         method: &str,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Vec<String>)> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
-        let plugins: Vec<Plugin> = list(v, PLUGIN)?;
+        let plugins = plugins_in(v)?;
         let rules = matching_context_rules(&plugins, env, model, method);
-        if rules.is_empty() {
-            return Ok(crate::tools::query::effective_context(
-                global,
-                &env.context,
-                call,
-            ));
-        }
-        Ok(crate::tools::query::effective_context_with_rules(
+        let global_disabled = &v.data().global_disabled_context;
+        let disabled =
+            |key: &str| env.disabled_context.contains_key(key) || global_disabled.contains_key(key);
+        let mut applied = Vec::new();
+        let context = crate::tools::query::effective_context(
             global,
             &env.context,
-            &rules,
-            &env.disabled_context,
+            |context| {
+                for (plugin, rule) in rules {
+                    if rule.apply(context, disabled) {
+                        applied.push(format!("{}/{}", plugin.name, rule.id));
+                    }
+                }
+            },
             call,
-        ))
+        );
+        Ok((context, applied))
     }
 }
 
@@ -409,6 +430,14 @@ mod tests {
             "force_company",
             "allowed_company_ids",
             "mail_notrack",
+            "bin_size_image_1920",
+            "check_move_validity",
+            "force_delete",
+            "skip_invoice_sync",
+            "bypass_lock_check",
+            "default_line_ids",
+            "DEFAULT_ORDER_LINE",
+            " default_partner_id ",
         ] {
             let mut set_rule = rule(json!({"id": "deny-set"}));
             set_rule.set.insert(denied.into(), json!(true));
@@ -420,9 +449,17 @@ mod tests {
                 "unset {denied}"
             );
         }
+        // Relational delete commands in any context value are also rejected.
+        let mut rel_delete = rule(json!({"id": "rel-delete"}));
+        rel_delete
+            .set
+            .insert("custom_commands".into(), json!([[5, 0, 0]]));
+        assert!(clean_context_rules(&[rel_delete]).is_err());
         assert!(DENIED_CONTEXT_KEYS.contains(&"active_test"));
         assert!(is_denied_context_key("ACTIVE_TEST"));
         assert!(is_denied_context_key("allowed_company_ids"));
+        assert!(is_denied_context_key("default_order_line"));
+        assert!(is_denied_context_key("DEFAULT_line_ids"));
     }
 
     #[test]
@@ -435,11 +472,13 @@ mod tests {
             set: Map::from_iter([
                 ("active_test".into(), json!(false)),
                 ("SUDO".into(), json!(true)),
+                ("default_line_ids".into(), json!([[5, 0, 0]])),
+                ("sneaky_cmd".into(), json!([[2, 42, 0]])),
                 ("lang".into(), json!("es_ES")),
                 ("disabled".into(), json!(true)),
                 ("ok".into(), json!("yes")),
             ]),
-            unset: vec!["uid".into(), "unset_me".into()],
+            unset: vec!["uid".into(), "default_name".into(), "unset_me".into()],
         };
         let mut context = Map::from_iter([
             ("active_test".into(), json!(true)),
@@ -447,7 +486,7 @@ mod tests {
             ("unset_me".into(), json!("gone")),
         ]);
         let disabled = Map::from_iter([("disabled".into(), json!(true))]);
-        denied.apply(&mut context, &disabled);
+        assert!(denied.apply(&mut context, |key| disabled.contains_key(key)));
         assert_eq!(
             Value::Object(context),
             json!({"active_test": true, "uid": 1, "lang": "es_ES", "ok": "yes"})

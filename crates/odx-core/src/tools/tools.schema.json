@@ -517,7 +517,7 @@
         "dry_run": {
           "type": "boolean",
           "default": false,
-          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked), why when a rule blocks it or only its context keeps a rule from approving it (reason) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
         },
         "read_back": {
           "type": "boolean",
@@ -1907,7 +1907,7 @@
         "dry_run": {
           "type": "boolean",
           "default": false,
-          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked), why when a rule blocks it or only its context keeps a rule from approving it (reason) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
         }
       },
       "required": [
@@ -2546,7 +2546,7 @@
         "dry_run": {
           "type": "boolean",
           "default": false,
-          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
+          "description": "Send nothing: return how the call would be authorized (free, rule, approval, read_only, blocked), why when a rule blocks it or only its context keeps a rule from approving it (reason) and, for write and unlink, the records with their current values and the fields that would change. Reading them needs odoo:read."
         },
         "read_back": {
           "type": "boolean",
@@ -2620,7 +2620,7 @@
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets); mcp_context: declare static resources and prompts that MCP agents can list and read without running the plugin; context_rules: declare context_rules that add or remove default Odoo context keys for matching calls (never security keys; explicit call context always wins). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS (odx.fetch); credentials, rules, environment_sources, mcp_context, context_rules: needed to declare credential_flows, rule_packs, environment_sources, resources/prompts and context_rules. The user reviews them before turning the plugin on, and changing these or any list below (except actions) turns it off again. odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2645,7 +2645,7 @@
             ]
           },
           "uniqueItems": true,
-          "description": "Where it shows (default [\"page\"] unless the plugin is declarative-only, which keeps placements empty): approval: a panel in the detail of each pending approval of one of its models (every model when it lists none), with odx.context = {approval: {id, model, method, ids (or null), args, kwargs, client}, environment: {id, name}}, e.g. to check a write's impact before approving; status: runs hidden while Odx is unlocked, with odx.context = {background: true}, to keep an item in the status bar (odx.status) and its badge current, e.g. by polling an API; page: its own page in the sidebar and Ctrl+K; environment: a button on each environment's detail that opens its page with odx.context.environment = {id, name}; environment_tab: a tab of its own on each environment's detail, with the same context; widget: Artifact dashboard widgets can name it with spec.plugin and run its html instead of their own (the widget's datasets, allowed_models and onData({datasets, environments}) apply there, not the plugin's permissions); table_view: a toggle under Terminal tables of the models in table_views, rendering its html in place of the default table with odx.context = {surface: \"table_view\", environment (id), model, rows, columns, ids} (the already-redacted rows shown by the Terminal); requires non-empty table_views and html."
+          "description": "Where it shows (default [\"page\"] unless the plugin is declarative-only, which keeps placements empty): approval: a panel in the detail of each pending approval of one of its models (every model when it lists none), with odx.context = {approval: {id, model, method, ids (or null), args, kwargs, client}, environment: {id, name}}, e.g. to check a write's impact before approving; status: runs hidden while Odx is unlocked, with odx.context = {background: true}, to keep an item in the status bar (odx.status) and its badge current, e.g. by polling an API; page: its own page in the sidebar and Ctrl+K; environment: a button on each environment's detail that opens its page with odx.context.environment = {id, name}; environment_tab: a tab of its own on each environment's detail, with the same context; widget: Artifact dashboard widgets can name it with spec.plugin and run its html instead of their own (the widget's datasets, allowed_models and onData({datasets, environments}) apply there, not the plugin's permissions); table_view: a toggle under Terminal tables of the models in table_views, rendering its html in place of the default table with odx.context = {surface: \"table_view\", environment (id), model, rows, columns, ids} (rows already redacted); needs odoo:read, table_views and html."
         },
         "actions": {
           "type": "array",
@@ -2667,10 +2667,7 @@
                 "minLength": 1
               }
             },
-            "required": [
-              "id",
-              "label"
-            ],
+            "required": ["id", "label"],
             "additionalProperties": false
           },
           "description": "Entry points. With model: a button under tables of that model (Terminal tables, dashboard table widgets and table windows); it opens the plugin page with odx.context = {action: id, environment: {id, name}, model, ids} (the selected rows' ids, or all shown). Without model: a Ctrl+K command opening the page with odx.context = {action: id}."
@@ -2691,13 +2688,10 @@
                 "maxLength": 80
               }
             },
-            "required": [
-              "model",
-              "label"
-            ],
+            "required": ["model", "label"],
             "additionalProperties": false
           },
-          "description": "With placement table_view: Terminal table views for these models (each model once, with a 1 to 80 character label shown on the toggle). The normal Terminal table stays the default; toggling a view renders the plugin in the artifact sandbox with odx.context = {surface: \"table_view\", environment, model, rows (already redacted), columns, ids}. Changing them turns the plugin off."
+          "description": "With placement table_view: a toggle with this label under Terminal tables of the model (each model once, also in models)."
         },
         "hosts": {
           "type": "array",
@@ -2706,7 +2700,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "With net or credentials: the hosts odx.fetch or credential_flows may reach, as api.example.com, *.example.com or api.example.com:8443 (no scheme or path; without a port only 443). Changing them turns the plugin off."
+          "description": "Hosts that odx.fetch (net), credential_flows and HTTP environment_sources may reach, as api.example.com, *.example.com or api.example.com:8443 (no scheme or path; without a port only 443)."
         },
         "credential_flows": {
           "type": "array",
@@ -2729,17 +2723,16 @@
                 "maxItems": 6,
                 "items": {
                   "type": "object"
-                }
+                },
+                "description": "Run in order; the last capture is applied. Browser: {kind: \"browser\", url: \"{env.url}/login\", match_url: \"https://app.example.com/cb*\", capture: {from: \"query\"|\"fragment\"|\"cookie\", name: \"code\"}, save_as: \"code\"} (also finish_url, cancel_navigation, expires_in_param). HTTP, to its hosts: {kind: \"http\", method: \"POST\", url: \"https://api.example.com/token\", headers: {}, body: \"code={{capture:code}}&key={{secret:NAME}}\", capture: {from: \"json\", pointer: \"/session_token\"}} (or {from: \"header\", name}; also save_as, expires_in_pointer)."
               },
               "apply": {
-                "type": "object"
+                "type": "object",
+                "description": "{target: \"secret\"} or {target: \"header\", name: \"Authorization\", template: \"Bearer {{value}}\"}."
               },
               "browser_profile": {
-                "enum": [
-                  "ephemeral",
-                  "persistent"
-                ],
-                "description": "Browser isolation mode for browser steps: ephemeral (default, no cookies or storage kept) or persistent (dedicated per-plugin, per-flow profile directory so the provider can remember the session)."
+                "enum": ["ephemeral", "persistent"],
+                "description": "ephemeral (default) keeps nothing; persistent keeps the sign-in session."
               },
               "expires_in": {
                 "type": "integer",
@@ -2752,15 +2745,10 @@
                 "maximum": 600
               }
             },
-            "required": [
-              "id",
-              "label",
-              "steps",
-              "apply"
-            ],
+            "required": ["id", "label", "steps", "apply"],
             "additionalProperties": false
           },
-          "description": "With credentials: declarative browser/http flows that Odx executes to obtain or renew an environment credential; the plugin page never receives the captured value. Changing them turns the plugin off."
+          "description": "Browser or HTTP sign-ins Odx runs to obtain or renew an environment's credential; the page never receives the value."
         },
         "environments": {
           "type": "array",
@@ -2769,7 +2757,7 @@
             "minLength": 1
           },
           "uniqueItems": true,
-          "description": "Environment names or ids it may use (reads, writes, odx.environments); empty or absent: all. Changing them turns the plugin off. plugin_run and plugin_logs then need a client allowed on just these."
+          "description": "Environment names or ids it may use; empty or absent: all. plugin_run and plugin_logs then need a client allowed on just these."
         },
         "tools": {
           "type": "array",
@@ -2787,28 +2775,40 @@
                 "description": "What it does and what input it takes; agents read it in plugins."
               }
             },
-            "required": [
-              "name"
-            ],
+            "required": ["name"],
             "additionalProperties": false
           },
-          "description": "What the plugin does without its page, run hidden: each is a Terminal command (typing 'name rest of line' gives input {args: 'rest of line', environment: {id, name}} and prints the answer: text, a list of objects as a table, or JSON) and, through plugin_run, a tool for MCP agents (input as the agent sends it). The html answers with window.odx.onTool(function (name, input) { return value or a Promise }). Changing them turns the plugin off."
+          "description": "What the plugin does without its page, run hidden: each is a Terminal command (typing 'name rest of line' gives input {args: 'rest of line', environment: {id, name}} and prints the answer: text, a list of objects as a table, or JSON) and, through plugin_run, a tool for MCP agents (input as the agent sends it). The html answers with window.odx.onTool(function (name, input) { return value or a Promise })."
         },
         "rule_packs": {
           "type": "array",
           "maxItems": 10,
-          "description": "With rules permission: named bundles of policy rules (block or approve) that the user may activate globally or per environment. Changing them turns the plugin off.",
+          "description": "Policy rules the user may turn on globally or per environment. While a pack is on, only the user can change or delete the plugin (an agent may still rename it). Up to 64 KiB of JSON.",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
-              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-              "description": { "type": "string", "maxLength": 300 },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 300
+              },
               "rules": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 50,
-                "items": { "type": "object" }
+                "items": {
+                  "type": "object"
+                },
+                "description": "{action: \"block\", name: \"Hide salaries\", model_selector: {kind: \"exact\", value: \"hr.contract\"}, operations: [\"read\"], method: \"all\", kind: \"fields\", field_selectors: [{kind: \"regex\", pattern: \"wage\"}]}; approve: {action: \"approve\", model: \"res.partner\", method: \"write\", kind: \"fields\", fields: [\"phone\"], context: {}, max_records: 10}. kind: method, fields or values; an approve rule needs the call's exact context."
               }
             },
             "required": ["id", "name", "rules"],
@@ -2818,19 +2818,45 @@
         "health_checks": {
           "type": "array",
           "maxItems": 10,
-          "description": "Per-environment health checks (declarative search_count/read_group on plugin models with warn_above/error_above thresholds, or bridge checks reported via odx.reportHealthCheck). Changing them turns the plugin off.",
+          "description": "search_count or read_group (sum of field) on its models, with warn_above and/or error_above; or bridge: the page calls odx.reportHealthCheck({environment, check_id, status: \"ok\"|\"warn\"|\"error\", label?, detail?}).",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
-              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-              "kind": { "enum": ["search_count", "read_group", "bridge"] },
-              "model": { "type": "string" },
-              "domain": { "type": "array" },
-              "field": { "type": "string" },
-              "warn_above": { "type": "number", "minimum": 0 },
-              "error_above": { "type": "number", "minimum": 0 },
-              "interval_secs": { "type": "integer", "minimum": 30, "maximum": 86400 }
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "kind": {
+                "enum": ["search_count", "read_group", "bridge"]
+              },
+              "model": {
+                "type": "string"
+              },
+              "domain": {
+                "type": "array"
+              },
+              "field": {
+                "type": "string"
+              },
+              "warn_above": {
+                "type": "number",
+                "minimum": 0
+              },
+              "error_above": {
+                "type": "number",
+                "minimum": 0
+              },
+              "interval_secs": {
+                "type": "integer",
+                "minimum": 30,
+                "maximum": 86400
+              }
             },
             "required": ["id", "label", "kind"],
             "additionalProperties": false
@@ -2839,20 +2865,46 @@
         "environment_sources": {
           "type": "array",
           "maxItems": 10,
-          "description": "With environment_sources permission: HTTP (from declared hosts) or bridge sources proposing environment drafts for user-reviewed diff and import (never secrets; always read-only on creation). Changing them turns the plugin off.",
+          "description": "Lists of environments the user reviews and imports (no secrets; read-only when created): HTTP from its hosts, or bridge: the visible page calls odx.submitEnvironmentSource(source_id, [{external_key, name, url, database, login, project?, stage?, tags?, headers?, credential_flow_id?}]).",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
-              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
-              "kind": { "enum": ["http", "bridge"] },
-              "url": { "type": "string" },
-              "method": { "enum": ["GET", "POST"] },
-              "headers": { "type": "object" },
-              "body": { "type": "string" },
-              "list_pointer": { "type": "string" },
-              "mapping": { "type": "object" },
-              "credential_flow_id": { "type": "string" }
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "kind": {
+                "enum": ["http", "bridge"]
+              },
+              "url": {
+                "type": "string"
+              },
+              "method": {
+                "enum": ["GET", "POST"]
+              },
+              "headers": {
+                "type": "object"
+              },
+              "body": {
+                "type": "string"
+              },
+              "list_pointer": {
+                "type": "string",
+                "description": "JSON pointer to the list; empty: the root."
+              },
+              "mapping": {
+                "type": "object",
+                "description": "Field name or JSON pointer in each item: {external_key: \"id\", name: \"name\", url: \"/web/url\", database: \"db\", default_login: \"admin\"} (also login, project, stage, tags, headers, credential_flow_id)."
+              },
+              "credential_flow_id": {
+                "type": "string"
+              }
             },
             "required": ["id", "label", "kind"],
             "additionalProperties": false
@@ -2861,17 +2913,47 @@
         "resources": {
           "type": "array",
           "maxItems": 20,
-          "description": "With mcp_context permission: static text-only MCP resources served at odx://plugin/<id>/<slug> on resources/list and resources/read without running plugin code. Changing them turns the plugin off.",
+          "description": "Static texts for agents, at odx://plugin/<id>/<slug> in resources/list and resources/read.",
           "items": {
             "type": "object",
             "properties": {
-              "slug": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[A-Za-z0-9._/-]+$", "description": "Path segment after odx://plugin/<id>/: 1 to 60 letters, digits, ., _, / or -, without .. or leading/trailing /, unique within the plugin." },
-              "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Display name shown to MCP clients." },
-              "description": { "type": "string", "maxLength": 300, "description": "What the resource documents (optional)." },
-              "mime_type": { "enum": ["text/plain", "text/markdown", "application/json"], "default": "text/markdown", "description": "Plain text MIME type (default text/markdown)." },
-              "model": { "type": "string", "description": "Optional Odoo model it documents, such as res.partner; surfaced as a hint by the fields and models tools." },
-              "environments": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Optional environment ids or names within the plugin's scope; empty means every environment in the plugin scope." },
-              "content": { "type": "string", "minLength": 1, "description": "Plain text content, 1 to 65536 bytes." }
+              "slug": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[A-Za-z0-9._/-]+$",
+                "description": "Unique in the plugin, without .. or a leading or trailing /."
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "mime_type": {
+                "enum": ["text/plain", "text/markdown", "application/json"],
+                "default": "text/markdown"
+              },
+              "model": {
+                "type": "string",
+                "description": "Model it documents: fields and models point to it."
+              },
+              "environments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Within the plugin's environments; empty: all of them."
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Up to 65536 bytes."
+              }
             },
             "required": ["slug", "name", "content"],
             "additionalProperties": false
@@ -2880,30 +2962,61 @@
         "prompts": {
           "type": "array",
           "maxItems": 10,
-          "description": "With mcp_context permission: static text-only MCP prompt templates exposed as prompts/list and prompts/get ({{arg_name}} placeholders substituted on read) without running plugin code. Changing them turns the plugin off.",
+          "description": "Static prompt templates for agents, in prompts/list and prompts/get.",
           "items": {
             "type": "object",
             "properties": {
-              "name": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-z0-9_-]+$", "description": "Prompt name (1 to 60 lowercase letters, digits, _ or -), unique within the plugin." },
-              "description": { "type": "string", "maxLength": 300, "description": "What the prompt asks for (optional)." },
-              "model": { "type": "string", "description": "Optional Odoo model the prompt is about, such as sale.order." },
-              "environments": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Optional environment ids or names within the plugin's scope; empty means every environment in the plugin scope." },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "^[a-z0-9_-]+$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "model": {
+                "type": "string"
+              },
+              "environments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Within the plugin's environments; empty: all of them."
+              },
               "arguments": {
                 "type": "array",
                 "maxItems": 10,
-                "description": "Prompt arguments (up to 10).",
                 "items": {
                   "type": "object",
                   "properties": {
-                    "name": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-z0-9_-]+$", "description": "Argument placeholder name used as {{name}}." },
-                    "description": { "type": "string", "maxLength": 300, "description": "What the argument means (optional)." },
-                    "required": { "type": "boolean", "default": false, "description": "Whether prompts/get must receive it." }
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60,
+                      "pattern": "^[a-z0-9_-]+$"
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "required": {
+                      "type": "boolean",
+                      "default": false
+                    }
                   },
                   "required": ["name"],
                   "additionalProperties": false
                 }
               },
-              "template": { "type": "string", "minLength": 1, "description": "Plain text template, 1 to 32768 bytes." }
+              "template": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Up to 32768 bytes; {{argument}} is replaced."
+              }
             },
             "required": ["name", "template"],
             "additionalProperties": false
@@ -2912,18 +3025,46 @@
         "environment_facts": {
           "type": "array",
           "maxItems": 20,
-          "description": "Computed per-environment metadata: declarative server_version, exists, count or field reads (odoo:read on declared models, policed and cached for ttl_secs) or bridge facts reported via odx.reportFact({environment, key, value}). Changing them turns the plugin off.",
+          "description": "Values shown on each environment: read from Odoo (its models) and kept ttl_secs (default 3600), or bridge: the page calls odx.reportFact({environment, key, value}).",
           "items": {
             "type": "object",
             "properties": {
-              "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "description": "Stable key, unique within the plugin." },
-              "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Human label shown with the value." },
-              "ttl_secs": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "Cache lifetime in seconds (default 3600)." },
-              "kind": { "enum": ["server_version", "exists", "count", "field", "bridge"], "description": "How the fact is computed." },
-              "model": { "type": "string", "description": "Declared model for exists, count or field." },
-              "domain": { "type": "array", "description": "Declarative domain on the model." },
-              "field": { "type": "string", "description": "Single field whose scalar or many2one display value is read." },
-              "order": { "type": "string", "description": "Optional record order for field." }
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "ttl_secs": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 604800
+              },
+              "kind": {
+                "enum": [
+                  "server_version",
+                  "exists",
+                  "count",
+                  "field",
+                  "bridge"
+                ]
+              },
+              "model": {
+                "type": "string"
+              },
+              "domain": {
+                "type": "array"
+              },
+              "field": {
+                "type": "string",
+                "description": "Its value in the first record; many2one: the name."
+              },
+              "order": {
+                "type": "string"
+              }
             },
             "required": ["key", "label", "kind"],
             "additionalProperties": false
@@ -2932,16 +3073,36 @@
         "context_rules": {
           "type": "array",
           "maxItems": 20,
-          "description": "With context_rules permission: declarative pre-call context transformations. Each rule matches its environments (within the plugin's scope; empty means all), optional exact model and method, then unsets and sets Odoo context keys. Security-sensitive keys are rejected. Precedence is global -> environment -> plugin -> explicit call. Changing them turns the plugin off.",
+          "description": "Default Odoo context for matching calls (environments, model and method, each optional): unset removes keys, set adds them; the call's own context wins. Keys that change access, companies or validation are refused.",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
-              "environments": { "type": "array", "items": { "type": "string" } },
-              "model": { "type": "string" },
-              "method": { "type": "string" },
-              "set": { "type": "object" },
-              "unset": { "type": "array", "items": { "type": "string" } }
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "environments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "set": {
+                "type": "object"
+              },
+              "unset": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             },
             "required": ["id"],
             "additionalProperties": false
@@ -2950,24 +3111,40 @@
         "links": {
           "type": "array",
           "maxItems": 20,
-          "description": "External links opened from environment details, Ctrl+K and Terminal tables. URL templates must start with https://, a loopback http:// URL or {env.url}, never allow secrets, and may use {env.url}, {env.host}, {env.database}, {env.name}, {env.stage}, {env.tags}, {fact:KEY} and, on model links, {model} and {id}. Changing them turns the plugin off.",
+          "description": "External links on environment details, Ctrl+K and, with model, under Terminal tables of it.",
           "items": {
             "type": "object",
             "properties": {
-              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "description": "Stable link id, unique within the plugin." },
-              "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Label shown on the button or command palette entry." },
-              "icon": { "type": "string", "maxLength": 20, "pattern": "^[a-z]*$", "description": "Optional Odx icon name (lowercase letters)." },
-              "url": { "type": "string", "minLength": 1, "maxLength": 512, "description": "URL template: https://, http://localhost/127.0.0.1/[::1], or {env.url}." },
-              "model": { "type": "string", "description": "Optional Odoo model: the link appears under Terminal tables of this model and may use {model} and {id}." }
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "icon": {
+                "type": "string",
+                "maxLength": 20,
+                "pattern": "^[a-z]*$"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "description": "Starts with https://, a loopback http:// or {env.url}; may hold {env.url}, {env.host}, {env.database}, {env.name}, {env.stage}, {env.tags}, {fact:KEY} and, with model, {model} and {id}. Never secrets."
+              },
+              "model": {
+                "type": "string"
+              }
             },
             "required": ["id", "label", "url"],
             "additionalProperties": false
           }
         }
       },
-      "required": [
-        "name"
-      ],
+      "required": ["name"],
       "additionalProperties": false
     },
     "plugin_logs": {

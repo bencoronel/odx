@@ -11,8 +11,11 @@ export function environmentTableViews(plugins: Plugin[] | undefined, environment
   if (!plugins || !environment) return [];
   return plugins.flatMap((plugin) => {
     if (!plugin.enabled || !plugin.placements.includes("table_view")) return [];
+    if (!plugin.permissions.includes("odoo:read")) return [];
     if (plugin.environments?.length && !plugin.environments.includes(environment)) return [];
-    return (plugin.table_views ?? []).map((view) => ({ plugin, view }));
+    return (plugin.table_views ?? [])
+      .filter((view) => plugin.models.includes(view.model))
+      .map((view) => ({ plugin, view }));
   });
 }
 

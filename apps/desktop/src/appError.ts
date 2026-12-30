@@ -12,6 +12,7 @@ export const codeKeys: Record<string, string> = {
   "app.client_not_found": "errors.codes.clientNotFound",
   "app.environment_not_found": "errors.codes.environmentNotFound",
   "app.denied": "errors.codes.denied",
+  "app.rule_denied": "errors.codes.ruleDenied",
   "app.approval_unavailable": "errors.codes.approvalUnavailable",
   "app.persistence": "errors.codes.persistence",
   "app.capacity": "errors.codes.capacity",
@@ -20,6 +21,7 @@ export const codeKeys: Record<string, string> = {
   "app.client_update_failed": "clients.updateError",
   "app.environment_delete_failed": "environments.deleteError",
   "app.credential_flow_cancelled": "errors.codes.credentialFlowCancelled",
+  "app.credential_environment_changed": "errors.codes.credentialEnvironmentChanged",
   "app.credential_flow_in_progress": "errors.codes.credentialFlowInProgress",
   "app.batch_sign_in_in_progress": "errors.codes.batchSignInInProgress",
   "system.operation_failed": "errors.codes.operationFailed",
@@ -27,12 +29,14 @@ export const codeKeys: Record<string, string> = {
   "system.agent_install_failed": "errors.codes.agentInstallFailed",
   "system.code_mode_failed": "errors.codes.codeModeFailed",
   "system.credential_browser_unavailable": "errors.codes.credentialBrowserUnavailable",
+  "system.credential_browser_proxy_unsupported": "errors.codes.credentialBrowserProxyUnsupported",
   "service.mcp_socket_failed": "errors.codes.mcpSocketFailed",
   "upstream.uncertain_result": "errors.codes.uncertainResult",
   "upstream.auth_rejected": "errors.codes.upstreamAuth",
   "upstream.sign_in_required": "errors.codes.signInRequired",
   "upstream.credential_capture_failed": "errors.codes.credentialCaptureFailed",
   "upstream.credential_flow_timeout": "errors.codes.credentialFlowTimeout",
+  "upstream.credential_http_status": "errors.codes.credentialHttpStatus",
   "upstream.failure": "errors.codes.upstreamFailure",
   "upstream.http_status": "errors.codes.httpStatus",
   "upstream.network": "errors.codes.network",
@@ -78,6 +82,7 @@ export const codeKeys: Record<string, string> = {
   "validation.environment.duration_out_of_range": "errors.validation.environmentDurationOutOfRange",
   "validation.environment.duration_positive": "errors.validation.environmentDurationPositive",
   "validation.environment.name_exists": "errors.validation.environmentNameExists",
+  "validation.environment.source_name_exists": "errors.validation.environmentSourceNameExists",
   "validation.environment.name_required": "errors.validation.environmentNameRequired",
   "validation.environment.required_fields": "errors.validation.environmentRequiredFields",
   "validation.environment.temporary_deadline_required": "errors.validation.environmentTemporaryDeadlineRequired",
@@ -132,6 +137,7 @@ export const codeKeys: Record<string, string> = {
   "validation.rule.model_invalid": "errors.validation.ruleModelInvalid",
   "validation.rule.name_invalid": "errors.validation.ruleNameInvalid",
   "validation.rule.not_found": "errors.validation.ruleNotFound",
+  "validation.rule.pack_unreadable": "errors.validation.rulePackUnreadable",
   "validation.rule.operations_invalid": "errors.validation.ruleOperationsInvalid",
   "validation.rule.regex_invalid": "errors.validation.ruleRegexInvalid",
   "validation.rule.read_method_not_needed": "errors.validation.ruleReadMethodNotNeeded",
@@ -200,7 +206,7 @@ export const codeKeys: Record<string, string> = {
   output_too_large: "errors.codes.responseTooLarge",
   output_storage_error: "errors.codes.persistence",
 };
-const safeParameterNames = new Set(["status", "kind", "limitMiB", "setting", "min", "max", "limit", "count", "reason"]);
+const safeParameterNames = new Set(["status", "kind", "limitMiB", "setting", "min", "max", "limit", "count", "reason", "step", "host", "rule"]);
 
 /** Parse only the structured desktop IPC contract. Arbitrary exception text is never trusted as detail. */
 export function normalizeAppError(reason: unknown): AppError {
@@ -217,6 +223,13 @@ export function normalizeAppError(reason: unknown): AppError {
     };
   }
   return { code: "unknown" };
+}
+
+/** The context a write waiting for confirmation is sent with, and the plugin rules that changed it; empty when there is none. */
+export function confirmedContext(reason: unknown): string {
+  const { code, params } = (reason ?? {}) as Partial<AppError>;
+  if (code !== "confirmation_required" || !params?.context || params.context === "{}") return "";
+  return `${params.context}${params.context_rules ? ` (${params.context_rules})` : ""}`;
 }
 
 /** Called while rendering, so react-i18next language changes re-resolve the stored code. */

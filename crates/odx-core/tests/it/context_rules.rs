@@ -550,3 +550,51 @@ async fn final_transformed_context_is_used_for_policy_writes_and_recorded_in_act
         json!({"plugin_flag": true, "lang": "es_ES"})
     );
 }
+
+#[tokio::test]
+async fn context_rules_and_effective_context_block_default_relational_deletes() {
+    let sim = support::simulator().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let env = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
+    let client = flow::client(&core).await;
+
+    // Saving a plugin with default_* or relational delete commands in context_rules is rejected.
+    let bad_default: PluginDraft = serde_json::from_value(json!({
+        "name": "Bad Default",
+        "permissions": ["context_rules"],
+        "context_rules": [{
+            "id": "wipe-lines",
+            "set": { "default_line_ids": [[5, 0, 0]] }
+        }]
+    }))
+    .unwrap();
+    assert!(core.save_plugin(bad_default).await.is_err());
+
+    // Even if relational delete commands enter effective_context (e.g. via environment context),
+    // dry_run and create refuse to send them.
+    core.set_context(
+        Some(&env.id),
+        vec![entry("default_line_ids", json!([[5, 0, 0]]), true)],
+    )
+    .await
+    .unwrap();
+    for args in [
+        json!({"env": "A", "model": "res.partner", "values": {"name": "x"}, "dry_run": true}),
+        json!({"env": "A", "model": "res.partner", "values": {"name": "x"}, "wait_approval": false}),
+    ] {
+        let err = core.run_tool(&client, "create", args).await.unwrap_err();
+        assert!(
+            err.message.contains("relational delete"),
+            "unexpected error: {}",
+            err.message
+        );
+    }
+    assert_eq!(sim.counts.writes(), 0);
+}

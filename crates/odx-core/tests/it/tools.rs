@@ -3059,7 +3059,7 @@ async fn plugins_keep_versions_scopes_and_code_updates() {
     let first = revisions[2].updated_at.to_rfc3339();
     let restored = f
         .core
-        .restore_plugin_revision(&plugin.id, &first, "user")
+        .restore_plugin_revision(&plugin.id, &first, None)
         .await
         .unwrap();
     assert_eq!(restored.html, "<p>1</p>");

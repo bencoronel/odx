@@ -5,85 +5,252 @@
 //! zero shared cookies or storage across windows or runs).
 use super::*;
 use odx_core::{
-    BrowserCapture, BrowserFlowDriver, BrowserProfile, BrowserStepOutcome, BrowserStepRequest,
+    BrowserCapture, BrowserFlowDriver, BrowserStepOutcome, BrowserStepRequest,
     browser_capture_url_allowed, capture_from_cookies, capture_from_fragment, capture_from_query,
     error::OdxError, extract_expires_in_from_url, url_matches_pattern,
 };
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::AtomicU64;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
 
-struct BrowserFlowState {
+type Done = oneshot::Sender<odx_core::error::Result<BrowserStepOutcome>>;
+
+#[derive(Default)]
+struct Progress {
     captured: Option<BrowserStepOutcome>,
     cookie_pending: bool,
     finish_matched: bool,
     last_base_url: Option<String>,
-    done: Option<oneshot::Sender<odx_core::error::Result<BrowserStepOutcome>>>,
+    done: Option<Done>,
 }
 
-impl BrowserFlowState {
-    fn maybe_complete(&mut self, has_finish_url: bool) {
-        if (!has_finish_url || self.finish_matched)
-            && self.captured.is_some()
-            && let Some(tx) = self.done.take()
-            && let Some(outcome) = self.captured.take()
+/// What one `browser` step waits for, fed with every address its window goes to.
+struct StepWatch {
+    request: BrowserStepRequest,
+    progress: Mutex<Progress>,
+}
+
+impl StepWatch {
+    fn new(request: BrowserStepRequest, done: Done) -> Self {
+        Self {
+            request,
+            progress: Mutex::new(Progress {
+                done: Some(done),
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn expires_in(&self, url: &tauri::Url) -> Option<u64> {
+        let param = self.request.expires_in_param.as_deref()?;
+        extract_expires_in_from_url(url, param)
+    }
+
+    fn is_finish(&self, url: &tauri::Url) -> bool {
+        let pattern = self.request.finish_url.as_deref();
+        pattern.is_some_and(|pattern| url_matches_pattern(url.as_str(), pattern))
+    }
+
+    /// Takes the value from `url` when it is the capture page; whether it did.
+    fn capture(&self, progress: &mut Progress, url: &tauri::Url) -> bool {
+        let request = &self.request;
+        if progress.captured.is_some()
+            || !browser_capture_url_allowed(url, &request.env_url, &request.allowed_hosts)
+            || !url_matches_pattern(url.as_str(), &request.match_url)
         {
-            let _ = tx.send(Ok(outcome));
+            return false;
+        }
+        let value = match &request.capture {
+            BrowserCapture::Query { name } => capture_from_query(url, name),
+            BrowserCapture::Fragment { name } => capture_from_fragment(url, name.as_deref()),
+            BrowserCapture::Cookie { .. } => {
+                progress.cookie_pending = true;
+                return false;
+            }
+        };
+        progress.captured = value.ok().map(|value| BrowserStepOutcome {
+            value,
+            expires_in: self.expires_in(url),
+        });
+        progress.captured.is_some()
+    }
+
+    fn complete(&self, progress: &mut Progress) {
+        if (self.request.finish_url.is_none() || progress.finish_matched)
+            && progress.captured.is_some()
+            && let Some(done) = progress.done.take()
+            && let Some(outcome) = progress.captured.take()
+        {
+            let _ = done.send(Ok(outcome));
+        }
+    }
+
+    /// Whether the window may go to `url`.
+    fn navigate(&self, url: &tauri::Url) -> bool {
+        if url.as_str() == BLANK {
+            return true;
+        }
+        if !matches!(url.scheme(), "https" | "http") {
+            return false;
+        }
+        let mut progress = self.progress.lock().unwrap();
+        let mut base = url.clone();
+        base.set_fragment(None);
+        // A change of fragment alone loads no page, so nothing else would report it.
+        let same_page =
+            url.fragment().is_some() && progress.last_base_url.as_deref() == Some(base.as_str());
+        progress.last_base_url = Some(base.into());
+
+        let cancel = self.request.cancel_navigation && self.request.finish_url.is_none();
+        let captured_now = self.capture(&mut progress, url);
+        if progress.captured.is_some() && self.is_finish(url) {
+            progress.finish_matched = true;
+        }
+        if same_page || (captured_now && cancel) {
+            self.complete(&mut progress);
+        }
+        !(captured_now && cancel)
+    }
+
+    /// `url` finished loading; the cookie to look for now, if that is what the step captures.
+    fn loaded(&self, url: &tauri::Url) -> Option<String> {
+        let mut progress = self.progress.lock().unwrap();
+        if self.is_finish(url) {
+            progress.finish_matched = true;
+        }
+        self.capture(&mut progress, url);
+        if progress.captured.is_none()
+            && progress.cookie_pending
+            && let BrowserCapture::Cookie { name } = &self.request.capture
+        {
+            return Some(name.clone());
+        }
+        self.complete(&mut progress);
+        None
+    }
+
+    fn cookies(&self, cookies: &[(String, String)], name: &str, expires_in: Option<u64>) {
+        if let Ok(value) = capture_from_cookies(cookies, name) {
+            let mut progress = self.progress.lock().unwrap();
+            progress.cookie_pending = false;
+            progress
+                .captured
+                .get_or_insert(BrowserStepOutcome { value, expires_in });
+            self.complete(&mut progress);
+        }
+    }
+
+    fn fail(&self, error: OdxError) {
+        if let Some(done) = self.progress.lock().unwrap().done.take() {
+            let _ = done.send(Err(error));
         }
     }
 }
 
-fn base_url_without_fragment(url: &tauri::Url) -> String {
-    let mut copy = url.clone();
-    copy.set_fragment(None);
-    copy.into()
+const BLANK: &str = "about:blank";
+
+fn unavailable(message: &str) -> OdxError {
+    OdxError::validation("system.credential_browser_unavailable", message)
 }
 
-fn close_cred_window(app: &AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
+/// The host first: the rest of the title is the plugin's text.
+fn window_title(url: &tauri::Url, title: &str) -> String {
+    format!("{} — {title}", url.host_str().unwrap_or_default())
+}
+
+/// The sign-in window, closed however its step ends: the core drops the step to stop it.
+struct SignInWindow(tauri::WebviewWindow);
+
+impl Drop for SignInWindow {
+    fn drop(&mut self) {
         #[cfg(target_os = "linux")]
-        terminate_web_process(&window);
-        let _ = window.destroy();
+        terminate_web_process(&self.0);
+        let _ = self.0.destroy();
     }
 }
 
-/// Guard preventing two concurrent sign-in flows for the same environment (or during an active batch).
+/// Opens the first page through `proxy`, or directly without one. A stored profile keeps its web context,
+/// and the proxy an earlier sign-in gave it, until Odx quits; wry can set a proxy but not remove it.
+// shortcut: two windows open at once on the same stored profile share the last proxy set; refuse the second if environments of one flow use different proxies.
+#[cfg(target_os = "linux")]
+fn open_first_page(
+    window: &tauri::WebviewWindow,
+    url: Zeroizing<String>,
+    proxy: Option<String>,
+    watch: Arc<StepWatch>,
+) -> tauri::Result<()> {
+    use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, WebViewExt, WebsiteDataManagerExt};
+    window.with_webview(move |webview| {
+        let view = webview.inner();
+        let Some(data) = view.website_data_manager() else {
+            return watch.fail(unavailable("could not set the proxy of the sign-in window"));
+        };
+        match proxy {
+            Some(proxy) => data.set_network_proxy_settings(
+                NetworkProxyMode::Custom,
+                Some(&mut NetworkProxySettings::new(Some(&proxy), &[])),
+            ),
+            None => data.set_network_proxy_settings(NetworkProxyMode::NoProxy, None),
+        }
+        view.load_uri(&url);
+    })
+}
+
+/// Coordinated state for single-environment and batch sign-in windows under a single mutex so
+/// concurrent acquire calls cannot both open browser windows at once.
+#[derive(Default)]
+pub(super) struct SignInState {
+    active_flows: std::collections::HashMap<String, watch::Sender<bool>>,
+    batch_cancel: Option<watch::Sender<bool>>,
+}
+
+/// Guard preventing two concurrent sign-in flows for the same environment (or during an active batch),
+/// and exposing the cancellation handle of its own.
 pub struct ActiveFlowGuard {
     desktop: Arc<Desktop>,
     env_id: String,
 }
 
 impl ActiveFlowGuard {
-    pub fn acquire(desktop: Arc<Desktop>, env_id: &str) -> Result<Self, OdxError> {
-        if desktop.batch_sign_in.lock().unwrap().is_some() {
+    pub fn acquire(
+        desktop: Arc<Desktop>,
+        env_id: &str,
+    ) -> Result<(Self, watch::Receiver<bool>), OdxError> {
+        let mut state = desktop.sign_in.lock().unwrap();
+        if state.batch_cancel.is_some() {
             return Err(OdxError::validation(
                 "app.batch_sign_in_in_progress",
                 "a batch sign-in is already in progress",
             ));
         }
-        let mut active = desktop.credential_flows.lock().unwrap();
-        if !active.insert(env_id.to_owned()) {
+        if state.active_flows.contains_key(env_id) {
             return Err(OdxError::validation(
                 "app.credential_flow_in_progress",
                 "a sign-in flow is already open for this environment",
             ));
         }
-        Ok(Self {
-            desktop: desktop.clone(),
-            env_id: env_id.to_owned(),
-        })
+        let (tx, rx) = watch::channel(false);
+        state.active_flows.insert(env_id.to_owned(), tx);
+        Ok((
+            Self {
+                desktop: desktop.clone(),
+                env_id: env_id.to_owned(),
+            },
+            rx,
+        ))
     }
 }
 
 impl Drop for ActiveFlowGuard {
     fn drop(&mut self) {
         self.desktop
-            .credential_flows
+            .sign_in
             .lock()
             .unwrap()
+            .active_flows
             .remove(&self.env_id);
     }
 }
@@ -94,24 +261,22 @@ pub struct BatchSignInGuard {
 }
 
 impl BatchSignInGuard {
-    pub fn acquire(
-        desktop: Arc<Desktop>,
-    ) -> Result<(Self, tokio::sync::watch::Receiver<bool>), OdxError> {
-        if !desktop.credential_flows.lock().unwrap().is_empty() {
+    pub fn acquire(desktop: Arc<Desktop>) -> Result<(Self, watch::Receiver<bool>), OdxError> {
+        let mut state = desktop.sign_in.lock().unwrap();
+        if !state.active_flows.is_empty() {
             return Err(OdxError::validation(
                 "app.credential_flow_in_progress",
                 "a sign-in flow is already open",
             ));
         }
-        let mut slot = desktop.batch_sign_in.lock().unwrap();
-        if slot.is_some() {
+        if state.batch_cancel.is_some() {
             return Err(OdxError::validation(
                 "app.batch_sign_in_in_progress",
                 "a batch sign-in is already in progress",
             ));
         }
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        *slot = Some(tx);
+        let (tx, rx) = watch::channel(false);
+        state.batch_cancel = Some(tx);
         Ok((
             Self {
                 desktop: desktop.clone(),
@@ -123,17 +288,26 @@ impl BatchSignInGuard {
 
 impl Drop for BatchSignInGuard {
     fn drop(&mut self) {
-        *self.desktop.batch_sign_in.lock().unwrap() = None;
+        self.desktop.sign_in.lock().unwrap().batch_cancel = None;
     }
 }
 
 pub fn cancel_batch_sign_in(desktop: &Desktop) -> bool {
-    if let Some(tx) = desktop.batch_sign_in.lock().unwrap().as_ref() {
+    if let Some(tx) = desktop.sign_in.lock().unwrap().batch_cancel.as_ref() {
         let _ = tx.send(true);
         true
     } else {
         false
     }
+}
+
+/// Stops the sign-in running for `env_id`; whether there was one.
+pub fn cancel_sign_in(desktop: &Desktop, env_id: &str) -> bool {
+    let state = desktop.sign_in.lock().unwrap();
+    state
+        .active_flows
+        .get(env_id)
+        .is_some_and(|cancel| cancel.send(true).is_ok())
 }
 
 pub struct TauriBrowserDriver {
@@ -153,284 +327,223 @@ impl BrowserFlowDriver for TauriBrowserDriver {
     ) -> Pin<Box<dyn Future<Output = odx_core::error::Result<BrowserStepOutcome>> + Send + '_>>
     {
         Box::pin(async move {
-            let start_url: tauri::Url = request
-                .url
-                .as_str()
+            let invalid = |what: &str| OdxError::Invalid(format!("invalid {what} URL"));
+            let start: tauri::Url = request.url.parse().map_err(|_| invalid("browser step"))?;
+            let mut env_origin: tauri::Url = request
+                .env_url
                 .parse()
-                .map_err(|_| OdxError::Invalid("invalid browser step URL".into()))?;
-            let env_origin_url: tauri::Url = {
-                let parsed: tauri::Url = request
-                    .env_url
-                    .parse()
-                    .map_err(|_| OdxError::Invalid("invalid environment URL".into()))?;
-                let mut origin = parsed;
-                origin.set_path("/");
-                origin.set_query(None);
-                origin.set_fragment(None);
-                origin
-            };
+                .map_err(|_| invalid("environment"))?;
+            env_origin.set_path("/");
+            env_origin.set_query(None);
+            env_origin.set_fragment(None);
 
-            let label = format!("cred-flow-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
-            let (tx, rx) = oneshot::channel();
-            let state = Arc::new(Mutex::new(BrowserFlowState {
-                captured: None,
-                cookie_pending: false,
-                finish_matched: false,
-                last_base_url: None,
-                done: Some(tx),
-            }));
-
-            let has_finish_url = request.finish_url.is_some();
-            let match_url_nav = request.match_url.clone();
-            let finish_url_nav = request.finish_url.clone();
-            let capture_nav = request.capture.clone();
-            let expires_nav = request.expires_in_param.clone();
-            let env_url_nav = request.env_url.clone();
-            let hosts_nav = request.allowed_hosts.clone();
-            let cancel_nav = request.cancel_navigation;
-            let state_nav = state.clone();
-
-            let match_url_load = request.match_url.clone();
-            let finish_url_load = request.finish_url.clone();
-            let capture_load = request.capture.clone();
-            let expires_load = request.expires_in_param.clone();
-            let env_url_load = request.env_url.clone();
-            let hosts_load = request.allowed_hosts.clone();
-            let state_load = state.clone();
-
+            let title = request.title.clone();
+            #[cfg(target_os = "linux")]
+            let first_page = BLANK.parse().map_err(|_| invalid("blank page"))?;
+            #[cfg(not(target_os = "linux"))]
+            let first_page = start.clone();
             let mut builder = tauri::WebviewWindowBuilder::new(
                 &self.app,
-                &label,
-                tauri::WebviewUrl::External(start_url),
+                format!("cred-flow-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+                tauri::WebviewUrl::External(first_page),
             )
-            .title(&request.title)
+            .title(window_title(&start, &title))
             .inner_size(900.0, 700.0)
             .min_inner_size(480.0, 420.0)
             .center()
             .visible(true)
             .focused(true);
-
-            builder = match (request.browser_profile, request.profile_dir) {
-                (BrowserProfile::Persistent, Some(dir)) => {
-                    std::fs::create_dir_all(&dir).map_err(|_| {
-                        OdxError::validation(
-                            "system.credential_browser_unavailable",
-                            "could not create persistent sign-in profile directory",
-                        )
+            #[cfg(not(target_os = "linux"))]
+            if let Some(proxy) = &request.proxy {
+                builder = builder.proxy_url(proxy.parse().map_err(|_| invalid("proxy"))?);
+            }
+            builder = match &request.profile_dir {
+                Some(dir) => {
+                    std::fs::create_dir_all(dir).map_err(|_| {
+                        unavailable("could not create persistent sign-in profile directory")
                     })?;
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::PermissionsExt;
                         let _ =
-                            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
                     }
-                    builder.incognito(false).data_directory(dir)
+                    builder.incognito(false).data_directory(dir.clone())
                 }
-                _ => builder.incognito(true),
+                None => builder.incognito(true),
             };
 
+            let (tx, rx) = oneshot::channel();
+            let watch = Arc::new(StepWatch::new(request, tx));
+            let (navigating, loading, closing) = (watch.clone(), watch.clone(), watch.clone());
             let window = builder
-                .on_navigation(move |url| {
-                    // Only allow http(s) navigations inside the isolated login window.
-                    if !matches!(url.scheme(), "https" | "http") {
-                        return false;
+                .on_navigation(move |url| navigating.navigate(url))
+                .on_page_load(move |window, payload| {
+                    let url = payload.url();
+                    if url.host_str().is_some() {
+                        let _ = window.set_title(&window_title(url, &title));
                     }
-                    let base = base_url_without_fragment(url);
-                    let mut guard = state_nav.lock().unwrap();
-                    let same_doc_hash = guard.last_base_url.as_deref() == Some(base.as_str())
-                        && url.fragment().is_some();
-                    guard.last_base_url = Some(base);
-
-                    let allowed = browser_capture_url_allowed(url, &env_url_nav, &hosts_nav);
-                    if guard.captured.is_none()
-                        && allowed
-                        && url_matches_pattern(url.as_str(), &match_url_nav)
-                    {
-                        match &capture_nav {
-                            BrowserCapture::Query { name } => {
-                                if let Ok(value) = capture_from_query(url, name) {
-                                    let expires_in = expires_nav
-                                        .as_deref()
-                                        .and_then(|p| extract_expires_in_from_url(url, p));
-                                    guard.captured = Some(BrowserStepOutcome { value, expires_in });
-                                    if cancel_nav && !has_finish_url {
-                                        guard.maybe_complete(false);
-                                        return false;
-                                    }
-                                }
-                            }
-                            BrowserCapture::Fragment { name } => {
-                                if let Ok(value) = capture_from_fragment(url, name.as_deref()) {
-                                    let expires_in = expires_nav
-                                        .as_deref()
-                                        .and_then(|p| extract_expires_in_from_url(url, p));
-                                    guard.captured = Some(BrowserStepOutcome { value, expires_in });
-                                    if (cancel_nav || same_doc_hash) && !has_finish_url {
-                                        guard.maybe_complete(false);
-                                        return !cancel_nav;
-                                    }
-                                }
-                            }
-                            BrowserCapture::Cookie { .. } => {
-                                guard.cookie_pending = true;
-                            }
-                        }
-                    }
-                    if guard.captured.is_some()
-                        && finish_url_nav
-                            .as_deref()
-                            .is_some_and(|p| url_matches_pattern(url.as_str(), p))
-                    {
-                        guard.finish_matched = true;
-                        if same_doc_hash {
-                            guard.maybe_complete(has_finish_url);
-                        }
-                    }
-                    true
-                })
-                .on_page_load(move |win, payload| {
                     if !matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                         return;
                     }
-                    let url = payload.url();
-                    let mut guard = state_load.lock().unwrap();
-                    if finish_url_load
-                        .as_deref()
-                        .is_some_and(|p| url_matches_pattern(url.as_str(), p))
-                    {
-                        guard.finish_matched = true;
-                    }
-                    let allowed = browser_capture_url_allowed(url, &env_url_load, &hosts_load);
-                    if guard.captured.is_none()
-                        && allowed
-                        && url_matches_pattern(url.as_str(), &match_url_load)
-                    {
-                        match &capture_load {
-                            BrowserCapture::Query { name } => {
-                                if let Ok(value) = capture_from_query(url, name) {
-                                    let expires_in = expires_load
-                                        .as_deref()
-                                        .and_then(|p| extract_expires_in_from_url(url, p));
-                                    guard.captured = Some(BrowserStepOutcome { value, expires_in });
-                                }
-                            }
-                            BrowserCapture::Fragment { name } => {
-                                if let Ok(value) = capture_from_fragment(url, name.as_deref()) {
-                                    let expires_in = expires_load
-                                        .as_deref()
-                                        .and_then(|p| extract_expires_in_from_url(url, p));
-                                    guard.captured = Some(BrowserStepOutcome { value, expires_in });
-                                }
-                            }
-                            BrowserCapture::Cookie { .. } => {
-                                guard.cookie_pending = true;
-                            }
-                        }
-                    }
-
-                    if guard.captured.is_none()
-                        && guard.cookie_pending
-                        && let BrowserCapture::Cookie { name } = &capture_load
-                    {
-                        let cookie_name = name.clone();
-                        let expires_in = expires_load
-                            .as_deref()
-                            .and_then(|p| extract_expires_in_from_url(url, p));
-                        let win_bg = win.clone();
-                        let origin = env_origin_url.clone();
-                        let state_bg = state_load.clone();
-                        drop(guard);
+                    if let Some(name) = loading.loaded(url) {
+                        let expires_in = loading.expires_in(url);
+                        let (watch, origin) = (loading.clone(), env_origin.clone());
                         // Read cookies off the GTK main thread so WebKitGTK's sync message loop cannot deadlock.
                         std::thread::spawn(move || {
-                            let Ok(cookies) = win_bg.cookies_for_url(origin) else {
+                            let Ok(cookies) = window.cookies_for_url(origin) else {
                                 return;
                             };
-                            let pairs: Vec<(String, String)> = cookies
+                            let cookies: Vec<_> = cookies
                                 .into_iter()
                                 .map(|c| (c.name().to_owned(), c.value().to_owned()))
                                 .collect();
-                            if let Ok(value) = capture_from_cookies(&pairs, &cookie_name) {
-                                let mut guard = state_bg.lock().unwrap();
-                                guard.cookie_pending = false;
-                                if guard.captured.is_none() {
-                                    guard.captured = Some(BrowserStepOutcome { value, expires_in });
-                                }
-                                guard.maybe_complete(has_finish_url);
-                            }
+                            watch.cookies(&cookies, &name, expires_in);
                         });
-                        return;
                     }
-
-                    guard.maybe_complete(has_finish_url);
                 })
                 .build()
-                .map_err(|_| {
-                    OdxError::validation(
-                        "system.credential_browser_unavailable",
-                        "could not open the sign-in window",
-                    )
-                })?;
-
-            let state_close = state.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::Destroyed)
-                    && let Some(tx) = state_close.lock().unwrap().done.take()
-                {
-                    let _ = tx.send(Err(OdxError::validation(
+                .map_err(|_| unavailable("could not open the sign-in window"))?;
+            let window = SignInWindow(window);
+            window.0.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    closing.fail(OdxError::validation(
                         "app.credential_flow_cancelled",
                         "sign-in window was closed",
-                    )));
+                    ));
                 }
             });
+            #[cfg(target_os = "linux")]
+            open_first_page(
+                &window.0,
+                watch.request.url.clone(),
+                watch.request.proxy.clone(),
+                watch.clone(),
+            )
+            .map_err(|_| unavailable("could not open the sign-in window"))?;
 
-            let mut session_watch = request.session_watch;
-            let expected_session = request.session;
-            let wait_lock = async {
-                loop {
-                    if *session_watch.borrow() != expected_session {
-                        return;
-                    }
-                    if session_watch.changed().await.is_err() {
-                        std::future::pending::<()>().await;
-                    }
-                }
-            };
-            let mut cancel_watch = request.cancel;
-            let wait_cancel = async {
-                match cancel_watch.as_mut() {
-                    Some(rx) => loop {
-                        if *rx.borrow() {
-                            return;
-                        }
-                        if rx.changed().await.is_err() {
-                            std::future::pending::<()>().await;
-                        }
-                    },
-                    None => std::future::pending::<()>().await,
-                }
-            };
-
-            let result = tokio::select! {
-                res = rx => match res {
-                    Ok(outcome) => outcome,
-                    Err(_) => Err(OdxError::validation(
-                        "app.credential_flow_cancelled",
-                        "sign-in was cancelled",
-                    )),
-                },
-                _ = wait_cancel => Err(OdxError::validation(
+            rx.await.unwrap_or_else(|_| {
+                Err(OdxError::validation(
                     "app.credential_flow_cancelled",
                     "sign-in was cancelled",
-                )),
-                _ = wait_lock => Err(OdxError::Locked),
-                _ = tokio::time::sleep(request.timeout) => Err(OdxError::validation(
-                    "upstream.credential_flow_timeout",
-                    "credential sign-in timed out",
-                )),
-            };
-
-            close_cred_window(&self.app, &label);
-            result
+                ))
+            })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_flow_and_batch_guards_are_mutually_exclusive() {
+        let desktop = Arc::new(Desktop::default());
+        let (flow, cancelled) = ActiveFlowGuard::acquire(desktop.clone(), "env-1").unwrap();
+        assert!(ActiveFlowGuard::acquire(desktop.clone(), "env-1").is_err());
+        assert!(BatchSignInGuard::acquire(desktop.clone()).is_err());
+        assert!(!cancel_sign_in(&desktop, "env-2"));
+        assert!(!*cancelled.borrow());
+        assert!(cancel_sign_in(&desktop, "env-1"));
+        assert!(*cancelled.borrow());
+        drop(flow);
+        assert!(!cancel_sign_in(&desktop, "env-1"));
+
+        let (batch, rx) = BatchSignInGuard::acquire(desktop.clone()).unwrap();
+        assert!(ActiveFlowGuard::acquire(desktop.clone(), "env-1").is_err());
+        assert!(BatchSignInGuard::acquire(desktop.clone()).is_err());
+        assert!(cancel_batch_sign_in(&desktop));
+        assert!(*rx.borrow());
+        drop(batch);
+
+        assert!(!cancel_batch_sign_in(&desktop));
+        assert!(ActiveFlowGuard::acquire(desktop, "env-1").is_ok());
+    }
+
+    fn step(
+        capture: BrowserCapture,
+        finish_url: Option<&str>,
+        cancel_navigation: bool,
+    ) -> (
+        StepWatch,
+        oneshot::Receiver<odx_core::error::Result<BrowserStepOutcome>>,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        let request = BrowserStepRequest {
+            title: "Sign-in".into(),
+            url: Zeroizing::new("https://login.example.test/login".into()),
+            match_url: "https://odoo.example.test/cb*".into(),
+            finish_url: finish_url.map(Into::into),
+            capture,
+            cancel_navigation,
+            expires_in_param: Some("expires_in".into()),
+            env_url: "https://odoo.example.test".into(),
+            allowed_hosts: vec!["login.example.test".into()],
+            browser_profile: odx_core::BrowserProfile::Ephemeral,
+            profile_dir: None,
+            proxy: None,
+        };
+        (StepWatch::new(request, tx), rx)
+    }
+    fn url(url: &str) -> tauri::Url {
+        url.parse().unwrap()
+    }
+    fn value(
+        rx: &mut oneshot::Receiver<odx_core::error::Result<BrowserStepOutcome>>,
+    ) -> Option<String> {
+        let outcome = rx.try_recv().ok()?.unwrap();
+        Some(outcome.value.as_str().to_owned())
+    }
+
+    #[test]
+    fn a_step_captures_once_its_page_loads_or_at_once_when_it_cancels_it() {
+        let query = || BrowserCapture::Query { name: "t".into() };
+        let (watch, mut rx) = step(query(), None, false);
+        assert!(!watch.navigate(&url("file:///etc/passwd")));
+        assert!(watch.navigate(&url("https://evil.example.test/cb?t=x")));
+        assert!(watch.navigate(&url("https://odoo.example.test/cb?t=abc&expires_in=60")));
+        assert_eq!(value(&mut rx), None, "waits for the page");
+        watch.loaded(&url("https://odoo.example.test/cb?t=abc&expires_in=60"));
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+
+        let (watch, mut rx) = step(query(), None, true);
+        assert!(!watch.navigate(&url("https://odoo.example.test/cb?t=abc")));
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+
+        let (watch, mut rx) = step(query(), Some("https://odoo.example.test/web*"), false);
+        let captured = url("https://odoo.example.test/cb?t=abc");
+        assert!(watch.navigate(&captured));
+        watch.loaded(&captured);
+        assert_eq!(value(&mut rx), None, "waits for finish_url");
+        watch.loaded(&url("https://odoo.example.test/web"));
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn a_step_captures_fragments_set_without_a_load_and_cookies() {
+        let fragment = BrowserCapture::Fragment {
+            name: Some("t".into()),
+        };
+        let (watch, mut rx) = step(fragment, None, false);
+        assert!(watch.navigate(&url("https://odoo.example.test/cb")));
+        assert!(watch.navigate(&url("https://odoo.example.test/cb#t=abc")));
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+
+        let (watch, mut rx) = step(BrowserCapture::Cookie { name: "sid".into() }, None, false);
+        let page = url("https://odoo.example.test/cb");
+        assert!(watch.navigate(&page));
+        assert_eq!(watch.loaded(&page).as_deref(), Some("sid"));
+        watch.cookies(&[("other".into(), "x".into())], "sid", None);
+        assert_eq!(value(&mut rx), None);
+        watch.cookies(&[("sid".into(), "abc".into())], "sid", None);
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn the_window_title_starts_with_the_host() {
+        assert_eq!(
+            window_title(&url("https://login.example.test/login"), "Odoo · Prod"),
+            "login.example.test — Odoo · Prod"
+        );
     }
 }

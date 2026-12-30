@@ -4,9 +4,10 @@
 //! redacted read pipeline as any other Odoo read, cached with a minimum interval. Bridge checks
 //! let a plugin's sandboxed page report `{ status, label, detail }` without marking an environment
 //! unreachable when a check warns or errors.
-use super::bridge::crosses_relations;
+use super::bridge::{PluginRun, crosses_relations};
 use super::*;
-use std::time::Instant;
+use serde_json::Map;
+use std::time::{Duration, Instant};
 
 pub const MAX_PLUGIN_HEALTH_CHECKS: usize = 10;
 pub const MIN_HEALTH_CHECK_INTERVAL_SECS: u32 = 30;
@@ -15,6 +16,11 @@ pub const MAX_HEALTH_CHECK_INTERVAL_SECS: u32 = 86_400;
 const MAX_HEALTH_LABEL_CHARS: usize = 80;
 const MAX_HEALTH_DETAIL_CHARS: usize = 300;
 const MAX_CACHED_HEALTH_CHECKS: usize = 2_000;
+/// Checks run at once for one environment, and how long all of them may hold back its report.
+const HEALTH_CHECK_WORKERS: usize = 4;
+const HEALTH_CHECKS_DEADLINE: Duration = Duration::from_secs(15);
+/// A check that could not be evaluated is tried again soon, whatever its interval.
+const FAILED_CHECK_TTL: Duration = Duration::from_secs(60);
 
 /// Severity level of a plugin health check (distinct from environment connectivity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,20 +127,24 @@ pub struct HealthCheckResult {
 pub(crate) struct CachedHealthCheck {
     pub result: HealthCheckResult,
     pub recorded_at: Instant,
+    pub expires_at: Instant,
+}
+
+impl CachedHealthCheck {
+    fn fresh(&self) -> bool {
+        self.expires_at > Instant::now()
+    }
 }
 
 pub(crate) type HealthCheckCache =
     std::sync::Mutex<HashMap<(String, String, String), CachedHealthCheck>>;
 
-fn valid_check_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 40
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
-fn validate_thresholds(warn_above: Option<f64>, error_above: Option<f64>) -> Result<()> {
+fn validate_thresholds(id: &str, warn_above: Option<f64>, error_above: Option<f64>) -> Result<()> {
+    if warn_above.is_none() && error_above.is_none() {
+        return Err(invalid(format!(
+            "health check {id}: set warn_above or error_above; without one it always reads ok"
+        )));
+    }
     for (name, val) in [("warn_above", warn_above), ("error_above", error_above)] {
         if let Some(v) = val
             && (!v.is_finite() || v < 0.0)
@@ -184,7 +194,7 @@ pub(super) fn clean_health_checks(
         .iter()
         .map(|entry| {
             let id = entry.id.trim();
-            if !valid_check_id(id) || !seen_ids.insert(id.to_owned()) {
+            if !valid_id(id) || !seen_ids.insert(id.to_owned()) {
                 return Err(invalid(
                     "health check ids are 1 to 40 letters, digits, _ or -, each used once",
                 ));
@@ -221,7 +231,7 @@ pub(super) fn clean_health_checks(
                             "health check {id}: domain may not follow relations (field.subfield)"
                         )));
                     }
-                    validate_thresholds(*warn_above, *error_above)?;
+                    validate_thresholds(id, *warn_above, *error_above)?;
                     HealthCheckKind::SearchCount {
                         model,
                         domain: domain.clone(),
@@ -263,7 +273,7 @@ pub(super) fn clean_health_checks(
                         }
                         None => None,
                     };
-                    validate_thresholds(*warn_above, *error_above)?;
+                    validate_thresholds(id, *warn_above, *error_above)?;
                     HealthCheckKind::ReadGroup {
                         model,
                         domain: domain.clone(),
@@ -284,20 +294,53 @@ pub(super) fn clean_health_checks(
         .collect()
 }
 
-fn extract_read_group_value(data: &Value, field: Option<&str>) -> Option<f64> {
-    let rows = data.as_array()?;
-    let Some(first) = rows.first() else {
-        return Some(0.0);
-    };
-    let obj = first.as_object()?;
-    if let Some(f) = field
-        && let Some(v) = obj.get(f).and_then(Value::as_f64)
-    {
-        return Some(v);
+/// The aggregate of `field` (or the record count) in an ungrouped `read_group` answer; 0 without records.
+fn read_group_value(data: &Value, field: Option<&str>) -> std::result::Result<f64, String> {
+    let field = field.unwrap_or("__count");
+    match data.as_array().map(|rows| rows.first()) {
+        Some(None) => Ok(0.0),
+        Some(Some(row)) => match row.get(field) {
+            Some(Value::Null | Value::Bool(false)) => Ok(0.0),
+            Some(Value::Number(n)) => n.as_f64().ok_or_else(|| format!("{field} is out of range")),
+            _ => Err(format!(
+                "Odoo returned no total for {field}: it must be a stored number field"
+            )),
+        },
+        None => Err("Odoo returned an unexpected answer".into()),
     }
-    obj.get("__count")
-        .and_then(Value::as_f64)
-        .or(Some(rows.len() as f64))
+}
+
+impl PluginHealthCheck {
+    fn ttl(&self, failed: bool) -> Duration {
+        let secs = self
+            .interval_secs
+            .unwrap_or(DEFAULT_HEALTH_CHECK_INTERVAL_SECS)
+            .max(MIN_HEALTH_CHECK_INTERVAL_SECS);
+        let interval = Duration::from_secs(u64::from(secs));
+        match self.check {
+            HealthCheckKind::Bridge => interval * 2,
+            _ if failed => interval.min(FAILED_CHECK_TTL),
+            _ => interval,
+        }
+    }
+    fn result(
+        &self,
+        plugin: &Plugin,
+        status: HealthCheckStatus,
+        value: Option<f64>,
+        detail: Option<String>,
+    ) -> HealthCheckResult {
+        HealthCheckResult {
+            plugin_id: plugin.id.clone(),
+            plugin_name: plugin.name.clone(),
+            check_id: self.id.clone(),
+            label: self.label.clone(),
+            status,
+            value,
+            detail,
+            checked_at: Utc::now(),
+        }
+    }
 }
 
 impl Core {
@@ -322,29 +365,25 @@ impl Core {
             .retain(|(eid, _, _), _| eid != env_id);
     }
 
-    /// Cached plugin health check results for `env_id`, filtered to currently enabled plugins.
+    /// Cached and still fresh plugin health check results for `env_id`, filtered to currently enabled plugins.
     pub(crate) fn cached_plugin_health_checks_in(
         &self,
         vault: &Vault,
         env_id: &str,
     ) -> Vec<HealthCheckResult> {
-        let plugins: Vec<Plugin> = list(vault, PLUGIN).unwrap_or_default();
+        let plugins = plugins_in(vault).unwrap_or_default();
         let cache = self
             .health_check_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
-        for plugin in plugins {
-            if !plugin.enabled
-                || plugin.health_checks.is_empty()
-                || (!plugin.environments.is_empty()
-                    && !plugin.environments.iter().any(|id| id == env_id))
-            {
+        for plugin in plugins.iter() {
+            if plugin.health_checks.is_empty() || !plugin.active_in(env_id) {
                 continue;
             }
             for check in &plugin.health_checks {
                 let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
-                if let Some(entry) = cache.get(&key) {
+                if let Some(entry) = cache.get(&key).filter(|entry| entry.fresh()) {
                     out.push(entry.result.clone());
                 }
             }
@@ -352,179 +391,165 @@ impl Core {
         out
     }
 
-    /// Run (or return cached) plugin health checks for `env_id`.
-    /// Declarative checks go through `shell_call_via` (full policy, redaction and Activity).
+    fn insert_health_check(
+        &self,
+        env_id: &str,
+        plugin: &Plugin,
+        check: &PluginHealthCheck,
+        failed: bool,
+        result: HealthCheckResult,
+    ) {
+        let now = Instant::now();
+        let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
+        let entry = CachedHealthCheck {
+            result,
+            recorded_at: now,
+            expires_at: now + check.ttl(failed),
+        };
+        let mut cache = self
+            .health_check_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        insert_bounded(&mut cache, MAX_CACHED_HEALTH_CHECKS, key, entry, |e| {
+            e.recorded_at
+        });
+    }
+
+    /// The number a declarative check watches and its thresholds, or why it could not be read.
+    async fn evaluate_health_check(
+        &self,
+        run: &PluginRun<'_>,
+        check: &PluginHealthCheck,
+    ) -> std::result::Result<(f64, HealthCheckStatus), String> {
+        let (value, warn_above, error_above) = match &check.check {
+            HealthCheckKind::Bridge => return Err("reported by the plugin's page".into()),
+            HealthCheckKind::SearchCount {
+                model,
+                domain,
+                warn_above,
+                error_above,
+            } => {
+                let count = self
+                    .plugin_read(run, model, "search_count", vec![domain.clone()], Map::new())
+                    .await
+                    .map_err(|e| e.message)?;
+                let count = count.as_f64().ok_or("Odoo returned an unexpected answer")?;
+                (count, warn_above, error_above)
+            }
+            HealthCheckKind::ReadGroup {
+                model,
+                domain,
+                field,
+                warn_above,
+                error_above,
+            } => {
+                let fields = serde_json::json!([field.as_deref().unwrap_or("__count")]);
+                let args = vec![domain.clone(), fields, serde_json::json!([])];
+                let rows = self
+                    .plugin_read(run, model, "read_group", args, Map::new())
+                    .await
+                    .map_err(|e| e.message)?;
+                let value = read_group_value(&rows, field.as_deref())?;
+                (value, warn_above, error_above)
+            }
+        };
+        Ok((value, evaluate_thresholds(value, *warn_above, *error_above)))
+    }
+
+    /// Run (or return cached) plugin health checks for `env_id`: a few at a time, all within
+    /// HEALTH_CHECKS_DEADLINE. Declarative checks go through `plugin_read` (full policy, redaction and Activity).
     pub async fn run_plugin_health_checks(&self, env_id: &str) -> Result<Vec<HealthCheckResult>> {
-        let plugins: Vec<Plugin> = {
+        let (plugins, revision, session) = {
             let s = self.inner.lock().await;
             let v = s.vault()?;
-            let _ = v.data().environment(env_id)?;
-            list(v, PLUGIN)?
+            (
+                plugins_in(v)?,
+                v.data().environment(env_id)?.revision,
+                s.session,
+            )
         };
-
         let mut results = Vec::new();
-        for plugin in plugins {
-            if !plugin.enabled
-                || plugin.health_checks.is_empty()
-                || (!plugin.environments.is_empty()
-                    && !plugin.environments.iter().any(|id| id == env_id))
-            {
-                continue;
-            }
-            for check in &plugin.health_checks {
-                let interval_secs = check
-                    .interval_secs
-                    .unwrap_or(DEFAULT_HEALTH_CHECK_INTERVAL_SECS)
-                    .max(MIN_HEALTH_CHECK_INTERVAL_SECS);
-                let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
-
-                // Return cached result while within the minimum cache interval.
-                let cached = {
-                    let cache = self
-                        .health_check_cache
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    cache.get(&key).cloned()
-                };
-                if let Some(entry) = &cached {
-                    let ttl = match check.check {
-                        HealthCheckKind::Bridge => u64::from(interval_secs) * 2,
-                        _ => u64::from(interval_secs),
-                    };
-                    if entry.recorded_at.elapsed().as_secs() < ttl {
-                        results.push(entry.result.clone());
-                        continue;
-                    }
-                }
-
-                let evaluated = match &check.check {
-                    HealthCheckKind::Bridge => continue,
-                    HealthCheckKind::SearchCount {
-                        model,
-                        domain,
-                        warn_above,
-                        error_above,
-                    } => {
-                        let call = ShellCall {
-                            environment_id: env_id.to_owned(),
-                            model: model.clone(),
-                            method: "search_count".into(),
-                            args: vec![domain.clone()],
-                            kwargs: serde_json::Map::new(),
-                            context: serde_json::Map::new(),
-                            confirmed: false,
-                            client_id: None,
-                            client_revision: None,
-                        };
-                        match self.shell_call_via(call, Some(&plugin.name)).await {
-                            Ok(res) => {
-                                let count = res.data.as_f64().unwrap_or(0.0);
-                                let status = evaluate_thresholds(count, *warn_above, *error_above);
-                                HealthCheckResult {
-                                    plugin_id: plugin.id.clone(),
-                                    plugin_name: plugin.name.clone(),
-                                    check_id: check.id.clone(),
-                                    label: check.label.clone(),
-                                    status,
-                                    value: Some(count),
-                                    detail: Some(format!("{}", count as i64)),
-                                    checked_at: Utc::now(),
-                                }
-                            }
-                            Err(err) => HealthCheckResult {
-                                plugin_id: plugin.id.clone(),
-                                plugin_name: plugin.name.clone(),
-                                check_id: check.id.clone(),
-                                label: check.label.clone(),
-                                status: HealthCheckStatus::Error,
-                                value: None,
-                                detail: Some(
-                                    err.message.chars().take(MAX_HEALTH_DETAIL_CHARS).collect(),
-                                ),
-                                checked_at: Utc::now(),
-                            },
-                        }
-                    }
-                    HealthCheckKind::ReadGroup {
-                        model,
-                        domain,
-                        field,
-                        warn_above,
-                        error_above,
-                    } => {
-                        let fields_arg = match field {
-                            Some(f) => serde_json::json!([f]),
-                            None => serde_json::json!(["__count"]),
-                        };
-                        let call = ShellCall {
-                            environment_id: env_id.to_owned(),
-                            model: model.clone(),
-                            method: "read_group".into(),
-                            args: vec![domain.clone(), fields_arg, serde_json::json!([])],
-                            kwargs: serde_json::Map::new(),
-                            context: serde_json::Map::new(),
-                            confirmed: false,
-                            client_id: None,
-                            client_revision: None,
-                        };
-                        match self.shell_call_via(call, Some(&plugin.name)).await {
-                            Ok(res) => {
-                                let val = extract_read_group_value(&res.data, field.as_deref())
-                                    .unwrap_or(0.0);
-                                let status = evaluate_thresholds(val, *warn_above, *error_above);
-                                HealthCheckResult {
-                                    plugin_id: plugin.id.clone(),
-                                    plugin_name: plugin.name.clone(),
-                                    check_id: check.id.clone(),
-                                    label: check.label.clone(),
-                                    status,
-                                    value: Some(val),
-                                    detail: Some(format!("{val}")),
-                                    checked_at: Utc::now(),
-                                }
-                            }
-                            Err(err) => HealthCheckResult {
-                                plugin_id: plugin.id.clone(),
-                                plugin_name: plugin.name.clone(),
-                                check_id: check.id.clone(),
-                                label: check.label.clone(),
-                                status: HealthCheckStatus::Error,
-                                value: None,
-                                detail: Some(
-                                    err.message.chars().take(MAX_HEALTH_DETAIL_CHARS).collect(),
-                                ),
-                                checked_at: Utc::now(),
-                            },
-                        }
-                    }
-                };
-
-                {
-                    let mut cache = self
-                        .health_check_cache
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if !cache.contains_key(&key)
-                        && cache.len() >= MAX_CACHED_HEALTH_CHECKS
-                        && let Some(oldest) = cache
-                            .iter()
-                            .min_by_key(|(_, v)| v.recorded_at)
-                            .map(|(k, _)| k.clone())
-                    {
-                        cache.remove(&oldest);
-                    }
-                    cache.insert(
-                        key,
-                        CachedHealthCheck {
-                            result: evaluated.clone(),
-                            recorded_at: Instant::now(),
-                        },
-                    );
-                }
-                results.push(evaluated);
+        let mut due = Vec::new();
+        let checks = plugins
+            .iter()
+            .filter(|plugin| plugin.active_in(env_id))
+            .flat_map(|plugin| {
+                plugin
+                    .health_checks
+                    .iter()
+                    .map(move |check| (plugin, check))
+            });
+        for (index, (plugin, check)) in checks.enumerate() {
+            let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
+            let cached = self
+                .health_check_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&key)
+                .filter(|entry| entry.fresh())
+                .cloned();
+            if let Some(entry) = cached {
+                results.push((index, entry.result));
+            } else if !matches!(check.check, HealthCheckKind::Bridge) {
+                due.push((index, plugin, check));
             }
         }
-        Ok(results)
+
+        let deadline = tokio::time::Instant::now() + HEALTH_CHECKS_DEADLINE;
+        let due = std::sync::Mutex::new(due.into_iter());
+        let next = || {
+            due.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .next()
+        };
+        let worker = || async {
+            let mut done = Vec::new();
+            while let Some((index, plugin, check)) = next() {
+                let run = PluginRun {
+                    plugin,
+                    env_id,
+                    revision,
+                    session,
+                };
+                let started = tokio::time::Instant::now() < deadline;
+                let late = || Err("no answer in time".into());
+                let evaluated = if started {
+                    tokio::time::timeout_at(deadline, self.evaluate_health_check(&run, check))
+                        .await
+                        .unwrap_or_else(|_| late())
+                } else {
+                    late()
+                };
+                let failed = evaluated.is_err();
+                let result = match evaluated {
+                    Ok((value, status)) => {
+                        check.result(plugin, status, Some(value), Some(value.to_string()))
+                    }
+                    Err(why) => {
+                        let why = why.chars().take(MAX_HEALTH_DETAIL_CHARS).collect();
+                        check.result(plugin, HealthCheckStatus::Error, None, Some(why))
+                    }
+                };
+                // One that never got its turn is not remembered as failed: it goes first next time.
+                let current = self
+                    .if_current(&run, || {
+                        if started {
+                            self.insert_health_check(env_id, plugin, check, failed, result.clone());
+                        }
+                    })
+                    .await;
+                if current.is_some() {
+                    done.push((index, result));
+                }
+            }
+            done
+        };
+        let workers: [_; HEALTH_CHECK_WORKERS] = std::array::from_fn(|_| worker());
+        let [a, b, c, d] = workers;
+        let (a, b, c, d) = tokio::join!(a, b, c, d);
+        results.extend([a, b, c, d].into_iter().flatten());
+        results.sort_by_key(|(index, _)| *index);
+        Ok(results.into_iter().map(|(_, result)| result).collect())
     }
 
     /// Record a bridge health check reported by an active plugin page (`odx.reportHealthCheck`).
@@ -537,9 +562,10 @@ impl Core {
         label: Option<String>,
         detail: Option<String>,
     ) -> Result<HealthCheckResult> {
+        // Held until the result is stored: turning the plugin off meanwhile clears it.
+        let s = self.inner.lock().await;
+        let v = s.vault()?;
         let (plugin, env_id, check) = {
-            let s = self.inner.lock().await;
-            let v = s.vault()?;
             let plugin: Plugin = get(v, PLUGIN, plugin_id)?
                 .ok_or_else(|| invalid(format!("plugin {plugin_id} not found")))?;
             if !plugin.enabled {
@@ -552,7 +578,7 @@ impl Core {
                 .iter()
                 .find(|e| e.id == wanted || e.name.eq_ignore_ascii_case(wanted))
                 .ok_or_else(|| invalid("environment not found"))?;
-            if !plugin.environments.is_empty() && !plugin.environments.contains(&env.id) {
+            if !plugin.covers(&env.id) {
                 return Err(invalid("environment is outside the plugin's scope"));
             }
             let check = plugin
@@ -583,36 +609,10 @@ impl Core {
             None => None,
         };
         let result = HealthCheckResult {
-            plugin_id: plugin.id.clone(),
-            plugin_name: plugin.name.clone(),
-            check_id: check.id.clone(),
             label,
-            status,
-            value: None,
-            detail,
-            checked_at: Utc::now(),
+            ..check.result(&plugin, status, None, detail)
         };
-        let key = (env_id, plugin.id, check.id);
-        let mut cache = self
-            .health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !cache.contains_key(&key)
-            && cache.len() >= MAX_CACHED_HEALTH_CHECKS
-            && let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, v)| v.recorded_at)
-                .map(|(k, _)| k.clone())
-        {
-            cache.remove(&oldest);
-        }
-        cache.insert(
-            key,
-            CachedHealthCheck {
-                result: result.clone(),
-                recorded_at: Instant::now(),
-            },
-        );
+        self.insert_health_check(&env_id, &plugin, &check, false, result.clone());
         Ok(result)
     }
 }
@@ -697,7 +697,8 @@ mod tests {
             "label": "Rel",
             "kind": "search_count",
             "model": "mail.mail",
-            "domain": [["author_id.name", "=", "x"]]
+            "domain": [["author_id.name", "=", "x"]],
+            "warn_above": 1
         }))
         .unwrap();
         assert!(clean_health_checks(&[relational], &perms, &models).is_err());
@@ -710,5 +711,37 @@ mod tests {
             })
             .collect();
         assert!(clean_health_checks(&too_many, &perms, &models).is_err());
+    }
+
+    #[test]
+    fn thresholds_totals_and_retries() {
+        let check = |value: Value| -> PluginHealthCheck { serde_json::from_value(value).unwrap() };
+        let silent = check(json!({"id": "a", "label": "A", "kind": "read_group", "model": "m"}));
+        let models = ["m".to_owned()];
+        let error =
+            clean_health_checks(&[silent], &[PluginPermission::OdooRead], &models).unwrap_err();
+        assert!(error.to_string().contains("warn_above"), "{error}");
+
+        // The total asked for, never the record count in its place.
+        let rows = json!([{"__count": 7, "amount": 12.5, "empty": false}]);
+        assert_eq!(read_group_value(&rows, None), Ok(7.0));
+        assert_eq!(read_group_value(&rows, Some("amount")), Ok(12.5));
+        assert_eq!(read_group_value(&rows, Some("empty")), Ok(0.0));
+        assert_eq!(read_group_value(&json!([]), Some("amount")), Ok(0.0));
+        assert!(read_group_value(&rows, Some("name")).is_err());
+        assert!(read_group_value(&json!(false), None).is_err());
+
+        // A failed check is asked again within a minute, whatever its interval.
+        let hourly = check(
+            json!({"id": "a", "label": "A", "kind": "search_count", "model": "m",
+                                  "warn_above": 1, "interval_secs": 3600}),
+        );
+        assert_eq!(hourly.ttl(false), Duration::from_secs(3600));
+        assert_eq!(hourly.ttl(true), Duration::from_secs(60));
+        let quick = PluginHealthCheck {
+            interval_secs: Some(30),
+            ..hourly
+        };
+        assert_eq!(quick.ttl(true), Duration::from_secs(30));
     }
 }

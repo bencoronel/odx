@@ -104,6 +104,9 @@ function Detail({ event, stage, filterBy, openInShell }: {
     }, () => { if (live) setDetail(null); });
     return () => { live = false; };
   }, [event.request_id, event.outcome, event.environment_id]);
+  const rules = detail?.policy_rules?.length
+    ? t("activity.redactionRules", { rules: detail.policy_rules.map((rule) => [rule.name ?? ruleNames[rule.rule_id] ?? rule.rule_id, rule.pack, rule.plugin ?? `r${rule.rule_revision}`].filter(Boolean).join(" · ")).join(", ") })
+    : null;
   const replay = event.environment_name && openInShell ? replayCommand(event, detail?.request) : null;
   return <section className={cx(detailClass, "max-w-[1040px]!")} aria-label={t("activity.detailsFor", { operation: event.operation })}>
     <header className={detailHeader}>
@@ -131,8 +134,9 @@ function Detail({ event, stage, filterBy, openInShell }: {
       {detail.redacted_fields?.length ? <Banner tone="info" className="flex-col gap-1">
         <span className="flex items-center gap-1.5 font-medium text-fg"><Icon name="shield" className="text-info" />{t("activity.redactedFields")}</span>
         <span className="flex flex-wrap items-center gap-1.5">{detail.redacted_fields.map((f) => <code key={f} className="px-1.5 py-0.5 rounded-sm bg-surface border border-line text-fg text-xs">{f}</code>)}</span>
-        {detail.policy_rules?.length ? <small className="text-fg-3 text-xs">{t("activity.redactionRules", { rules: detail.policy_rules.map((rule) => `${ruleNames[rule.rule_id] ?? rule.rule_id} · r${rule.rule_revision}`).join(", ") })}</small> : null}
-      </Banner> : null}
+        {rules && <small className="text-fg-3 text-xs">{rules}</small>}
+      </Banner> : rules && <p className="text-fg-3 text-sm">{rules}</p>}
+      {detail.context_rules?.length ? <p className="text-fg-3 text-sm">{t("plugins.contextRules")}: {detail.context_rules.join(", ")}</p> : null}
       {detail.error_code ? <section><h4 className="flex items-center gap-1.5 mb-2 text-sm">{t("activity.error")}</h4><p>{formatAppError({ code: detail.error_code, params: detail.error_params ?? undefined })}</p>{detail.error && <pre className={PAYLOAD_CODE}>{plainErrorText(detail.error.text)}</pre>}</section>
         : detail.error ? <><p>{formatAppError({ code: "unknown" })}</p><Payload title={t("activity.error")} payload={detail.error} /></>
         : detail.response ? <Payload title={t("activity.response")} payload={detail.response} tableTitle={`${model ?? name}${event.environment_name ? ` · ${event.environment_name}` : ""}`} />

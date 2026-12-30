@@ -1,7 +1,64 @@
 //! What a running plugin can ask of the core: its code, logs, Odoo reads and writes, storage and secrets.
 use super::*;
 
+/// The version of a plugin and of an environment that a background result is computed for.
+pub(super) struct PluginRun<'a> {
+    pub(super) plugin: &'a Plugin,
+    pub(super) env_id: &'a str,
+    pub(super) revision: u64,
+    pub(super) session: u64,
+}
+
 impl Core {
+    /// `then`, under the vault lock, only while nothing `run` depends on changed since it started.
+    pub(super) async fn if_current<T>(
+        &self,
+        run: &PluginRun<'_>,
+        then: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let s = self.inner.lock().await;
+        let v = s.vault().ok()?;
+        let current = s.session == run.session
+            && v.data().environment(run.env_id).ok()?.revision == run.revision
+            && plugins_in(v).ok()?.iter().any(|p| {
+                p.id == run.plugin.id
+                    && p.updated_at == run.plugin.updated_at
+                    && p.active_in(run.env_id)
+            });
+        current.then(then)
+    }
+
+    /// A read declared in a plugin's manifest, through the Terminal's path: policy, redaction and Activity apply.
+    pub(super) async fn plugin_read(
+        &self,
+        run: &PluginRun<'_>,
+        model: &str,
+        method: &str,
+        args: Vec<Value>,
+        kwargs: serde_json::Map<String, Value>,
+    ) -> std::result::Result<Value, ToolError> {
+        if self.if_current(run, || ()).await.is_none() {
+            return Err(ToolError::invalid(
+                "the plugin or its environment changed meanwhile",
+            ));
+        }
+        let call = ShellCall {
+            environment_id: run.env_id.to_owned(),
+            model: model.to_owned(),
+            method: method.to_owned(),
+            args,
+            kwargs,
+            context: serde_json::Map::new(),
+            confirmed: false,
+            client_id: None,
+            client_revision: None,
+        };
+        Ok(self
+            .shell_call_via(call, Some(&run.plugin.name))
+            .await?
+            .data)
+    }
+
     /// The code of a turned-on plugin placed in widgets, for an Artifact widget that names it.
     pub(crate) async fn widget_plugin_html(
         &self,
@@ -239,6 +296,10 @@ impl Core {
         }
         self.plugin_environment(&plugin, Some(&call.environment_id))
             .await?;
+        // Unconfirmed only asks what the confirmation has to show: a read would run.
+        if !call.confirmed && crate::tools::registry::is_read_method(&call.method) {
+            return Err(ToolError::invalid("a read has nothing to confirm"));
+        }
         self.shell_call_via(
             ShellCall {
                 client_id: None,

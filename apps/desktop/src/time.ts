@@ -16,6 +16,25 @@ export function useNow(wanted: boolean, intervalMs = 1000): number {
   return now;
 }
 
+/** Clock for a deadline shown in minutes: every 30 s, every second for the last two minutes, stopped once it passes. */
+export function useExpiryClock(at: number): number {
+  const [now, setNow] = useState(Date.now);
+  const pageVisible = usePageVisible();
+  useEffect(() => {
+    if (!Number.isFinite(at) || !pageVisible) return;
+    let timer = 0;
+    const tick = () => {
+      const current = Date.now();
+      setNow(current);
+      // Never sleep past the point where seconds start to show.
+      if (at > current) timer = window.setTimeout(tick, Math.max(1000, Math.min(30_000, at - current - 120_000)));
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [at, pageVisible]);
+  return now;
+}
+
 export function formatRemaining(ms: number, units: { hour: string; minute: string }): string {
   if (ms <= 0) return "0:00";
   const total = Math.ceil(ms / 1000);

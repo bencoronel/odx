@@ -216,6 +216,17 @@ impl ToolError {
         self.ui_params = params;
         self
     }
+    /// A refusal that names the rules behind it, to agents in `message` and localized to the user.
+    pub(crate) fn blocked(why: &str, rules: Vec<crate::policy::RuleTrace>) -> Self {
+        let names: Vec<String> = rules.iter().map(|rule| rule.describe()).collect();
+        let error = OdxError::RuleDenied(rules);
+        Self::new(
+            ErrorCode::Forbidden,
+            format!("{why}: {}", names.join(", ")),
+            Outcome::NotSent,
+        )
+        .with_ui_error(error.code(), error.ui_params())
+    }
     pub fn http_status(&self) -> u16 {
         self.code.http_status()
     }
@@ -550,7 +561,8 @@ fn from_error(error: OdxError) -> ToolError {
             "environment unavailable to this client",
             outcome,
         ),
-        OdxError::Denied | OdxError::RuleDenied(_) => ToolError::new(
+        OdxError::RuleDenied(rules) => ToolError::blocked("denied by environment policy", rules),
+        OdxError::Denied => ToolError::new(
             ErrorCode::Forbidden,
             "denied by environment policy",
             outcome,

@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import TeamBundlePanel, { bundlePlugin, parsePlugins, relinkPluginWidgets } from "./TeamBundlePanel";
+import TeamBundlePanel from "./TeamBundlePanel";
+import { bundlePlugin, parsePlugins, relinkPluginWidgets } from "./pluginBundle";
 import { ipc } from "./ipc";
 import { readPendingBundleRelinksRaw } from "./prefs";
-import { envFixture } from "./test/fixtures";
+import { envFixture, packRule, pluginFixture } from "./test/fixtures";
 
 vi.mock("./ipc", () => ({
   ipc: {
@@ -286,8 +287,8 @@ it("saves bundled plugin code as a copy when a local plugin of that name runs ot
 
 it("points imported widgets at the local copy of the plugins they name", () => {
   const plugin = { id: "p-there", name: "Board", description: "", icon: "", html: "<p/>", permissions: [], models: [], placements: ["widget" as const], actions: [], hosts: [], enabled: true, code_updates: false, author: "me", updated_at: "" };
-  expect(bundlePlugin(plugin)).toMatchObject({ ref: "p-there", name: "Board", placements: ["widget"] });
-  expect(bundlePlugin(plugin)).not.toHaveProperty("enabled");
+  expect(bundlePlugin(plugin, new Map())).toMatchObject({ ref: "p-there", name: "Board", placements: ["widget"] });
+  expect(bundlePlugin(plugin, new Map())).not.toHaveProperty("enabled");
   const widget = (id: string, plugin?: string) => ({ id, title: id, description: "", col_span: 12, environment_ids: [],
     spec: { kind: "artifact" as const, datasets: [], html: "", height: 300, ...(plugin ? { plugin } : {}) } });
   const out = relinkPluginWidgets([widget("a", "p-there"), widget("b", "p-unknown"), widget("c")], new Map([["p-there", "p-here"]]));
@@ -296,16 +297,53 @@ it("points imported widgets at the local copy of the plugins they name", () => {
 
 it("round-trips declarative-only plugins with empty placements and html", () => {
   const plugin = { id: "p-only", name: "Guard", description: "", icon: "shield", html: "", permissions: ["rules" as const], models: [], placements: [], actions: [], hosts: [], tools: [], rule_packs: [{ id: "pack", name: "Pack", description: "", rules: [] }], enabled: true, code_updates: false, author: "me", updated_at: "" };
-  const exported = bundlePlugin(plugin);
+  const exported = bundlePlugin(plugin, new Map());
   expect(exported).toMatchObject({ ref: "p-only", html: "", placements: [] });
   const [parsed] = parsePlugins([exported]);
   expect(parsed).toMatchObject({ name: "Guard", html: "", placements: [], rule_packs: plugin.rule_packs });
 });
 
 it("round-trips table_view plugins and their table_views", () => {
-  const plugin = { id: "p-table", name: "Table view", description: "", icon: "table", html: "<p>view</p>", permissions: [], models: [], placements: ["table_view" as const], table_views: [{ model: "res.partner", label: "Contact cards" }], actions: [], hosts: [], enabled: true, code_updates: false, author: "me", updated_at: "" };
-  const exported = bundlePlugin(plugin);
+  const plugin = { id: "p-table", name: "Table view", description: "", icon: "table", html: "<p>view</p>", permissions: ["odoo:read" as const], models: ["res.partner"], placements: ["table_view" as const], table_views: [{ model: "res.partner", label: "Contact cards" }], actions: [], hosts: [], enabled: true, code_updates: false, author: "me", updated_at: "" };
+  const exported = bundlePlugin(plugin, new Map());
   expect(exported).toMatchObject({ ref: "p-table", placements: ["table_view"], table_views: plugin.table_views });
   const [parsed] = parsePlugins([exported]);
   expect(parsed).toMatchObject({ name: "Table view", html: "<p>view</p>", placements: ["table_view"], table_views: plugin.table_views });
+});
+
+function importBundle(plugins: object[]) {
+  const text = JSON.stringify({ version: 1, exported_at: "2026-12-03T10:00:00Z", environments: [], views: [], dashboards: [], global_rules: [], snippets: [], tag_colors: {}, plugins });
+  const file = new File([text], "team.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: () => Promise.resolve(text) });
+  fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
+}
+
+it("shares plugins with their scopes as names and imports them onto this vault's environments", async () => {
+  const context_rules = [{ id: "lang", model: "", method: "", set: { lang: "es_ES" }, unset: [], environments: ["e1"] }];
+  const plugin = pluginFixture({ permissions: ["context_rules"], environments: ["e1"], context_rules });
+  vi.mocked(ipc.plugins).mockResolvedValue([plugin]);
+  vi.mocked(ipc.savePlugin).mockReset().mockImplementation(async (draft) => ({ ...plugin, ...draft, id: "p-new", enabled: false }));
+  render(<TeamBundlePanel />);
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  await waitFor(() => expect(ipc.shellExport).toHaveBeenCalledOnce());
+  const [exported] = JSON.parse(vi.mocked(ipc.shellExport).mock.calls[0][1]).plugins;
+  expect([exported.environments, exported.context_rules[0].environments]).toEqual([["Acme Pro"], ["Acme Pro"]]);
+  // Another vault: same names, other ids.
+  vi.mocked(ipc.plugins).mockResolvedValue([]);
+  vi.mocked(ipc.environments).mockResolvedValue([envFixture({ id: "z9", name: "Acme Pro" })]);
+  importBundle([exported, { ...exported, name: "Far", environments: ["Elsewhere"] }]);
+  fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Far was left out: it is limited to Elsewhere, which you do not have here.");
+  expect(vi.mocked(ipc.savePlugin).mock.calls.map(([draft]) => [draft.name, draft.environments, draft.context_rules?.[0].environments])).toEqual([["Helper", ["z9"], ["z9"]]]);
+});
+
+it("saves a plugin with other rules behind the same page as a copy, and skips one it already has", async () => {
+  const page = pluginFixture({ html: "<p>same</p>", placements: ["page"], permissions: ["rules"], rule_packs: [{ id: "g", name: "Guard", description: "", rules: [packRule()] }] });
+  vi.mocked(ipc.plugins).mockResolvedValue([page]);
+  vi.mocked(ipc.savePlugin).mockReset().mockImplementation(async (draft) => ({ ...page, ...draft, id: "p-new", enabled: false }));
+  render(<TeamBundlePanel />);
+  importBundle([bundlePlugin(page, new Map()), bundlePlugin({ ...page, rule_packs: [{ id: "g", name: "Guard", description: "", rules: [packRule({ action: "approve", operations: ["write"], method: "write" })] }] }, new Map())]);
+  fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
+  await waitFor(() => expect(ipc.savePlugin).toHaveBeenCalledOnce());
+  expect(vi.mocked(ipc.savePlugin).mock.calls[0][0]).toMatchObject({ name: "Helper (2)", rule_packs: [{ rules: [{ action: "approve" }] }] });
 });

@@ -86,10 +86,8 @@ pub struct Desktop {
     flush: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// One lock at a time: sleep and screen lock fire together, and a second flush request would cut the first short.
     locking: tokio::sync::Mutex<()>,
-    /// Environment IDs with an active sign-in flow window.
-    credential_flows: Mutex<std::collections::HashSet<String>>,
-    /// Cancel signal for an active batch sign-in run, if any.
-    batch_sign_in: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
+    /// Single-flow and batch sign-in windows coordinated under one lock so two cannot open at once.
+    sign_in: Mutex<credentials::SignInState>,
 }
 
 #[derive(Default, Clone, PartialEq, Eq)]

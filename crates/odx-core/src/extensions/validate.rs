@@ -289,7 +289,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     if placements.is_empty() && !declarative_only {
         placements = page_only();
     }
-    let table_views = clean_table_views(&draft.table_views)?;
+    let table_views = clean_table_views(&draft.table_views, &permissions, &models)?;
     if placements.contains(&PluginPlacement::TableView) == table_views.is_empty() {
         return Err(invalid(
             "table_view placement needs table_views, and table_views need the table_view placement",
@@ -430,11 +430,18 @@ pub(super) fn clean_tools(tools: &[PluginTool]) -> Result<Vec<PluginTool>> {
         .collect()
 }
 
-pub(super) fn clean_table_views(views: &[PluginTableView]) -> Result<Vec<PluginTableView>> {
+pub(super) fn clean_table_views(
+    views: &[PluginTableView],
+    permissions: &[PluginPermission],
+    models: &[String],
+) -> Result<Vec<PluginTableView>> {
     if views.len() > MAX_PLUGIN_TABLE_VIEWS {
         return Err(invalid(format!(
             "a plugin adds up to {MAX_PLUGIN_TABLE_VIEWS} table views"
         )));
+    }
+    if !views.is_empty() && !permissions.contains(&PluginPermission::OdooRead) {
+        return Err(invalid("table_views need the odoo:read permission"));
     }
     let mut seen = std::collections::HashSet::new();
     views
@@ -444,6 +451,11 @@ pub(super) fn clean_table_views(views: &[PluginTableView]) -> Result<Vec<PluginT
             if !crate::tools::args::valid_model(model) {
                 return Err(invalid(format!(
                     "table view {model}: a technical model name, such as res.partner"
+                )));
+            }
+            if !models.iter().any(|allowed| allowed == model) {
+                return Err(invalid(format!(
+                    "table view {model}: model must be listed in the plugin's models"
                 )));
             }
             if !seen.insert(model.to_owned()) {
@@ -468,13 +480,7 @@ pub(super) fn clean_actions(actions: &[PluginAction]) -> Result<Vec<PluginAction
         .iter()
         .map(|action| {
             let id = action.id.trim();
-            if id.is_empty()
-                || id.len() > 40
-                || !id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                || !seen.insert(id.to_owned())
-            {
+            if !valid_id(id) || !seen.insert(id.to_owned()) {
                 return Err(invalid(
                     "action ids are 1 to 40 letters, digits, _ or -, each used once",
                 ));
@@ -749,6 +755,7 @@ mod tests {
                         "label": "Partner count",
                         "kind": "search_count",
                         "model": "res.partner",
+                        "warn_above": 1,
                         "domain": []
                     }]
                 }),
@@ -889,6 +896,7 @@ mod tests {
                 "label": "Declarative",
                 "kind": "search_count",
                 "model": "res.partner",
+                "warn_above": 1,
                 "domain": []
             }));
         require_html(
@@ -940,6 +948,8 @@ mod tests {
         let base = serde_json::json!({
             "name": "Table view",
             "html": "<p>custom table</p>",
+            "permissions": ["odoo:read"],
+            "models": ["sale.order"],
             "placements": ["table_view"],
             "table_views": [{ "model": "sale.order", "label": "Order cards" }]
         });
@@ -952,6 +962,21 @@ mod tests {
                 model: "sale.order".into(),
                 label: "Order cards".into()
             }]
+        );
+
+        // table_views must require odoo:read and only target models listed in `models`.
+        let mut no_read = base.clone();
+        no_read["permissions"] = serde_json::json!([]);
+        no_read["models"] = serde_json::json!([]);
+        assert!(
+            clean_plugin(serde_json::from_value(no_read).unwrap()).is_err(),
+            "table_views without odoo:read must be rejected"
+        );
+        let mut unlisted_model = base.clone();
+        unlisted_model["models"] = serde_json::json!(["res.partner"]);
+        assert!(
+            clean_plugin(serde_json::from_value(unlisted_model).unwrap()).is_err(),
+            "table_view model outside plugin.models must be rejected"
         );
 
         // table_view placement without table_views is refused.
@@ -986,43 +1011,73 @@ mod tests {
 
     #[test]
     fn table_views_are_bounded_unique_and_use_technical_models() {
-        let with_views = |views: serde_json::Value| -> Result<PluginDraft> {
+        let with_views = |views: serde_json::Value, models: Vec<String>| -> Result<PluginDraft> {
             let draft: PluginDraft = serde_json::from_value(serde_json::json!({
                 "name": "Table views",
                 "html": "<p>view</p>",
+                "permissions": ["odoo:read"],
+                "models": models,
                 "placements": ["table_view"],
                 "table_views": views
             }))
             .unwrap();
             clean_plugin(draft)
         };
+        let model_names =
+            |count: usize| -> Vec<String> { (0..count).map(|i| format!("x.model_{i}")).collect() };
         let views = |count: usize| -> serde_json::Value {
             (0..count)
                 .map(|i| serde_json::json!({ "model": format!("x.model_{i}"), "label": format!("View {i}") }))
                 .collect::<Vec<_>>()
                 .into()
         };
-        assert!(with_views(views(MAX_PLUGIN_TABLE_VIEWS)).is_ok());
-        assert!(with_views(views(MAX_PLUGIN_TABLE_VIEWS + 1)).is_err());
         assert!(
-            with_views(serde_json::json!([
-                { "model": "res.partner", "label": "One" },
-                { "model": "res.partner", "label": "Two" }
-            ]))
+            with_views(
+                views(MAX_PLUGIN_TABLE_VIEWS),
+                model_names(MAX_PLUGIN_TABLE_VIEWS)
+            )
+            .is_ok()
+        );
+        assert!(
+            with_views(
+                views(MAX_PLUGIN_TABLE_VIEWS + 1),
+                model_names(MAX_PLUGIN_TABLE_VIEWS + 1)
+            )
+            .is_err()
+        );
+        assert!(
+            with_views(
+                serde_json::json!([
+                    { "model": "res.partner", "label": "One" },
+                    { "model": "res.partner", "label": "Two" }
+                ]),
+                vec!["res.partner".into()]
+            )
             .is_err(),
             "duplicate model"
         );
         assert!(
-            with_views(serde_json::json!([{ "model": "Bad Model", "label": "One" }])).is_err(),
+            with_views(
+                serde_json::json!([{ "model": "Bad Model", "label": "One" }]),
+                vec!["res.partner".into()]
+            )
+            .is_err(),
             "invalid model"
         );
         assert!(
-            with_views(serde_json::json!([{ "model": "sale.order", "label": " " }])).is_err(),
+            with_views(
+                serde_json::json!([{ "model": "sale.order", "label": " " }]),
+                vec!["sale.order".into()]
+            )
+            .is_err(),
             "empty label"
         );
         assert!(
-            with_views(serde_json::json!([{ "model": "sale.order", "label": "x".repeat(81) }]))
-                .is_err(),
+            with_views(
+                serde_json::json!([{ "model": "sale.order", "label": "x".repeat(81) }]),
+                vec!["sale.order".into()]
+            )
+            .is_err(),
             "label too long"
         );
     }

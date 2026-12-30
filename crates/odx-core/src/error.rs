@@ -92,7 +92,7 @@ impl OdxError {
             Self::ClientNotFound => "app.client_not_found",
             Self::EnvironmentNotFound => "app.environment_not_found",
             Self::Denied => "app.denied",
-            Self::RuleDenied(_) => "app.denied",
+            Self::RuleDenied(_) => "app.rule_denied",
             Self::ApprovalUnavailable => "app.approval_unavailable",
             Self::Uncertain(_) => "upstream.uncertain_result",
             Self::Persistence | Self::Io(_) | Self::Json(_) => "app.persistence",
@@ -142,11 +142,16 @@ impl OdxError {
             Self::HttpStatus { status, .. } => json!({ "status": status }),
             Self::Network { kind, .. } => json!({ "kind": kind }),
             Self::ResponseTooLarge { limit_mib } => json!({ "limitMiB": limit_mib }),
+            Self::RuleDenied(rules) => json!({
+                "rule": rules.iter().map(crate::policy::RuleTrace::label).collect::<Vec<_>>().join(", ")
+            }),
             Self::Validation { code, params, .. } => {
                 let allowed: &[&str] = match *code {
                     "validation.settings.out_of_range" => &["setting", "min", "max"],
                     "validation.rule.limit_reached" => &["limit"],
                     "validation.vault.unreadable" => &["reason"],
+                    "upstream.credential_http_status" => &["status", "step", "host"],
+                    "validation.environment.source_name_exists" => &["name"],
                     _ => &[],
                 };
                 let mut safe = serde_json::Map::new();

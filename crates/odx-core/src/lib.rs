@@ -63,11 +63,11 @@ pub use extensions::{
     PluginDraft, PluginEnvironmentFact, PluginEnvironmentSource, PluginFetch, PluginHealthCheck,
     PluginLink, PluginPermission, PluginPlacement, PluginPrompt, PluginPromptArgument,
     PluginResource, PluginRulePack, PluginRuleSpec, PluginTableView, PluginTool,
-    ResolvedPluginLink, RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceHeader, Theme,
-    ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft, browser_capture_url_allowed,
-    capture_from_cookies, capture_from_fragment, capture_from_query, decode_plugin_file,
-    evaluate_thresholds, extract_expires_in_from_url, is_denied_context_key, render_plugin_link,
-    url_matches_pattern,
+    ResolvedPluginLink, RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceDiffSkipped,
+    SourceHeader, Theme, ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft,
+    browser_capture_url_allowed, capture_from_cookies, capture_from_fragment, capture_from_query,
+    decode_plugin_file, evaluate_thresholds, extract_expires_in_from_url, is_denied_context_key,
+    render_plugin_link, url_matches_pattern,
 };
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};

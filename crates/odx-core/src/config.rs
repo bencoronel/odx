@@ -203,7 +203,12 @@ fn is_zero(n: &u64) -> bool {
 
 impl EnvironmentDraft {
     pub fn validate(&self) -> Result<()> {
-        let missing_secret = self.credential_provider.is_none() && self.secret.is_empty();
+        self.validate_keyless(false)
+    }
+    /// `keyless` accepts a connection that has neither a key nor a provider yet.
+    pub(crate) fn validate_keyless(&self, keyless: bool) -> Result<()> {
+        let missing_secret =
+            !keyless && self.credential_provider.is_none() && self.secret.is_empty();
         if self.name.trim().is_empty()
             || self.database.trim().is_empty()
             || self.login.trim().is_empty()
@@ -237,8 +242,12 @@ impl EnvironmentDraft {
         }
         Ok(())
     }
-    pub fn into_environment(mut self) -> Result<Environment> {
+    pub fn into_environment(self) -> Result<Environment> {
         self.validate()?;
+        self.build()
+    }
+    /// The environment of an already validated draft.
+    pub(crate) fn build(mut self) -> Result<Environment> {
         let plain = zeroize::Zeroizing::new(std::mem::take(&mut self.secret));
         let secret = crate::security::Secret::new(&plain)?;
         let credential_provider = self

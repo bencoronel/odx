@@ -323,6 +323,18 @@ pub struct Rule {
     #[cfg_attr(test, ts(as = "u32"))]
     pub revision: u64,
     pub created_at: DateTime<Utc>,
+    /// The plugin pack it comes from; `None` for the user's own rules, the only ones stored.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub origin: Option<RuleOrigin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleOrigin {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub pack_id: String,
+    pub pack_name: String,
 }
 
 /// A rule as alpha.7 and the first selector-less builds stored it. Loading normalizes it once to
@@ -413,6 +425,7 @@ impl From<StoredRule> for Rule {
             expires_at: stored.expires_at,
             revision: stored.revision,
             created_at: stored.created_at,
+            origin: None,
         }
     }
 }
@@ -491,6 +504,20 @@ pub struct RuleView {
     pub pack_name: Option<String>,
 }
 
+impl RuleView {
+    pub(crate) fn new(rule: Rule, now: DateTime<Utc>) -> Self {
+        let origin = rule.origin.as_ref();
+        Self {
+            expired: rule.is_expired(now),
+            plugin_id: origin.map(|o| o.plugin_id.clone()),
+            plugin_name: origin.map(|o| o.plugin_name.clone()),
+            pack_id: origin.map(|o| o.pack_id.clone()),
+            pack_name: origin.map(|o| o.pack_name.clone()),
+            rule,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
     test,
@@ -501,6 +528,40 @@ pub struct RuleTrace {
     pub rule_id: String,
     #[cfg_attr(test, ts(as = "u32"))]
     pub rule_revision: u64,
+    /// The rule's name when it applied, or what it covers when it has none. Absent in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plugin: Option<String>,
+}
+
+impl RuleTrace {
+    /// Name, pack and plugin in one language-neutral line.
+    pub fn label(&self) -> String {
+        [
+            Some(self.name.as_ref().unwrap_or(&self.rule_id)),
+            self.pack.as_ref(),
+            self.plugin.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+    /// The same for an agent: `rule "x" (pack "y" of plugin "z")`.
+    pub fn describe(&self) -> String {
+        let rule = format!("rule {:?}", self.name.as_ref().unwrap_or(&self.rule_id));
+        match (&self.pack, &self.plugin) {
+            (Some(pack), Some(plugin)) => format!("{rule} (pack {pack:?} of plugin {plugin:?})"),
+            _ => rule,
+        }
+    }
 }
 
 /// Rule record limit matches the per-call ID limit.
@@ -736,6 +797,7 @@ impl RuleDraft {
             expires_at: self.expires_at,
             revision: 1,
             created_at: now,
+            origin: None,
         })
     }
 }
@@ -755,6 +817,21 @@ impl Rule {
     }
     /// Authorize only when record count, values and context are known; otherwise require individual approval.
     pub fn matches(&self, call: &EffectiveCall, effect: &Effect, now: DateTime<Utc>) -> bool {
+        self.matches_context(call) && self.matches_but_context(call, effect, now)
+    }
+    fn matches_context(&self, call: &EffectiveCall) -> bool {
+        match call.kwargs.get("context") {
+            Some(Value::Object(context)) => *context == self.context,
+            None => self.context.is_empty(),
+            Some(_) => false,
+        }
+    }
+    fn matches_but_context(
+        &self,
+        call: &EffectiveCall,
+        effect: &Effect,
+        now: DateTime<Utc>,
+    ) -> bool {
         if *effect != Effect::Write
             || self.action != RuleAction::Approve
             || call.method == "unlink"
@@ -765,14 +842,7 @@ impl Rule {
         {
             return false;
         }
-        let context_matches = match call.kwargs.get("context") {
-            Some(Value::Object(context)) => *context == self.context,
-            None => self.context.is_empty(),
-            Some(_) => false,
-        };
-        if !context_matches
-            || !record_count(call).is_some_and(|n| n > 0 && n <= self.max_records as usize)
-        {
+        if !record_count(call).is_some_and(|n| n > 0 && n <= self.max_records as usize) {
             return false;
         }
         match self.kind {
@@ -802,6 +872,18 @@ impl Rule {
             }
         }
     }
+}
+
+/// The approval rule that would authorize `call` if its context were the rule's.
+pub(crate) fn rule_missing_context<'r>(
+    rules: &'r [Rule],
+    call: &EffectiveCall,
+    effect: &Effect,
+    now: DateTime<Utc>,
+) -> Option<&'r Rule> {
+    rules
+        .iter()
+        .find(|rule| !rule.matches_context(call) && rule.matches_but_context(call, effect, now))
 }
 
 fn block_selector_matches(selector: &Selector, value: &str) -> bool {
@@ -1199,9 +1281,22 @@ pub fn first_any_field_block<'r>(
 }
 
 pub fn trace_rule(rule: &Rule) -> RuleTrace {
+    let name = if rule.name.trim().is_empty() {
+        let model = match &rule.model_selector {
+            ModelSelector::All => "*",
+            ModelSelector::Exact { value } => value,
+            ModelSelector::Regex { pattern } => pattern,
+        };
+        format!("{} {model}", rule.operations.join("/"))
+    } else {
+        rule.name.clone()
+    };
     RuleTrace {
         rule_id: rule.id.clone(),
         rule_revision: rule.revision,
+        name: Some(name),
+        pack: rule.origin.as_ref().map(|o| o.pack_name.clone()),
+        plugin: rule.origin.as_ref().map(|o| o.plugin_name.clone()),
     }
 }
 
@@ -1414,10 +1509,7 @@ pub fn trace_field_rules(
                 })
         })
         .filter(|rule| seen.insert((rule.id.clone(), rule.revision)))
-        .map(|rule| RuleTrace {
-            rule_id: rule.id.clone(),
-            rule_revision: rule.revision,
-        })
+        .map(trace_rule)
         .collect()
 }
 
@@ -1559,7 +1651,7 @@ impl crate::execution::Core {
         let v = s.vault()?;
         let now = v.now();
         Ok((
-            crate::extensions::effective_rules(v)
+            crate::extensions::effective_rules(v)?
                 .into_iter()
                 .filter(|r| r.scope == RuleScope::Global || r.environment_id == environment_id)
                 .collect(),
@@ -1571,7 +1663,7 @@ impl crate::execution::Core {
     pub async fn rules(&self, environment_id: Option<&str>) -> Result<Vec<RuleView>> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
-        Ok(crate::extensions::effective_rule_views(v, environment_id))
+        crate::extensions::effective_rule_views(v, environment_id)
     }
     /// Validate creates/updates; editing increments revision and prevents dispatch under older authorizations.
     pub async fn save_rule(&self, draft: RuleDraft) -> Result<RuleView> {
@@ -1635,30 +1727,46 @@ impl crate::execution::Core {
         if previous.is_some() {
             revoke_rule(&mut s, &rule.id);
         }
-        Ok(RuleView {
-            expired: rule.is_expired(now),
-            rule,
-            plugin_id: None,
-            plugin_name: None,
-            pack_id: None,
-            pack_name: None,
-        })
+        match rule.scope {
+            RuleScope::Global => {
+                self.clear_all_health_checks();
+                self.clear_all_facts();
+            }
+            RuleScope::Environment => {
+                self.clear_environment_health_checks(&rule.environment_id);
+                self.clear_environment_facts(&rule.environment_id);
+            }
+        }
+        Ok(RuleView::new(rule, now))
     }
     /// Delete the rule and block its unsent authorizations.
     pub async fn delete_rule(&self, id: &str) -> Result<()> {
         let mut s = self.inner.lock().await;
+        let mut removed_scope = None;
         s.vault_mut()?.update(|data| {
-            let before = data.rules.len();
-            data.rules.retain(|r| r.id != id);
-            if before == data.rules.len() {
+            let Some(pos) = data.rules.iter().position(|r| r.id == id) else {
                 return Err(OdxError::validation(
                     "validation.rule.not_found",
                     "rule not found",
                 ));
-            }
+            };
+            let removed = data.rules.remove(pos);
+            removed_scope = Some((removed.scope, removed.environment_id));
             Ok(())
         })?;
         revoke_rule(&mut s, id);
+        if let Some((scope, env_id)) = removed_scope {
+            match scope {
+                RuleScope::Global => {
+                    self.clear_all_health_checks();
+                    self.clear_all_facts();
+                }
+                RuleScope::Environment => {
+                    self.clear_environment_health_checks(&env_id);
+                    self.clear_environment_facts(&env_id);
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -2035,6 +2143,7 @@ mod tests {
             expires_at: None,
             revision: 1,
             created_at: now,
+            origin: None,
         };
         let kwargs = Map::new();
         let matches = |vals: Value| {

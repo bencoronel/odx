@@ -117,11 +117,11 @@ impl Core {
                 let user = rows.get(0).cloned().unwrap_or(json!({}));
                 let mut who = json!({"uid": user["id"], "login": user["login"], "name": user["name"],
                        "company_id": user["company_id"], "company_ids": user["company_ids"]});
-                let facts = self
-                    .environment_facts(&target.env.id, false)
-                    .await
-                    .unwrap_or_default();
-                let namespaced = crate::extensions::facts_namespaced(&facts);
+                // Only what is already known: computing facts would make an identity check run plugin reads.
+                let namespaced = {
+                    let s = self.inner.lock().await;
+                    self.cached_facts_namespaced_in(s.vault()?, &target.env.id)
+                };
                 if !namespaced.is_empty() {
                     who["facts"] = Value::Object(namespaced);
                 }
@@ -357,11 +357,12 @@ impl Core {
                 let rows: Vec<Value> = rows.into_iter().skip(offset).take(limit + 1).collect();
                 let page = paged(Value::Array(rows), limit, offset, &mut meta);
                 let hints = self
-                    .plugin_model_context_hints(&target.env.id, &model)
+                    .plugin_model_context(&target.env.id, &[&model])
                     .await
-                    .unwrap_or_default();
-                if !hints.is_empty() {
-                    meta.insert("plugin_context".into(), Value::Array(hints));
+                    .unwrap_or_default()
+                    .remove(&model);
+                if let Some(hints) = hints {
+                    meta.insert("plugin_context".into(), hints);
                 }
                 page
             }
@@ -398,7 +399,15 @@ impl Core {
                     .collect();
                 let page = paged(Value::Array(rows), limit, offset, &mut meta);
                 let hints = self
-                    .plugin_model_context_map(&target.env.id)
+                    .plugin_model_context(
+                        &target.env.id,
+                        &page
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|row| row["model"].as_str())
+                            .collect::<Vec<_>>(),
+                    )
                     .await
                     .unwrap_or_default();
                 if !hints.is_empty() {

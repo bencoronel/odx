@@ -122,6 +122,31 @@ pub struct HealthReport {
     pub checks: Vec<crate::extensions::HealthCheckResult>,
 }
 
+/// Remove all per-environment policy rules and per-environment plugin rule pack activations for `env_id`,
+/// keeping global rules and other environments' rules intact. Used whenever an environment is retargeted
+/// to a different server/database/login or removed.
+pub(crate) fn clear_environment_rules(data: &mut crate::config::VaultData, env_id: &str) {
+    data.rules
+        .retain(|r| r.scope == crate::policy::RuleScope::Global || r.environment_id != env_id);
+    data.enabled_rule_packs
+        .retain(|p| p.environment_id.as_deref() != Some(env_id));
+}
+
+/// Remove an environment with its rules and grants: recreating its name inherits neither.
+pub(crate) fn remove_environment(data: &mut VaultData, id: &str) -> Result<()> {
+    let before = data.environments.len();
+    data.environments.retain(|e| e.id != id);
+    if before == data.environments.len() {
+        return Err(OdxError::EnvironmentNotFound);
+    }
+    clear_environment_rules(data, id);
+    for grant in &mut data.clients {
+        // Keep the token revision unchanged to preserve other connections.
+        grant.environment_ids.retain(|e| e != id);
+    }
+    Ok(())
+}
+
 impl Core {
     pub async fn environments(&self) -> Result<Vec<EnvironmentView>> {
         let s = self.inner.lock().await;
@@ -204,8 +229,10 @@ impl Core {
                 &draft.login,
             );
         let keep_secret = draft.secret.is_empty();
+        // An imported environment without a key yet can be edited while its target stays the same.
+        let keyless = keep_secret && old.secret.is_empty() && !retarget && !provider_changed;
         // Never send the old key to a different server, database or user.
-        if next_provider.is_none() && keep_secret {
+        if next_provider.is_none() && keep_secret && !keyless {
             if retarget || old.secret.is_empty() {
                 return Err(OdxError::validation(
                     "validation.environment.secret_required",
@@ -216,9 +243,9 @@ impl Core {
         } else if next_provider.is_some() && keep_secret && !retarget && !provider_changed {
             draft.secret = old.secret.as_str().to_owned();
         }
-        draft.validate()?;
+        draft.validate_keyless(keyless)?;
         v.data().check_environment_name(&draft.name, Some(id))?;
-        let fresh = draft.into_environment()?;
+        let fresh = draft.build()?;
         // Context, headers, proxy, tags, organization and write mode have their own editors; a connection update keeps them.
         let mut updated = old.clone();
         updated.name = fresh.name;
@@ -229,6 +256,12 @@ impl Core {
         updated.secret = fresh.secret;
         updated.detected_protocol = fresh.detected_protocol;
         updated.credential_provider = fresh.credential_provider;
+        // A flow may have put its credential in a header: it never goes to another server or outlives the flow.
+        if old.credential_provider.is_some() && (retarget || provider_changed) {
+            updated
+                .headers
+                .retain(|h| !crate::headers::is_sensitive(&h.name));
+        }
         if updated.credential_provider.is_none() {
             updated.needs_sign_in = false;
             updated.credential_expires_at = None;
@@ -242,11 +275,7 @@ impl Core {
             let env = data.environment_mut(id)?;
             *env = updated;
             if retarget {
-                data.rules.retain(|r| {
-                    r.scope == crate::policy::RuleScope::Global || r.environment_id != id
-                });
-                data.enabled_rule_packs
-                    .retain(|p| p.environment_id.as_deref() != Some(id));
+                clear_environment_rules(data, id);
             }
             Ok(())
         })?;
@@ -343,6 +372,16 @@ impl Core {
         clone.write_mode = WriteMode::ReadOnly;
         clone.write_until = None;
         clone.revision = 1;
+        // A clone is a local user copy, not linked to the original environment's external source key.
+        clone.source = None;
+        // Its flow may belong to a plugin limited to other environments; the copied credential still works.
+        if let Some(provider) = &clone.credential_provider
+            && Self::validate_credential_provider_in(v, provider, None).is_err()
+        {
+            clone.credential_provider = None;
+            clone.credential_expires_at = None;
+            clone.needs_sign_in = false;
+        }
         let view = EnvironmentView::new(&clone, v.now());
         v.update(|data| {
             data.environments.push(clone);
@@ -359,23 +398,7 @@ impl Core {
         }
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
-        v.update(|data| {
-            let before = data.environments.len();
-            data.environments.retain(|e| e.id != id);
-            if before == data.environments.len() {
-                return Err(OdxError::EnvironmentNotFound);
-            }
-            // Recreating an environment name inherits neither grants nor local rules.
-            data.rules
-                .retain(|r| r.scope == crate::policy::RuleScope::Global || r.environment_id != id);
-            data.enabled_rule_packs
-                .retain(|p| p.environment_id.as_deref() != Some(id));
-            for grant in &mut data.clients {
-                // Keep the token revision unchanged to preserve other connections.
-                grant.environment_ids.retain(|e| e != id);
-            }
-            Ok(())
-        })?;
+        v.update(|data| remove_environment(data, id))?;
         self.environment_changed(s, &[id.to_owned()]).await;
         Ok(())
     }
@@ -588,7 +611,7 @@ impl Core {
         };
         match resolved {
             Err(error @ (OdxError::AuthenticationRejected | OdxError::SignInRequired)) => {
-                let error = self.handle_auth_rejection(&env.id, error).await;
+                let error = self.handle_auth_rejection(env, error).await;
                 report("auth_failed", None, Some(error))
             }
             Err(error) => report("unreachable", None, Some(error)),
@@ -600,7 +623,9 @@ impl Core {
                             let mut s = self.inner.lock().await;
                             if let Ok(v) = s.vault_mut() {
                                 let _ = v.update(|data| {
-                                    if let Ok(stored) = data.environment_mut(&env.id) {
+                                    if let Ok(stored) = data.environment_mut(&env.id)
+                                        && stored.same_credential(env)
+                                    {
                                         stored.needs_sign_in = false;
                                     }
                                     Ok(())
@@ -612,7 +637,7 @@ impl Core {
                         report("ok", server_version, None)
                     }
                     Err(error) => {
-                        let error = self.handle_auth_rejection(&env.id, error).await;
+                        let error = self.handle_auth_rejection(env, error).await;
                         report("auth_failed", server_version, Some(error))
                     }
                 },
@@ -637,7 +662,7 @@ impl Core {
             .await
         {
             Ok(protocol) => protocol,
-            Err(error) => return Err(self.handle_auth_rejection(&env.id, error).await),
+            Err(error) => return Err(self.handle_auth_rejection(&env, error).await),
         };
         self.assert_environment_current(&env.id, env.revision, session)
             .await?;

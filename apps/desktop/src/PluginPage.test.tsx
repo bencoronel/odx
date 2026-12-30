@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import PluginPage from "./PluginPage";
 import { ipc, type Plugin } from "./ipc";
-import { setPendingApprovals, usePluginBadges, usePluginStatuses } from "./pluginHost";
-import { envFixture } from "./test/fixtures";
+import { onReportedFact, setPendingApprovals, usePluginBadges, usePluginStatuses } from "./pluginHost";
+import { PageVisibleProvider } from "./pageVisibility";
+import { envFixture, sourceDiff } from "./test/fixtures";
 
 type FrameProps = { onRequest?: (kind: string, payload: unknown) => Promise<unknown>; onLog?: (level: string, message: string) => void; events?: Record<string, unknown>; environments?: { id: string; name: string }[] };
 let frame: FrameProps = {};
@@ -11,11 +12,14 @@ vi.mock("./dashboards/ArtifactFrame", () => ({ ArtifactFrame: (props: FrameProps
 vi.mock("./ipc", () => ({
   ipc: {
     pluginWrite: vi.fn(),
+    pluginWriteContext: vi.fn().mockResolvedValue(""),
     pluginLog: vi.fn().mockResolvedValue(undefined),
     pluginFields: vi.fn().mockResolvedValue([{ name: "name", label: "Name", type: "char", stored: true, required: true }]),
     pluginNotify: vi.fn().mockResolvedValue(undefined),
     pluginCall: vi.fn().mockResolvedValue({ data: 5 }),
     pluginSaveFile: vi.fn().mockResolvedValue("/home/u/Downloads/invoice.pdf"),
+    diffEnvironmentSource: vi.fn(),
+    reportPluginFact: vi.fn(),
     shellExport: vi.fn().mockResolvedValue("/home/u/Downloads/partners.csv"),
   },
 }));
@@ -91,6 +95,15 @@ it("shows the record ids and written values of a write, not raw JSON", async () 
   expect(within(dialog).getByRole("button", { name: /raw call/i }).getAttribute("aria-expanded")).toBe("false");
 });
 
+it("shows the context plugins and settings add before asking", async () => {
+  vi.mocked(ipc.pluginWriteContext).mockResolvedValueOnce('{"lang":"es_ES"} (Language/spanish)');
+  page();
+  act(() => { void frame.onRequest!("write", { environment: "Test", model: "res.partner", method: "write", args: [[7], { name: "Acme" }] }).catch(() => undefined); });
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText('{"lang":"es_ES"} (Language/spanish)')).toBeTruthy();
+  expect(ipc.pluginWrite).not.toHaveBeenCalled();
+});
+
 it("asks one write at a time, pauses after a no, and keeps hidden frames from taking over the window", async () => {
   vi.mocked(ipc.pluginWrite).mockResolvedValue({ data: true } as never);
   page();
@@ -137,4 +150,50 @@ it("reads fields, saves files, notifies at most every 10 s and sets its badge", 
   expect(screen.getByTestId("badge").textContent).toBe("3");
   await act(() => frame.onRequest!("badge", { count: null }));
   expect(screen.getByTestId("badge").textContent).toBe("none");
+});
+
+it("submits environments only from the page on screen, not too often, and hears when the user is busy", async () => {
+  const source = { ...plugin, permissions: ["environment_sources" as const] };
+  const onSourceDiff = vi.fn(() => true);
+  const submit = () => frame.onRequest!("environment_source", { source_id: "cat", drafts: [] });
+  vi.mocked(ipc.diffEnvironmentSource).mockResolvedValue(sourceDiff({ unchanged: 2 }));
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    const shown = (visible: boolean) => <PageVisibleProvider value={visible}><PluginPage plugin={source} envs={envs} openShell={() => undefined} onSourceDiff={onSourceDiff} /></PageVisibleProvider>;
+    const { rerender } = render(shown(false));
+    await expect(submit()).rejects.toThrow("visible plugin page");
+    expect(ipc.diffEnvironmentSource).not.toHaveBeenCalled();
+    rerender(shown(true));
+    await expect(submit()).resolves.toEqual({ added: 0, changed: 0, unchanged: 2, removed: 0 });
+    await expect(submit()).rejects.toThrow("too often");
+    now += 60_000;
+    onSourceDiff.mockReturnValueOnce(false);
+    await expect(submit()).rejects.toThrow("another environment sync is waiting");
+    // The user left while it was being compared.
+    now += 60_000;
+    onSourceDiff.mockClear();
+    let answer: (diff: ReturnType<typeof sourceDiff>) => void = () => undefined;
+    vi.mocked(ipc.diffEnvironmentSource).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    const late = submit();
+    rerender(shown(false));
+    answer(sourceDiff());
+    await expect(late).rejects.toThrow("visible plugin page");
+    expect(onSourceDiff).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); }
+  cleanup();
+  render(<PluginPage plugin={source} envs={envs} openShell={() => undefined} context={{ background: true }} onSourceDiff={onSourceDiff} />);
+  await expect(submit()).rejects.toThrow("visible plugin page");
+});
+
+it("tells the rest of the app about a fact its page reports", async () => {
+  const fact = { plugin_id: "p1", plugin_name: "Bulk", key: "branch", label: "Branch", value: "main", computed_at: "2026-12-03T10:00:00Z" };
+  vi.mocked(ipc.reportPluginFact).mockResolvedValue(fact);
+  const heard = vi.fn();
+  const stop = onReportedFact(heard);
+  page();
+  await frame.onRequest!("fact", { environment: "Test", key: " branch ", value: "main" });
+  stop();
+  expect(ipc.reportPluginFact).toHaveBeenCalledWith("p1", "e1", "branch", "main");
+  expect(heard).toHaveBeenCalledExactlyOnceWith({ environmentId: "e1", fact });
 });

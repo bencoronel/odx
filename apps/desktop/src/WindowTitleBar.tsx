@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { useDismiss } from "./ContextMenu";
 import { contextMenu } from "./ui";
+import { changeZoom, isZoomKey, restoreZoom } from "./zoom";
 import icon from "../src-tauri/icons/icon.png";
 import devIcon from "../src-tauri/icons/icon-dev.png";
 
@@ -77,43 +78,19 @@ function useWindowChromeState() {
   return { maximized, fullscreen, focused };
 }
 
-const ZOOM_MIN = 85;
-const ZOOM_MAX = 125;
-const ZOOM_STEP = 5;
-
-function applyZoom(pct: number) {
-  const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(pct)));
-  (document.documentElement.style as CSSStyleDeclaration & { zoom?: string }).zoom = clamped === 100 ? "" : `${clamped}%`;
-  try { localStorage.setItem("odx.zoom", String(clamped)); } catch { /* optional */ }
-  return clamped;
-}
-
 /** Global native window shortcuts: F11 fullscreen and Ctrl+/-/0 UI zoom. */
 function useWindowShortcuts() {
   useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem("odx.zoom"));
-      if (Number.isFinite(saved) && saved >= ZOOM_MIN && saved <= ZOOM_MAX && saved !== 100) applyZoom(saved);
-    } catch { /* optional */ }
+    restoreZoom();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "F11" && !event.ctrlKey && !event.altKey && !event.metaKey) {
         event.preventDefault();
         void appWindow.isFullscreen().then((full) => appWindow.setFullscreen(!full)).catch(() => undefined);
         return;
       }
-      if (!event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === "=" || event.key === "+") {
-        event.preventDefault();
-        const current = Number(localStorage.getItem("odx.zoom") || 100) || 100;
-        applyZoom(current + ZOOM_STEP);
-      } else if (event.key === "-") {
-        event.preventDefault();
-        const current = Number(localStorage.getItem("odx.zoom") || 100) || 100;
-        applyZoom(current - ZOOM_STEP);
-      } else if (event.key === "0") {
-        event.preventDefault();
-        applyZoom(100);
-      }
+      if (!event.ctrlKey || event.altKey || event.metaKey || !isZoomKey(event.key)) return;
+      event.preventDefault();
+      changeZoom(event.key);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

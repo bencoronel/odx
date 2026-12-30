@@ -5,11 +5,12 @@
 //! plugin is disabled or removed, and a plugin's auto-approval rule can never relax a block rule.
 use super::*;
 use crate::policy::{
-    ModelSelector, Rule, RuleAction, RuleDraft, RuleKind, RuleScope, RuleView, Selector,
+    ModelSelector, Rule, RuleAction, RuleDraft, RuleKind, RuleOrigin, RuleScope, RuleView, Selector,
 };
 
 pub const MAX_PLUGIN_RULE_PACKS: usize = 10;
 pub const MAX_RULES_PER_PACK: usize = 50;
+pub const MAX_RULE_PACKS_BYTES: usize = 64 * 1024;
 const MAX_PACK_NAME: usize = 80;
 const MAX_PACK_DESCRIPTION: usize = 300;
 
@@ -105,14 +106,6 @@ pub struct RulePackView {
     pub enabled_environments: Vec<String>,
 }
 
-fn valid_pack_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 40
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
 impl PluginRuleSpec {
     fn to_draft(&self, scope: RuleScope, environment_id: String) -> RuleDraft {
         RuleDraft {
@@ -157,22 +150,48 @@ impl PluginRuleSpec {
         })
     }
 
+    /// The pack's rule at `index` as an enforceable rule. Its revision is the plugin's version, so a
+    /// trace or an authorization taken under other rules never points at this one.
     fn materialize(
         &self,
-        id: String,
-        scope: RuleScope,
-        environment_id: String,
-        created_at: DateTime<Utc>,
-    ) -> Option<Rule> {
+        plugin: &Plugin,
+        pack: &PluginRulePack,
+        env: Option<&str>,
+        index: usize,
+    ) -> Result<Rule> {
+        let scope = if env.is_some() {
+            RuleScope::Environment
+        } else {
+            RuleScope::Global
+        };
         let mut rule = self
-            .to_draft(scope, environment_id)
-            .into_rule(created_at)
-            .ok()?;
-        rule.id = id;
-        rule.revision = 1;
-        rule.created_at = created_at;
-        Some(rule)
+            .to_draft(scope, env.unwrap_or_default().to_owned())
+            .into_rule(plugin.updated_at)
+            .map_err(|_| unreadable_pack(&format!("{} of plugin {}", pack.name, plugin.name)))?;
+        rule.id = format!(
+            "{}{}:{index}",
+            plugin_rule_id_prefix(&plugin.id, Some(&pack.id)),
+            env.unwrap_or("global")
+        );
+        rule.revision = plugin.updated_at.timestamp_micros().unsigned_abs();
+        rule.origin = Some(RuleOrigin {
+            plugin_id: plugin.id.clone(),
+            plugin_name: plugin.name.clone(),
+            pack_id: pack.id.clone(),
+            pack_name: pack.name.clone(),
+        });
+        Ok(rule)
     }
+}
+
+/// A pack the user turned on that cannot be enforced stops every call: skipping it could drop a block.
+fn unreadable_pack(which: &str) -> OdxError {
+    OdxError::validation(
+        "validation.rule.pack_unreadable",
+        format!(
+            "an active rule pack cannot be read ({which}); nothing was sent. The user must turn the pack off or fix the plugin in Odx"
+        ),
+    )
 }
 
 /// Validate and normalize `rule_packs` in a plugin draft.
@@ -183,11 +202,11 @@ pub(super) fn clean_rule_packs(packs: &[PluginRulePack]) -> Result<Vec<PluginRul
         )));
     }
     let mut seen_ids = std::collections::HashSet::new();
-    packs
+    let cleaned = packs
         .iter()
         .map(|pack| {
             let id = pack.id.trim();
-            if !valid_pack_id(id) || !seen_ids.insert(id.to_owned()) {
+            if !valid_id(id) || !seen_ids.insert(id.to_owned()) {
                 return Err(invalid(
                     "rule pack ids are 1 to 40 letters, digits, _ or -, each used once",
                 ));
@@ -216,7 +235,13 @@ pub(super) fn clean_rule_packs(packs: &[PluginRulePack]) -> Result<Vec<PluginRul
                 rules,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    if serde_json::to_vec(&cleaned)?.len() > MAX_RULE_PACKS_BYTES {
+        return Err(invalid(format!(
+            "rule_packs: JSON is up to {MAX_RULE_PACKS_BYTES} bytes"
+        )));
+    }
+    Ok(cleaned)
 }
 
 pub(crate) fn plugin_rule_id_prefix(plugin_id: &str, pack_id: Option<&str>) -> String {
@@ -227,172 +252,118 @@ pub(crate) fn plugin_rule_id_prefix(plugin_id: &str, pack_id: Option<&str>) -> S
 }
 
 /// Expand active plugin rule packs from enabled plugins respecting each plugin's `environments` scope.
-fn expand_active_plugin_rules(vault: &Vault) -> Vec<(Rule, String, String, String, String)> {
+fn active_pack_rules(vault: &Vault) -> Result<Vec<Rule>> {
     let activations = &vault.data().enabled_rule_packs;
     if activations.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let plugins: Vec<Plugin> = list(vault, PLUGIN).unwrap_or_default();
+    let plugins = plugins_in(vault).map_err(|_| unreadable_pack("the plugins cannot be read"))?;
     let mut out = Vec::new();
-
     for activation in activations {
-        let Some(plugin) = plugins.iter().find(|p| p.id == activation.plugin_id) else {
-            continue;
-        };
-        if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::Rules) {
-            continue;
-        }
-        let Some(pack) = plugin
-            .rule_packs
+        let Some((plugin, pack)) = plugins
             .iter()
-            .find(|p| p.id == activation.pack_id)
+            .find(|p| p.id == activation.plugin_id && enforces_packs(p))
+            .and_then(|p| Some((p, p.rule_packs.iter().find(|k| k.id == activation.pack_id)?)))
         else {
             continue;
         };
-
-        match &activation.environment_id {
-            None => {
-                if plugin.environments.is_empty() {
-                    for (idx, spec) in pack.rules.iter().enumerate() {
-                        let id = format!("plugin:{}:{}:global:{idx}", plugin.id, pack.id);
-                        if let Some(rule) = spec.materialize(
-                            id,
-                            RuleScope::Global,
-                            String::new(),
-                            plugin.updated_at,
-                        ) {
-                            out.push((
-                                rule,
-                                plugin.id.clone(),
-                                plugin.name.clone(),
-                                pack.id.clone(),
-                                pack.name.clone(),
-                            ));
-                        }
-                    }
-                } else {
-                    // A plugin restricted to specific environments never affects environments outside its scope.
-                    for env_id in &plugin.environments {
-                        for (idx, spec) in pack.rules.iter().enumerate() {
-                            let id = format!("plugin:{}:{}:{env_id}:{idx}", plugin.id, pack.id);
-                            if let Some(rule) = spec.materialize(
-                                id,
-                                RuleScope::Environment,
-                                env_id.clone(),
-                                plugin.updated_at,
-                            ) {
-                                out.push((
-                                    rule,
-                                    plugin.id.clone(),
-                                    plugin.name.clone(),
-                                    pack.id.clone(),
-                                    pack.name.clone(),
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-            Some(env_id) => {
-                if !plugin.environments.is_empty()
-                    && !plugin.environments.iter().any(|allowed| allowed == env_id)
-                {
-                    continue;
-                }
-                for (idx, spec) in pack.rules.iter().enumerate() {
-                    let id = format!("plugin:{}:{}:{env_id}:{idx}", plugin.id, pack.id);
-                    if let Some(rule) = spec.materialize(
-                        id,
-                        RuleScope::Environment,
-                        env_id.clone(),
-                        plugin.updated_at,
-                    ) {
-                        out.push((
-                            rule,
-                            plugin.id.clone(),
-                            plugin.name.clone(),
-                            pack.id.clone(),
-                            pack.name.clone(),
-                        ));
-                    }
-                }
+        // A global activation of a plugin restricted to some environments covers those only.
+        let scopes: Vec<Option<&str>> = match &activation.environment_id {
+            Some(env) if plugin.covers(env) => vec![Some(env)],
+            Some(_) => Vec::new(),
+            None if plugin.environments.is_empty() => vec![None],
+            None => plugin
+                .environments
+                .iter()
+                .map(|e| Some(e.as_str()))
+                .collect(),
+        };
+        for env in scopes {
+            for (index, spec) in pack.rules.iter().enumerate() {
+                out.push(spec.materialize(plugin, pack, env, index)?);
             }
         }
     }
-    out
+    Ok(out)
 }
 
-/// All effective policy rules: user rules followed by active plugin pack rules.
+fn enforces_packs(plugin: &Plugin) -> bool {
+    plugin.enabled && plugin.permissions.contains(&PluginPermission::Rules)
+}
+
+/// All effective policy rules: user rules followed by active plugin pack rules. An error means the
+/// policy is unknown: callers refuse the call.
 /// `policy::decide` always checks every Block rule before any Approve rule, so a plugin pack
 /// can never relax a block set by the user.
-pub(crate) fn effective_rules(vault: &Vault) -> Vec<Rule> {
+pub(crate) fn effective_rules(vault: &Vault) -> Result<Vec<Rule>> {
     let mut rules = vault.data().rules.clone();
-    if vault.data().enabled_rule_packs.is_empty() {
-        return rules;
-    }
-    rules.extend(
-        expand_active_plugin_rules(vault)
-            .into_iter()
-            .map(|(rule, _, _, _, _)| rule),
-    );
-    rules
+    rules.extend(active_pack_rules(vault)?);
+    Ok(rules)
 }
 
 /// Rule views for the desktop Rules UI, tagging plugin-sourced rules with their origin.
-pub(crate) fn effective_rule_views(vault: &Vault, environment_id: Option<&str>) -> Vec<RuleView> {
+pub(crate) fn effective_rule_views(
+    vault: &Vault,
+    environment_id: Option<&str>,
+) -> Result<Vec<RuleView>> {
     let now = vault.now();
-    let mut views: Vec<RuleView> = vault
-        .data()
-        .rules
-        .iter()
+    Ok(effective_rules(vault)?
+        .into_iter()
         .filter(|r| {
             r.scope == RuleScope::Global || environment_id.is_none_or(|id| r.environment_id == id)
         })
-        .map(|rule| RuleView {
-            rule: rule.clone(),
-            expired: rule.is_expired(now),
-            plugin_id: None,
-            plugin_name: None,
-            pack_id: None,
-            pack_name: None,
-        })
-        .collect();
+        .map(|rule| RuleView::new(rule, now))
+        .collect())
+}
 
-    if !vault.data().enabled_rule_packs.is_empty() {
-        for (rule, plugin_id, plugin_name, pack_id, pack_name) in expand_active_plugin_rules(vault)
-        {
-            if rule.scope == RuleScope::Global
-                || environment_id.is_none_or(|id| rule.environment_id == id)
-            {
-                views.push(RuleView {
-                    expired: rule.is_expired(now),
-                    rule,
-                    plugin_id: Some(plugin_id),
-                    plugin_name: Some(plugin_name),
-                    pack_id: Some(pack_id),
-                    pack_name: Some(pack_name),
-                });
-            }
-        }
+/// Refuses an MCP client's change that would stop enforcing a pack the user turned on.
+pub(super) fn refuse_client_change(vault: &Vault, plugin: &Plugin) -> Result<()> {
+    let activations = &vault.data().enabled_rule_packs;
+    if plugin.enabled && activations.iter().any(|a| a.plugin_id == plugin.id) {
+        return Err(invalid(format!(
+            "plugin {:?} has a rule pack the user turned on, so an agent cannot change, restore or delete it (renaming is fine): ask the user to edit it in Odx Settings > Plugins, or to turn the pack off in Rules first",
+            plugin.name
+        )));
     }
-    views
+    Ok(())
+}
+
+/// Drops the activations of packs whose rules are not the ones the user turned on (`previous`), so
+/// turning the plugin on again never enforces different rules without asking.
+pub(super) fn drop_changed_activations(
+    vault: &mut Vault,
+    previous: &Plugin,
+    packs: &[PluginRulePack],
+) -> Result<()> {
+    let same = |id: &str| {
+        let rules =
+            |packs: &[PluginRulePack]| packs.iter().find(|p| p.id == id).map(|p| p.rules.clone());
+        rules(packs).is_some_and(|now| Some(now) == rules(&previous.rule_packs))
+    };
+    let stale = |a: &EnabledRulePack| a.plugin_id == previous.id && !same(&a.pack_id);
+    if !vault.data().enabled_rule_packs.iter().any(stale) {
+        return Ok(());
+    }
+    vault.update(|data| {
+        data.enabled_rule_packs.retain(|a| !stale(a));
+        Ok(())
+    })
 }
 
 fn rule_pack_views(vault: &Vault, environment_id: Option<&str>) -> Result<Vec<RulePackView>> {
-    let plugins: Vec<Plugin> = list(vault, PLUGIN)?;
+    let plugins = plugins_in(vault)?;
     let activations = &vault.data().enabled_rule_packs;
     let mut out = Vec::new();
-    for plugin in plugins {
-        if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::Rules) {
+    for plugin in plugins.iter() {
+        if !enforces_packs(plugin) {
             continue;
         }
         if let Some(env_id) = environment_id
-            && !plugin.environments.is_empty()
-            && !plugin.environments.iter().any(|allowed| allowed == env_id)
+            && !plugin.covers(env_id)
         {
             continue;
         }
-        for pack in plugin.rule_packs {
+        for pack in &plugin.rule_packs {
             let enabled_global = activations.iter().any(|a| {
                 a.plugin_id == plugin.id && a.pack_id == pack.id && a.environment_id.is_none()
             });
@@ -408,7 +379,7 @@ fn rule_pack_views(vault: &Vault, environment_id: Option<&str>) -> Result<Vec<Ru
                 plugin_id: plugin.id.clone(),
                 plugin_name: plugin.name.clone(),
                 plugin_icon: plugin.icon.clone(),
-                pack,
+                pack: pack.clone(),
                 enabled_global,
                 enabled_environments,
             });
@@ -437,7 +408,7 @@ impl Core {
         if enabled {
             let plugin: Plugin = get(v, PLUGIN, plugin_id)?
                 .ok_or_else(|| invalid(format!("plugin {plugin_id} not found")))?;
-            if !plugin.enabled || !plugin.permissions.contains(&PluginPermission::Rules) {
+            if !enforces_packs(&plugin) {
                 return Err(invalid(
                     "plugin must be enabled and hold the rules permission",
                 ));
@@ -447,9 +418,7 @@ impl Core {
             }
             if let Some(env_id) = environment_id {
                 let _ = v.data().environment(env_id)?;
-                if !plugin.environments.is_empty()
-                    && !plugin.environments.iter().any(|allowed| allowed == env_id)
-                {
+                if !plugin.covers(env_id) {
                     return Err(invalid("plugin is not allowed on this environment"));
                 }
             }
@@ -469,12 +438,22 @@ impl Core {
             }
             Ok(())
         })?;
-        let result = rule_pack_views(v, environment_id)?;
+        let result = rule_pack_views(v, environment_id);
         if !enabled {
             let prefix = plugin_rule_id_prefix(plugin_id, Some(pack_id));
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
         }
-        Ok(result)
+        match environment_id {
+            Some(env_id) => {
+                self.clear_environment_health_checks(env_id);
+                self.clear_environment_facts(env_id);
+            }
+            None => {
+                self.clear_all_health_checks();
+                self.clear_all_facts();
+            }
+        }
+        result
     }
 }
 
@@ -565,5 +544,85 @@ mod tests {
         }))
         .unwrap();
         assert!(clean_rule_packs(&[bad_unlink]).is_err());
+    }
+
+    #[test]
+    fn packs_fit_the_total_cap() {
+        let rule = json!({
+            "action": "block", "model_selector": { "kind": "all" }, "operations": ["read"],
+            "kind": "fields",
+            "field_selectors": [{ "kind": "regex", "pattern": "a".repeat(250) },
+                                { "kind": "regex", "pattern": "b".repeat(250) }]
+        });
+        let packs = |count: usize| -> Vec<PluginRulePack> {
+            (0..count)
+                .map(|i| {
+                    serde_json::from_value(
+                        json!({"id": format!("p{i}"), "name": "Pack", "rules": vec![rule.clone(); 50]}),
+                    )
+                    .unwrap()
+                })
+                .collect()
+        };
+        assert!(clean_rule_packs(&packs(1)).is_ok());
+        let error = clean_rule_packs(&packs(3)).unwrap_err();
+        assert!(error.to_string().contains("65536 bytes"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_active_pack_refuses_every_call_and_revisions_follow_the_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault =
+            Vault::create(dir.path().join("vault.sqlite3"), "fictional password").unwrap();
+        let store = |vault: &Vault, pattern: &str, at: &str| {
+            let plugin = json!({
+                "id": "p1", "name": "Guard", "html": "", "permissions": ["rules"], "enabled": true,
+                "author": "user", "updated_at": at,
+                "rule_packs": [{ "id": "secrets", "name": "Secrets", "rules": [{
+                    "action": "block", "model_selector": { "kind": "all" }, "operations": ["read"],
+                    "kind": "fields", "field_selectors": [{ "kind": "regex", "pattern": pattern }]
+                }]}]
+            });
+            put(
+                vault,
+                PLUGIN,
+                "p1",
+                vault.now(),
+                &serde_json::to_vec(&plugin).unwrap(),
+            )
+            .unwrap();
+        };
+        store(&vault, "password", "2026-01-01T00:00:00Z");
+        assert!(effective_rules(&vault).unwrap().is_empty());
+        vault
+            .update(|data| {
+                data.enabled_rule_packs.push(EnabledRulePack {
+                    plugin_id: "p1".into(),
+                    pack_id: "secrets".into(),
+                    environment_id: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let first = effective_rules(&vault).unwrap();
+        assert_eq!(first.len(), 1);
+        let trace = crate::policy::trace_rule(&first[0]);
+        assert_eq!(trace.pack.as_deref(), Some("Secrets"));
+        assert_eq!(trace.plugin.as_deref(), Some("Guard"));
+
+        // The same rule id under a later version of the plugin is another revision.
+        store(&vault, "token", "2026-01-02T00:00:00Z");
+        let second = effective_rules(&vault).unwrap();
+        assert_eq!(second[0].id, first[0].id);
+        assert!(second[0].revision > first[0].revision);
+
+        // A rule stored by another version that no longer compiles is a block Odx cannot enforce.
+        store(&vault, "(", "2026-01-03T00:00:00Z");
+        let error = effective_rules(&vault).unwrap_err();
+        assert_eq!(error.code(), "validation.rule.pack_unreadable");
+        assert!(
+            error.to_string().contains("Secrets of plugin Guard"),
+            "{error}"
+        );
     }
 }

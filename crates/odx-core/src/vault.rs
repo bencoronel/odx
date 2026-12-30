@@ -17,6 +17,8 @@ pub struct Vault {
     pub(crate) data: VaultData,
     pub(crate) clock: crate::config::Clock,
     pub(crate) generation: u64,
+    /// Parsed plugins, dropped with the vault; every write to a plugin row clears it.
+    pub(crate) plugins: Mutex<Option<Arc<Vec<crate::extensions::Plugin>>>>,
 }
 impl Vault {
     pub(crate) fn exists(path: &Path) -> bool {
@@ -83,6 +85,7 @@ impl Vault {
             data,
             clock: crate::config::Clock::new(None),
             generation: 0,
+            plugins: Mutex::new(None),
         })
     }
     /// Synchronous I/O and KDF; call outside Tokio worker threads.
@@ -103,6 +106,7 @@ impl Vault {
             data,
             clock: crate::config::Clock::new(floor),
             generation: 0,
+            plugins: Mutex::new(None),
         };
         // Add the reserved local profile once to older vaults without changing existing grants, and keep its label.
         let stdio = |g: &crate::clients::ClientGrant| g.id == crate::clients::STDIO_CLIENT_ID;

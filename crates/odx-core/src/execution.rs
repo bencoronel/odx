@@ -390,16 +390,75 @@ pub(crate) struct AuditedCall<'a, A> {
     pub(crate) read_relations: Option<crate::policy::ReadRelations>,
 }
 
+/// The record of a read in progress. Dropped with it, because its caller stopped waiting (a deadline, a cancelled
+/// request), it closes the record as failed: nothing else would, and Activity would show it in progress for good.
+struct OpenRead(Option<(crate::audit::AuditRequest, Option<String>, String, String)>);
+impl Drop for OpenRead {
+    fn drop(&mut self) {
+        if let Some((mut audit, client_id, environment_id, operation)) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            audit.details.duration_ms = Some(audit.started.elapsed().as_millis() as u64);
+            let event = crate::audit::AuditEvent {
+                request_id: Some(audit.id),
+                details: Some(audit.details),
+                at: chrono::Utc::now(),
+                client_id,
+                environment_id,
+                operation,
+                outcome: AuditOutcome::Failed.as_str().into(),
+            };
+            let log = audit.log;
+            runtime.spawn_blocking(move || log.append_closing(&event));
+        }
+    }
+}
+
 impl Core {
+    /// `env` with the credential the vault holds now.
+    async fn with_stored_credential(&self, env: &Environment) -> Result<Environment> {
+        let s = self.inner.lock().await;
+        let stored = s.vault()?.data().connection_environment(&env.id)?;
+        Ok(Environment {
+            secret: stored.secret,
+            headers: stored.headers,
+            credential_revision: stored.credential_revision,
+            needs_sign_in: stored.needs_sign_in,
+            ..env.clone()
+        })
+    }
     /// Take a slot, record "attempted", check the environment is unchanged (else "not_sent"), log in (counted
     /// in `up`), run `before_send` (else "not_sent"; it returns the environment to send with), execute, and close
     /// the record with the outcome. The slot is released after the outcome is logged, so drain() waits for it.
-    pub(crate) async fn audited_call<A, F, Fut>(
+    pub(crate) fn audited_call<'a, A, F, Fut>(
+        &'a self,
+        audit: AuditRequest,
+        call: AuditedCall<'a, A>,
+        up: &'a mut Upstream,
+        before_send: F,
+    ) -> std::pin::Pin<Box<impl Future<Output = Result<(Value, usize)>>>>
+    where
+        A: FnOnce(i64) -> Value,
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Environment>>,
+    {
+        // On the heap: the callers nest deep enough to overflow a 2 MiB thread stack in debug builds.
+        Box::pin(async move {
+            let mut open = OpenRead(None);
+            let result = self
+                .audited_call_steps(audit, call, up, before_send, &mut open)
+                .await;
+            open.0 = None;
+            result
+        })
+    }
+    async fn audited_call_steps<A, F, Fut>(
         &self,
         mut audit: AuditRequest,
         call: AuditedCall<'_, A>,
         up: &mut Upstream,
         before_send: F,
+        open: &mut OpenRead,
     ) -> Result<(Value, usize)>
     where
         A: FnOnce(i64) -> Value,
@@ -424,6 +483,14 @@ impl Core {
             Err(error) if call.recorded => return not_sent(audit, error).await,
             Err(error) => return Err(error),
         };
+        if !call.write {
+            open.0 = Some((
+                audit.clone(),
+                actor.map(str::to_owned),
+                env.id.clone(),
+                operation.to_owned(),
+            ));
+        }
         if let Err(error) = self
             .log_open(
                 audit.clone(),
@@ -447,6 +514,11 @@ impl Core {
         {
             return not_sent(audit, error).await;
         }
+        // A sign-in during that wait keeps the revision: use its credential, not the one read before.
+        let env = &match self.with_stored_credential(env).await {
+            Ok(env) => env,
+            Err(error) => return not_sent(audit, error).await,
+        };
         if env.credential_provider.is_some() && env.needs_sign_in {
             let error = OdxError::SignInRequired;
             audit.finish_odx_error(env, &error);
@@ -467,7 +539,7 @@ impl Core {
                 uid
             }
             Err(error) => {
-                let error = self.handle_auth_rejection(&env.id, error).await;
+                let error = self.handle_auth_rejection(env, error).await;
                 audit.finish_odx_error(env, &error);
                 self.log_outcome_as(audit, actor, &env.id, operation, AuditOutcome::Failed)
                     .await?;
@@ -475,7 +547,9 @@ impl Core {
             }
         };
         let send_with = match before_send().await {
-            Ok(env) => env,
+            // Built before the wait, it may hold the old credential; never replace a newer one.
+            Ok(prepared) if prepared.credential_revision < env.credential_revision => env.clone(),
+            Ok(prepared) => prepared,
             Err(error) => return not_sent(audit, error).await,
         };
         let sent_args = (call.args)(uid);
@@ -498,7 +572,7 @@ impl Core {
         up.odoo += sent.elapsed();
         let result = match result {
             Ok(ok) => Ok(ok),
-            Err(error) => Err(self.handle_auth_rejection(&env.id, error).await),
+            Err(error) => Err(self.handle_auth_rejection(&send_with, error).await),
         };
         if call.write {
             // Every Odoo write (approved, free or Terminal) passes here: cached dashboard reads may be stale.
@@ -517,8 +591,8 @@ impl Core {
                     let current = {
                         let s = self.inner.lock().await;
                         s.vault()
+                            .and_then(|v| Ok((crate::extensions::effective_rules(v)?, v.now())))
                             .ok()
-                            .map(|v| (crate::extensions::effective_rules(v), v.now()))
                     };
                     match (current, initial_policy) {
                         (Some(current), Some(initial)) => crate::policy::apply_read_policy(
@@ -554,6 +628,7 @@ impl Core {
             Err(OdxError::Uncertain(_)) => AuditOutcome::Uncertain,
             Err(_) => AuditOutcome::Failed,
         };
+        open.0 = None;
         let logged = self
             .log_outcome_as(audit, actor, &env.id, operation, outcome)
             .await;

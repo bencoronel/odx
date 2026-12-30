@@ -120,7 +120,6 @@ async fn shell_requires_confirmation_and_respects_read_only() {
         (env.id.as_str(), "copy", json!([[1]])),
         (env.id.as_str(), "action_custom", json!([])),
         (env.id.as_str(), "read_group_custom", json!([])),
-        ("missing", "write", json!([[1], {"name":"x"}])),
     ] {
         assert_eq!(
             core.shell_call(call(env_id, "res.partner", method, args, false))
@@ -138,6 +137,20 @@ async fn shell_requires_confirmation_and_respects_read_only() {
             sim.counts.queries()
         ),
         (1, logins, queries)
+    );
+    // The confirmation shows the context of a real connection, so an unknown one has nothing to confirm.
+    assert_eq!(
+        core.shell_call(call(
+            "missing",
+            "res.partner",
+            "write",
+            json!([[1], {"name":"x"}]),
+            false
+        ))
+        .await
+        .unwrap_err()
+        .code,
+        "environment_unavailable"
     );
 
     assert_eq!(

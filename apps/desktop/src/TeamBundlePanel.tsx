@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ipc, type Dashboard, type DashboardDraft, type DashboardWidget, type Environment, type EnvironmentProxyInput, type Health, type Plugin, type PluginDraft, type ProxyView, type Rule, type RuleDraft, type SavedViewDraft, type Stage, type Theme, type ThemeDraft } from "./ipc";
+import { ipc, type Dashboard, type DashboardDraft, type DashboardWidget, type Environment, type EnvironmentProxyInput, type Health, type Plugin, type ProxyView, type Rule, type RuleDraft, type SavedViewDraft, type Stage, type Theme, type ThemeDraft } from "./ipc";
 import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
 import { StageBadge } from "./StageBadge";
@@ -15,6 +15,8 @@ import {
   writePendingBundleRelinksRaw,
   writeSnippets,
 } from "./prefs";
+import { asText, bundlePlugin, environmentNames, objects, parsePlugins, relinkPluginWidgets, resolvePluginScopes, samePlugin, type BundlePlugin, type ScopeWarning } from "./pluginBundle";
+import { ScopeWarnings } from "./ScopeWarnings";
 import { Banner, Button, IconButton, PanelHeader, cx, panel, panelBody, settingRow } from "./ui";
 
 
@@ -60,8 +62,6 @@ export type BundleDashboard = {
 
 export type BundleRule = Omit<RuleDraft, "id" | "environment_id" | "expires_at">;
 export type BundleTheme = Omit<ThemeDraft, "id">;
-/** `ref`: its id where it was exported, so imported widgets that name it point at the local copy. */
-export type BundlePlugin = Omit<PluginDraft, "id"> & { ref: string };
 export type BundleSnippet = { name: string; command: string };
 
 export type TeamBundle = {
@@ -287,25 +287,6 @@ export function relinkBundleDashboard(
 }
 
 export const bundleTheme = (theme: Theme): BundleTheme => ({ name: theme.name, base: theme.base, tokens: theme.tokens, background: theme.background ?? null, widget_css: theme.widget_css ?? null, icons: theme.icons ?? {}, zone_css: theme.zone_css ?? {} });
-export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
-  ref: plugin.id, name: plugin.name, description: plugin.description, icon: plugin.icon, html: plugin.html,
-  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements,
-  ...(plugin.table_views?.length ? { table_views: plugin.table_views } : {}), actions: plugin.actions, hosts: plugin.hosts, tools: plugin.tools ?? [],
-  ...(plugin.credential_flows?.length ? { credential_flows: plugin.credential_flows } : {}),
-  ...(plugin.rule_packs?.length ? { rule_packs: plugin.rule_packs } : {}),
-  ...(plugin.health_checks?.length ? { health_checks: plugin.health_checks } : {}),
-  ...(plugin.environment_sources?.length ? { environment_sources: plugin.environment_sources } : {}),
-  ...(plugin.resources?.length ? { resources: plugin.resources } : {}),
-  ...(plugin.prompts?.length ? { prompts: plugin.prompts } : {}),
-  ...(plugin.environment_facts?.length ? { environment_facts: plugin.environment_facts } : {}),
-  ...(plugin.context_rules?.length ? { context_rules: plugin.context_rules } : {}),
-  ...(plugin.links?.length ? { links: plugin.links } : {}),
-});
-
-const objects = (raw: unknown): Record<string, unknown>[] =>
-  Array.isArray(raw) ? raw.filter((item): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item)) : [];
-const strings = (raw: unknown): string[] => Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
-const asText = (raw: unknown): string => typeof raw === "string" ? raw : "";
 
 // Shape only: the core validates tokens, images and permissions again on save.
 function parseThemes(raw: unknown): BundleTheme[] {
@@ -318,52 +299,6 @@ function parseThemes(raw: unknown): BundleTheme[] {
     icons: Object.fromEntries(Object.entries(th.icons && typeof th.icons === "object" ? th.icons : {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
     zone_css: Object.fromEntries(Object.entries(th.zone_css && typeof th.zone_css === "object" ? th.zone_css : {}).filter(([, v]) => typeof v === "string")) as Record<string, string>,
   }));
-}
-
-/** Identity of a plugin's code and declarative manifest: empty HTML needs more than `html` to avoid collisions. */
-const pluginKey = (plugin: Omit<PluginDraft, "id">) => plugin.html.trim() || JSON.stringify({
-  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, table_views: plugin.table_views ?? [], actions: plugin.actions, hosts: plugin.hosts,
-  tools: plugin.tools ?? [], credential_flows: plugin.credential_flows ?? [], rule_packs: plugin.rule_packs ?? [],
-  health_checks: plugin.health_checks ?? [], environment_sources: plugin.environment_sources ?? [], links: plugin.links ?? [],
-});
-
-export function parsePlugins(raw: unknown): BundlePlugin[] {
-  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context", "context_rules"];
-  const placements = ["page", "environment", "environment_tab", "widget", "approval", "status", "table_view"];
-  const cleanPlacements = (p: Record<string, unknown>) => strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"];
-  return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || cleanPlacements(p).length === 0)).map((p) => ({
-    ref: asText(p.ref),
-    name: asText(p.name).trim(),
-    description: asText(p.description),
-    icon: asText(p.icon),
-    html: asText(p.html),
-    permissions: strings(p.permissions).filter((x) => permissions.includes(x)) as BundlePlugin["permissions"],
-    models: strings(p.models),
-    placements: cleanPlacements(p),
-    ...(Array.isArray(p.table_views) ? { table_views: p.table_views as BundlePlugin["table_views"] } : {}),
-    actions: objects(p.actions).filter((a) => asText(a.id) && asText(a.label))
-      .map((a) => ({ id: asText(a.id), label: asText(a.label), ...(asText(a.model) ? { model: asText(a.model) } : {}) })),
-    hosts: strings(p.hosts),
-    tools: objects(p.tools).filter((tool) => asText(tool.name)).map((tool) => ({ name: asText(tool.name), description: asText(tool.description) })),
-    ...(Array.isArray(p.credential_flows) ? { credential_flows: p.credential_flows as BundlePlugin["credential_flows"] } : {}),
-    ...(Array.isArray(p.rule_packs) ? { rule_packs: p.rule_packs as BundlePlugin["rule_packs"] } : {}),
-    ...(Array.isArray(p.health_checks) ? { health_checks: p.health_checks as BundlePlugin["health_checks"] } : {}),
-    ...(Array.isArray(p.environment_sources) ? { environment_sources: p.environment_sources as BundlePlugin["environment_sources"] } : {}),
-    ...(Array.isArray(p.resources) ? { resources: p.resources as BundlePlugin["resources"] } : {}),
-    ...(Array.isArray(p.prompts) ? { prompts: p.prompts as BundlePlugin["prompts"] } : {}),
-    ...(Array.isArray(p.environment_facts) ? { environment_facts: p.environment_facts as BundlePlugin["environment_facts"] } : {}),
-    ...(Array.isArray(p.context_rules) ? { context_rules: p.context_rules as BundlePlugin["context_rules"] } : {}),
-    ...(Array.isArray(p.links) ? { links: p.links as BundlePlugin["links"] } : {}),
-  }));
-}
-
-/** Widgets naming a plugin by its exported id point at the local plugin it became (by name, or the new copy). */
-export function relinkPluginWidgets(widgets: DashboardWidget[], pluginIds: ReadonlyMap<string, string>): DashboardWidget[] {
-  return widgets.map((w) => {
-    if (w.spec.kind !== "artifact" || !w.spec.plugin) return w;
-    const id = pluginIds.get(w.spec.plugin);
-    return id ? { ...w, spec: { ...w.spec, plugin: id } } : w;
-  });
 }
 
 export function parseBundleDashboard(d: Record<string, unknown>): BundleDashboard {
@@ -475,6 +410,7 @@ export default function TeamBundlePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorState>("");
   const [note, setNote] = useState("");
+  const [scopeWarnings, setScopeWarnings] = useState<ScopeWarning[]>([]);
   const [preview, setPreview] = useState<TeamBundle | null>(null);
   const [previewStats, setPreviewStats] = useState<PreviewStats | null>(null);
   const [pickViews, setPickViews] = useState(true);
@@ -666,7 +602,7 @@ export default function TeamBundlePanel({
       snippets: filter?.snippets === false ? [] : source.snippets,
       tag_colors: filter?.colors === false ? {} : source.tagColors,
       ...(filter?.themes !== false && source.themes.length ? { themes: source.themes.map(bundleTheme) } : {}),
-      ...(filter?.plugins !== false && source.plugins.length ? { plugins: source.plugins.map(bundlePlugin) } : {}),
+      ...(filter?.plugins !== false && source.plugins.length ? { plugins: source.plugins.map((plugin) => bundlePlugin(plugin, environmentNames(source.envs))) } : {}),
     };
   }
 
@@ -674,6 +610,7 @@ export default function TeamBundlePanel({
     setBusy(true);
     setError("");
     setNote("");
+    setScopeWarnings([]);
     try {
       const source = useSelection && exportSource ? exportSource : await loadExportSource();
       const bundle = useSelection
@@ -716,6 +653,7 @@ export default function TeamBundlePanel({
   async function loadPreviewText(text: string) {
     setError("");
     setNote("");
+    setScopeWarnings([]);
     const parsed = parseBundle(text);
     if (!parsed) {
       setError(t("settingsPage.bundle.invalid"));
@@ -732,8 +670,7 @@ export default function TeamBundlePanel({
     ]);
     const themeNames = new Set((existingThemes ?? []).map((th) => th.name.toLowerCase()));
     const newThemesCount = (parsed.themes ?? []).filter((th) => !themeNames.has(th.name.toLowerCase())).length;
-    const pluginCode = new Set((existingPlugins ?? []).map(pluginKey));
-    const newPluginsCount = (parsed.plugins ?? []).filter((p) => !pluginCode.has(pluginKey(p))).length;
+    const newPluginsCount = (parsed.plugins ?? []).filter((p) => { const { plugin } = resolvePluginScopes(p, existingEnvs); return !plugin || !samePlugin(existingPlugins ?? [], plugin); }).length;
     const existingEnvKeys = new Set(existingEnvs.map((e) => envKey(e)));
     const newEnvs = parsed.environments.filter((e) => !existingEnvKeys.has(envKey(e)));
     const existingProxyNames = new Set((existingProxyView?.proxies ?? []).map((p) => p.name.toLowerCase()));
@@ -883,6 +820,7 @@ export default function TeamBundlePanel({
     setBusy(true);
     setError("");
     setNote("");
+    setScopeWarnings([]);
     try {
       let viewsAdded = 0;
       let snippetsAdded = 0;
@@ -898,22 +836,27 @@ export default function TeamBundlePanel({
       let pluginsAdded = 0;
       const pluginIds = new Map<string, string>();
       if (preview.plugins?.length) {
-        const existing = await Promise.resolve().then(() => ipc.plugins()).catch(() => [] as Plugin[]);
-        const byKey = new Map(existing.map((p) => [pluginKey(p), p.id]));
+        const existing = [...await Promise.resolve().then(() => ipc.plugins()).catch(() => [] as Plugin[])];
+        const warnings: ScopeWarning[] = [];
         const names = new Set(existing.map((p) => p.name.toLowerCase()));
-        for (const { ref, ...draft } of preview.plugins) {
-          const key = pluginKey(draft);
-          let id = byKey.get(key);
+        for (const shared of preview.plugins) {
+          const resolved = resolvePluginScopes(shared, existingEnvs);
+          if (pickPlugins) warnings.push(...resolved.warnings);
+          if (!resolved.plugin) continue;
+          const { ref, ...draft } = resolved.plugin;
+          let id = samePlugin(existing, resolved.plugin)?.id;
           if (!id && pickPlugins) {
             let name = draft.name;
             for (let n = 2; names.has(name.toLowerCase()); n++) name = `${draft.name} (${n})`;
-            id = (await ipc.savePlugin({ ...draft, name, id: null })).id;
-            byKey.set(key, id);
+            const saved = await ipc.savePlugin({ ...draft, name, id: null });
+            id = saved.id;
+            existing.push({ ...draft, ...saved });
             names.add(name.toLowerCase());
             pluginsAdded++;
           }
           if (id && ref) pluginIds.set(ref, id);
         }
+        setScopeWarnings(warnings);
       }
       if (pickThemes && preview.themes?.length) {
         const existing = await Promise.resolve().then(() => ipc.themes()).catch(() => [] as Theme[]);
@@ -1155,6 +1098,7 @@ export default function TeamBundlePanel({
     setBusy(true);
     setError("");
     setNote("");
+    setScopeWarnings([]);
     let saved = 0;
     try {
       for (const env of readyEnvs) {
@@ -1222,6 +1166,7 @@ export default function TeamBundlePanel({
     </div>
     {error && <div className={cx(panelBody, "border-t border-line")}><Banner tone="danger" compact role="alert"><Icon name="alert" />{typeof error === "string" ? error : formatAppError(error)}</Banner></div>}
     {note && <div className={cx(panelBody, "border-t border-line")}><Banner tone="ok" compact role="status"><Icon name="check" />{note}</Banner></div>}
+    {scopeWarnings.length > 0 && <div className={cx(panelBody, "border-t border-line")}><ScopeWarnings warnings={scopeWarnings} /></div>}
 
     {exportSource && (
       <div className={cx(panelBody, "grid gap-2.5 border-t border-line bg-surface-2 min-w-0")}>

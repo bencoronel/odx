@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentsPage from "./EnvironmentsPage";
 import { ROOM_FOR_ACTIVITY } from "./EnvironmentActivity";
 import { forgetHealth } from "./HealthChip";
 import { ipc, type Environment, type ActivityEvent, type Pending } from "./ipc";
-import { envFixture, envNamed } from "./test/fixtures";
+import { reportedFact } from "./pluginHost";
+import { envFixture, envNamed, pluginFixture } from "./test/fixtures";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environment
 // Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
 const health = vi.hoisted(() => new Map<string, string>());
 vi.mock("./HealthChip", () => ({
+  autoCheck: (item: { has_secret: boolean; credential_provider?: unknown }) => item.has_secret || !!item.credential_provider,
   HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealthChanges: () => 0,
   hasConnectionProblem: (env: { id: string }) => health.has(env.id) && health.get(env.id) !== "ok",
 }));
@@ -805,4 +807,37 @@ it("asks before bulk-updating credentials of environments with pending requests"
   expect(updateEnvironment).not.toHaveBeenCalled();
   fireEvent.click(within(confirm).getByRole("button", { name: "Save and revoke" }));
   await waitFor(() => expect(updateEnvironment).toHaveBeenCalledTimes(2));
+});
+
+it("asks an imported environment without a key for facts only on a click", async () => {
+  const plugin = pluginFixture({ environment_facts: [{ key: "version", label: "Version", kind: "server_version" }] } as unknown as Partial<ReturnType<typeof pluginFixture>>);
+  vi.mocked(ipc.environmentFactsGet).mockClear().mockResolvedValue([]);
+  render(withProps({ envs: [{ ...env, has_secret: false }], factPlugins: [plugin] }));
+  const panel = within(await screen.findByRole("region", { name: "Metadata" }));
+  await act(async () => { await Promise.resolve(); });
+  expect(ipc.environmentFactsGet).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(ipc.environmentFactsGet).toHaveBeenCalledWith(env.id, true));
+});
+
+it("loads facts when their plugin is turned on, shows a page's report at once and says when a refresh fails", async () => {
+  const fact = { plugin_id: "p1", plugin_name: "Helper", key: "branch", label: "Branch", value: "main", computed_at: "2026-12-01T10:00:00Z" };
+  const plugin = pluginFixture({ environment_facts: [{ key: "branch", label: "Branch", kind: "bridge" }] } as unknown as Partial<ReturnType<typeof pluginFixture>>);
+  vi.mocked(ipc.environmentFactsGet).mockClear().mockResolvedValue([]);
+  const { rerender } = render(withProps({}));
+  await waitFor(() => expect(ipc.environmentFactsGet).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("region", { name: "Metadata" })).toBeNull();
+  vi.mocked(ipc.environmentFactsGet).mockResolvedValue([fact]);
+  vi.mocked(ipc.environmentFactsCached).mockResolvedValueOnce({ [env.id]: [fact] });
+  rerender(withProps({ factPlugins: [plugin] }));
+  const panel = within(await screen.findByRole("region", { name: "Metadata" }));
+  expect(await panel.findByText("main")).toBeTruthy();
+  act(() => reportedFact({ environmentId: env.id, fact: { ...fact, value: "release" } }));
+  expect(panel.getByText("release")).toBeTruthy();
+  expect(panel.queryByText("main")).toBeNull();
+  vi.mocked(ipc.environmentFactsGet).mockRejectedValueOnce({ code: "app.invalid_input" });
+  fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
+  expect(await panel.findByRole("alert")).toBeTruthy();
+  expect(panel.getByText("release")).toBeTruthy();
+  vi.mocked(ipc.environmentFactsGet).mockResolvedValue([]);
 });

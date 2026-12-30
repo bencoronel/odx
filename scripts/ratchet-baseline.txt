@@ -23,4 +23,3 @@ ts-local-storage	apps/desktop/src/ListResizer.tsx	2
 ts-local-storage	apps/desktop/src/PanelTitle.tsx	2
 ts-local-storage	apps/desktop/src/tagColors.ts	2
 ts-local-storage	apps/desktop/src/windowState.ts	1
-ts-local-storage	apps/desktop/src/WindowTitleBar.tsx	4

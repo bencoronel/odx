@@ -284,13 +284,6 @@ impl Core {
         }
         // Every method outside the read catalog is a potential write.
         let write = !is_read_method(&call.method);
-        if write && !call.confirmed {
-            return Err(ToolError::new(
-                ErrorCode::ConfirmationRequired,
-                "write requires confirmation",
-                Outcome::NotSent,
-            ));
-        }
         let actor = call.client_id.clone();
         let (env, global, session) = {
             let s = self.inner.lock().await;
@@ -334,6 +327,31 @@ impl Core {
             global,
             session,
         };
+        let call_context = Value::Object(call_context);
+        if write && !call.confirmed {
+            // The user confirms what will be sent: the context plugins and settings add included.
+            let (context, context_rules) = self
+                .effective_context(
+                    &target.env,
+                    &target.global,
+                    &call_context,
+                    &call.model,
+                    &call.method,
+                )
+                .await?;
+            return Err(ToolError::new(
+                ErrorCode::ConfirmationRequired,
+                "write requires confirmation",
+                Outcome::NotSent,
+            )
+            .with_ui_error(
+                ErrorCode::ConfirmationRequired.as_str(),
+                serde_json::json!({
+                    "context": context.to_string(),
+                    "context_rules": context_rules.join(", "),
+                }),
+            ));
+        }
         let call_args = call.args;
         let started = Instant::now();
         let (data, bytes) = self
@@ -345,7 +363,7 @@ impl Core {
                     method: &call.method,
                     args: Box::new(move |_| Value::Array(call_args.clone())),
                     kwargs,
-                    call_context: &Value::Object(call_context),
+                    call_context: &call_context,
                     max_response: crate::odoo::jsonrpc::MAX_RESPONSE,
                     write,
                     via,

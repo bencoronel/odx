@@ -1,9 +1,14 @@
 import PanelTitle, { chevron, panelToggle, useCollapsed } from "./PanelTitle";
 import SettingsTable from "./SettingsTable";
 import RulesPanel from "./RulesPanel";
+import BulkActionsPanel from "./BulkActionsPanel";
+import { ExternalLinksPanel, MetadataPanel } from "./MetadataPanel";
+import { CredentialBanner, SignInButton, SignInStatus, WriteCountdown } from "./CredentialStatus";
+import type { SignIn } from "./useSignIns";
+import { covers, onReportedFact } from "./pluginHost";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ipc, type Environment, type EnvironmentDraft, type EnvironmentFactValue, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type ResolvedPluginLink, type Stage, type WriteMode } from "./ipc";
-import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
+import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, draftFrom, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
 import { ListResizer, useListWidth } from "./ListResizer";
@@ -14,20 +19,19 @@ import { ModeSelect, modeIcons, modeLabels, modeShortLabels, modeTone } from "./
 import { StageBadge, StagePicker, stageShortLabel, stageTone } from "./StageBadge";
 import Select from "./Select";
 import EnvironmentActivity, { ROOM_FOR_ACTIVITY, useWiderThan } from "./EnvironmentActivity";
-import { HealthChip, HealthDot, checkHealth, hasConnectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
-import { formatRemaining, useNow } from "./time";
-import { usePageVisible } from "./pageVisibility";
+import { HealthChip, HealthDot, autoCheck, checkHealth, hasConnectionProblem, forgetHealth, useHealthChanges } from "./HealthChip";
+import { PageVisibleProvider, usePageVisible, useStable } from "./pageVisibility";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { formatDateTime } from "./i18n/format";
 import { loadTagColors, tagChipStyle, tagDotProps, tagTone, useTagColors } from "./tagColors";
 import { useWindowState, usePreventUnload } from "./windowState";
-import TagEditor, { MAX_TAGS, sameTag, uniqueTags } from "./TagEditor";
-import EnvironmentFilters from "./EnvironmentFilters";
+import TagEditor, { sameTag, uniqueTags } from "./TagEditor";
+import EnvironmentFilters, { matchesFacts } from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
 import { FloatingMenu, MenuItems, MoreMenu } from "./Menu";
 import { modalOpen } from "./modal";
-import { Banner, Button, Chip, IconButton, PanelHeader, Props, type Tone, chip, count as countPill, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
+import { Banner, Button, IconButton, PanelHeader, Props, type Tone, chip, count as countPill, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
 
 const GROUP_BY_KEY = "odx.environments.groupBy";
 const PINNED_KEY = "odx.environments.pinned";
@@ -46,8 +50,9 @@ function readPinned(): string[] {
 
 const NO_PLUGINS: Plugin[] = [];
 const NO_FACTS: EnvironmentFactValue[] = [];
+const NO_SIGN_INS: Readonly<Record<string, SignIn>> = {};
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn, signIns = NO_SIGN_INS, onSignIn, onCancelSignIn, onDismissSignIn }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -87,6 +92,11 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   onSyncSource?: (pluginId: string, sourceId: string) => void;
   /** Chain credential flows for a list of environment ids. */
   onBatchSignIn?: (ids: string[]) => void;
+  /** Sign-ins in progress or failed, by environment; they live in App so they outlast this page's selection. */
+  signIns?: Readonly<Record<string, SignIn>>;
+  onSignIn?: (env: Environment) => void;
+  onCancelSignIn?: (id: string) => void;
+  onDismissSignIn?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
@@ -112,6 +122,9 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   const setEnvFacts = useCallback((id: string, list: EnvironmentFactValue[]) => {
     setFactsByEnv((current) => ({ ...current, [id]: list }));
   }, []);
+  useEffect(() => onReportedFact(({ environmentId, fact }) => setFactsByEnv((current) => ({
+    ...current, [environmentId]: [...(current[environmentId] ?? []).filter((other) => other.plugin_id !== fact.plugin_id || other.key !== fact.key), fact],
+  }))), []);
   const declaredFactPlugins = useMemo(() => {
     const seen = new Set<string>();
     return [...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].filter((plugin) => {
@@ -196,7 +209,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       .filter((env) => !stageFilter.length || (!!env.stage && stageFilter.includes(env.stage)))
       .filter((env) => activeTags.every((tag) => env.tags.some((other) => sameTag(other, tag))))
       .filter((env) => !problemFilter || hasConnectionProblem(env))
-      .filter((env) => !factFilter.length || factFilter.every((token) => (factsByEnv[env.id] ?? []).some((fact) => `${fact.key}=${fact.value}` === token)))
+      .filter((env) => matchesFacts(factsByEnv[env.id] ?? [], factFilter))
       .filter((env) => {
         if (!q) return true;
         const factText = (factsByEnv[env.id] ?? []).flatMap((fact) => [fact.key, fact.value, fact.label, fact.plugin_name]);
@@ -499,7 +512,8 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           credentialPlugins={credentialPlugins}
           factPlugins={declaredFactPlugins}
           linkPlugins={declaredLinkPlugins}
-          cachedFacts={factsByEnv[selected.id] ?? NO_FACTS}
+          signIn={signIns[selected.id]} onSignIn={onSignIn && (() => onSignIn(selected))} onCancelSignIn={onCancelSignIn && (() => onCancelSignIn(selected.id))} onDismissSignIn={onDismissSignIn && (() => onDismissSignIn(selected.id))}
+          facts={factsByEnv[selected.id] ?? NO_FACTS}
           onFactsChange={setEnvFacts}
           clone={async (name) => { setSelectedId((await clone(selected.id, name)).id); }}
           update={async (draft) => { await update(selected.id, draft); forgetHealth(selected.id); }}
@@ -558,14 +572,9 @@ const listChip = (tone?: Tone, selected?: boolean) => cx("inline-flex items-cent
   tone ? cx(tones[tone], "text-tone bg-tone-soft") : "text-fg-3 bg-surface-2", selected ? "border-accent" : tone ? "border-transparent" : "border-line");
 const SUGGESTION = "flex items-center gap-2 px-1.5 py-1.25 rounded-sm text-sm text-fg-2";
 
-/** Build a saved environment draft; an empty credential preserves it. Context is edited separately and ignored on update. */
-function draftFrom(env: Environment, changes: Partial<EnvironmentDraft>): EnvironmentDraft {
-  return { name: env.name, url: env.url, database: env.database, login: env.login, secret: "", protocol: env.protocol as EnvironmentDraft["protocol"], context: env.context, credential_provider: env.credential_provider ?? null, ...changes };
-}
-
 type DetailTab = "general" | "contextHeaders" | "rules" | `plugin:${string}`;
 
-function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, cachedFacts = NO_FACTS, onFactsChange }: {
+function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, facts = NO_FACTS, onFactsChange, signIn, onSignIn, onCancelSignIn, onDismissSignIn }: {
   env: Environment;
   pinned: boolean;
   togglePin: () => void;
@@ -588,8 +597,12 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   credentialPlugins?: Plugin[];
   factPlugins?: Plugin[];
   linkPlugins?: Plugin[];
-  cachedFacts?: EnvironmentFactValue[];
+  facts?: EnvironmentFactValue[];
   onFactsChange?: (envId: string, facts: EnvironmentFactValue[]) => void;
+  signIn?: SignIn;
+  onSignIn?: () => void;
+  onCancelSignIn?: () => void;
+  onDismissSignIn?: () => void;
   update: (draft: EnvironmentDraft) => Promise<void>;
   remove: () => Promise<boolean>;
   changeMode: (mode: WriteMode) => void;
@@ -597,10 +610,9 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   const { t } = useTranslation();
   const [tab, setTab] = useState<DetailTab>("general");
   const [openedTabs, setOpenedTabs] = useState<string[]>([]);
-  const [facts, setFacts] = useState<EnvironmentFactValue[]>(cachedFacts);
   const [factsLoading, setFactsLoading] = useState(false);
+  const [factsError, setFactsError] = useState<ErrorState>("");
   const [links, setLinks] = useState<ResolvedPluginLink[]>([]);
-  useEffect(() => { setFacts(cachedFacts); }, [cachedFacts]);
   const linksSignature = linkPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`).join(",");
   useEffect(() => {
     let live = true;
@@ -611,28 +623,27 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   }, [env.id, env.name, env.database, env.url, env.tags.join(","), env.stage, facts, linksSignature]);
   const envLinks = useMemo(() => links.filter((link) => !link.model), [links]);
   const declaredFactPlugins = useMemo(
-    () => factPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0 && (!plugin.environments?.length || plugin.environments.includes(env.id))),
+    () => factPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0 && covers(plugin, env.id)),
     [factPlugins, env.id],
   );
+  const factLoads = useRef(0);
+  const loadFacts = useStable((refresh: boolean) => {
+    const current = ++factLoads.current;
+    setFactsLoading(true);
+    setFactsError("");
+    void Promise.resolve().then(() => ipc.environmentFactsGet(env.id, refresh)).then(
+      (list) => { if (current === factLoads.current && Array.isArray(list)) onFactsChange?.(env.id, list); },
+      (reason) => { if (current === factLoads.current) setFactsError(normalizeAppError(reason)); },
+    ).finally(() => { if (current === factLoads.current) setFactsLoading(false); });
+  });
+  // Again when a plugin that computes them is turned on or saved.
+  const factsSignature = declaredFactPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}`).join(",");
+  const factsAllowed = autoCheck(env);
   useEffect(() => {
-    let live = true;
-    setFactsLoading(true);
-    void Promise.resolve().then(() => ipc.environmentFactsGet(env.id, false)).then((list) => {
-      if (!live || !Array.isArray(list)) return;
-      setFacts(list);
-      onFactsChange?.(env.id, list);
-    }, () => undefined).finally(() => { if (live) setFactsLoading(false); });
-    return () => { live = false; };
-  }, [env.id, onFactsChange]);
-  const refreshFacts = () => {
-    if (factsLoading) return;
-    setFactsLoading(true);
-    void Promise.resolve().then(() => ipc.environmentFactsGet(env.id, true)).then((list) => {
-      if (!Array.isArray(list)) return;
-      setFacts(list);
-      onFactsChange?.(env.id, list);
-    }, () => undefined).finally(() => setFactsLoading(false));
-  };
+    if (!factsAllowed) return;
+    loadFacts(false);
+    return () => { factLoads.current++; };
+  }, [env.id, factsSignature, factsAllowed, loadFacts]);
   const showMetadata = facts.length > 0 || declaredFactPlugins.length > 0;
   useEffect(() => { if (tab.startsWith("plugin:")) setOpenedTabs((list) => list.includes(tab.slice(7)) ? list : [...list, tab.slice(7)]); }, [tab]);
   // A plugin turned off takes its tab with it.
@@ -642,28 +653,9 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   const [rulesCount, setRulesCount] = useState(0);
   const contextHeadersCount = contextCount + headersCount;
   const until = env.write_mode === "temporary" && env.write_until ? Date.parse(env.write_until) : NaN;
-  const expiresMs = env.credential_expires_at ? Date.parse(env.credential_expires_at) : NaN;
-  const now = useNow(Number.isFinite(until) || Number.isFinite(expiresMs));
-  const [signingIn, setSigningIn] = useState(false);
-  const [signInError, setSignInError] = useState<ErrorState>("");
+  const signingIn = !!signIn?.running;
+  const pageVisible = usePageVisible();
   const resolvedFlow = resolveCredentialFlow(credentialPlugins, env.credential_provider);
-  const credentialExpired = Number.isFinite(expiresMs) && expiresMs <= now;
-  const credentialExpiringSoon = Number.isFinite(expiresMs) && expiresMs > now && expiresMs - now <= 15 * 60_000;
-  async function signIn() {
-    if (signingIn || busy) return;
-    setSignInError("");
-    setSigningIn(true);
-    try {
-      const outcome = await ipc.signInEnvironment(env.id);
-      forgetHealth(env.id);
-      await refresh();
-      void checkHealth(outcome.environment);
-    } catch (reason) {
-      setSignInError(normalizeAppError(reason));
-    } finally {
-      setSigningIn(false);
-    }
-  }
   const [deleting, setDeleting] = useState(false);
   const [cloneName, setCloneName] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(0);
@@ -708,11 +700,7 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
             <IconButton size="sm" className="flex-none hover:text-accent-text!" onClick={() => void ipc.openUrl(env.id).catch(() => undefined)} data-tip={t("environments.openBrowserTip", { url: env.url })} aria-label={t("environments.openBrowser")}><Icon name="external" /></IconButton>
           </h2>
           <HealthChip env={env} />
-          {env.credential_provider && <Button size="sm" variant={env.needs_sign_in || credentialExpired ? "primary" : "default"} disabled={busy || signingIn || !resolvedFlow} onClick={() => void signIn()}
-            data-tip={resolvedFlow ? `${resolvedFlow.plugin.name} · ${resolvedFlow.flow.label}` : t("environments.credentialProviderUnavailable")}>
-            <Icon name={signingIn ? "refresh" : "key"} className={signingIn ? "animate-spin" : undefined} />
-            {t(env.needs_sign_in || env.has_secret ? "environments.signInAgain" : "environments.signIn")}
-          </Button>}
+          {env.credential_provider && onSignIn && <SignInButton env={env} flow={resolvedFlow} busy={busy} running={signingIn} onSignIn={onSignIn} />}
           <Button size="sm" disabled={busy} onClick={openShell}><Icon name="terminal" />{t("environments.openShell")}</Button>
           {openPlugin && plugins.map((plugin) => <Button key={plugin.id} size="sm" disabled={busy} onClick={() => openPlugin(plugin.id)}
             data-tip={plugin.description || undefined}><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{plugin.name}</Button>)}
@@ -751,44 +739,32 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
       </button>)}
     </nav>
 
+    {signIn && <SignInStatus signIn={signIn} browser={!!resolvedFlow?.flow.steps.some((step) => step.kind === "browser")} onCancel={onCancelSignIn} onDismiss={onDismissSignIn} />}
     <div className="grid gap-3" hidden={tab !== "general"}>
-      {env.credential_provider && (env.needs_sign_in || credentialExpired || credentialExpiringSoon) && <Banner tone={env.needs_sign_in || credentialExpired ? "warn" : "info"} role="status">
-        <Icon name="key" />
-        <span className="flex-1">
-          {env.needs_sign_in
-            ? t("environments.needsSignInBanner")
-            : credentialExpired
-              ? t("environments.credentialExpiredBanner")
-              : t("environments.credentialExpiringSoonBanner", { remaining: formatRemaining(expiresMs - now, { hour: t("common.hourShort"), minute: t("common.minuteShort") }) })}
-        </span>
-        <Button size="sm" variant="primary" disabled={busy || signingIn || !resolvedFlow} onClick={() => void signIn()}>
-          {t("environments.signInAgain")}
-        </Button>
-      </Banner>}
-      {signInError && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(signInError)}</Banner>}
+      {env.credential_provider && onSignIn && !signingIn && <CredentialBanner env={env} disabled={busy || !resolvedFlow} onSignIn={onSignIn} />}
       <section className={panel}>
         <PanelHeader><h3>{t("environments.writeMode")}</h3>
-          {Number.isFinite(until) && <span className="flex items-center gap-2 flex-none"><span className={countdown("warn")} data-tip={t("environments.readOnlyAt", { time: formatDateTime(new Date(until), { hour: "2-digit", minute: "2-digit" }) })}><Icon name="clock" /><time dateTime={env.write_until!}>{formatRemaining(until - now, { hour: t("common.hourShort"), minute: t("common.minuteShort") })}</time></span><Button size="sm" disabled={busy} onClick={() => changeMode("temporary")}>{t("environments.changeDeadline")}</Button></span>}
+          {Number.isFinite(until) && <span className="flex items-center gap-2 flex-none"><WriteCountdown until={until} /><Button size="sm" disabled={busy} onClick={() => changeMode("temporary")}>{t("environments.changeDeadline")}</Button></span>}
         </PanelHeader>
         <div className={panelBody}>
           <ModeSelect id={`mode-${env.id}`} value={env.write_mode} disabled={busy} onValueChange={changeMode} />
         </div>
       </section>
       <OrganizationPanel env={env} allProjects={allProjects} refresh={refresh} busy={busy} update={update} renaming={renaming} />
-      <ConnectionPanel env={env} busy={busy} pendingCount={pendingCount} update={update} credentialPlugins={credentialPlugins} signingIn={signingIn} onSignIn={() => void signIn()} />
+      <ConnectionPanel env={env} busy={busy} pendingCount={pendingCount} update={update} credentialPlugins={credentialPlugins} signingIn={signingIn} onSignIn={onSignIn} />
       {envLinks.length > 0 && <ExternalLinksPanel links={envLinks} />}
-      {showMetadata && <MetadataPanel facts={facts} loading={factsLoading} onRefresh={refreshFacts} />}
+      {showMetadata && <MetadataPanel facts={facts} loading={factsLoading} error={factsError} onRefresh={() => loadFacts(true)} />}
     </div>
     <div className="grid gap-3" hidden={tab !== "contextHeaders"}>
       <SettingsTable kind="context" environmentId={env.id} pendingCount={pendingCount} onSaved={refresh} onCount={setContextCount} />
       <SettingsTable kind="headers" environmentId={env.id} pendingCount={pendingCount} onSaved={() => forgetHealth(env.id)} onCount={setHeadersCount} />
     </div>
     <div className="grid gap-3" hidden={tab !== "rules"}>
-      <RulesPanel env={env} onCount={setRulesCount} />
+      <PageVisibleProvider value={pageVisible && tab === "rules"}><RulesPanel env={env} onCount={setRulesCount} /></PageVisibleProvider>
     </div>
     {/* Drawn once opened, then kept: switching tabs does not restart the plugin. */}
     {renderPlugin && tabPlugins.filter((plugin) => tab === `plugin:${plugin.id}` || openedTabs.includes(plugin.id)).map((plugin) =>
-      <div key={plugin.id} className="grid gap-3" hidden={tab !== `plugin:${plugin.id}`}>{renderPlugin(plugin)}</div>)}
+      <div key={plugin.id} className="grid gap-3" hidden={tab !== `plugin:${plugin.id}`}><PageVisibleProvider value={pageVisible && tab === `plugin:${plugin.id}`}>{renderPlugin(plugin)}</PageVisibleProvider></div>)}
 
     <ConfirmDialog
       open={cloneName !== null}
@@ -990,7 +966,7 @@ function ConnectionPanel({ env, busy, pendingCount, update, credentialPlugins = 
   const cancel = () => { setValues(null); setProxy(null); setError(""); };
   const start = () => { setValues(initial()); if (proxyView) setProxy(proxyValue(proxyView)); ipc.proxies().then(setProxies, () => undefined); };
   const authOptions = useMemo(() => {
-    const list = credentialFlowOptions(credentialPlugins, env.id);
+    const list = credentialFlowOptions(credentialPlugins, [env.id]);
     const current = encodeCredentialProvider(env.credential_provider);
     if (current && !list.some((opt) => opt.value === current)) {
       list.push({ value: current, label: t("environments.credentialProviderUnavailable") });
@@ -1094,260 +1070,6 @@ function ConnectionPanel({ env, busy, pendingCount, update, credentialPlugins = 
       {values && error && <div className={cx(panelBody, "border-t")}><Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
     </fieldset>}
   </form>;
-}
-
-function ExternalLinksPanel({ links }: { links: ResolvedPluginLink[] }) {
-  const { t } = useTranslation();
-  return <section className={panel} aria-label={t("environments.externalLinks.title")}>
-    <PanelHeader><h3>{t("environments.externalLinks.title")}</h3></PanelHeader>
-    <div className={cx(panelBody, "flex flex-wrap items-center gap-1.5")}>
-      {links.map((link) => <Button key={`${link.plugin_id}:${link.link_id}`} size="sm" data-tip={link.plugin_name}
-        onClick={() => void ipc.openExternal(link.url).catch(() => undefined)}>
-        <Icon name={isIconName(link.icon) ? link.icon : "external"} />{link.label}
-      </Button>)}
-    </div>
-  </section>;
-}
-
-function MetadataPanel({ facts, loading, onRefresh }: { facts: EnvironmentFactValue[]; loading: boolean; onRefresh: () => void }) {
-  const { t } = useTranslation();
-  return <section className={panel} aria-label={t("environments.metadata.title")}>
-    <PanelHeader>
-      <h3>{t("environments.metadata.title")}</h3>
-      <Button size="sm" disabled={loading} onClick={onRefresh}><Icon name="refresh" className={loading ? "animate-spin" : undefined} />{t("common.refresh")}</Button>
-    </PanelHeader>
-    <div className={panelBody}>
-      {facts.length === 0 ? <p className="text-fg-3 text-sm">{t("environments.metadata.empty")}</p>
-        : <ul className="grid gap-2 text-sm">
-          {facts.map((fact) => <li key={`${fact.plugin_id}:${fact.key}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-            <code className={cx(chip({ token: true }), "font-mono")}>{fact.key}</code>
-            <span className="text-fg-3">{fact.label}</span>
-            <span className="ml-auto flex items-center gap-1.5 min-w-0">
-              <strong className="font-mono font-medium truncate" title={fact.value}>{fact.value || "—"}</strong>
-              <Chip>{fact.plugin_name}</Chip>
-            </span>
-          </li>)}
-        </ul>}
-    </div>
-  </section>;
-}
-
-function BulkActionsPanel({ envs, pendingCount, allTags, credentialPlugins = NO_PLUGINS, onBatchSignIn, refresh, clear, cancel }: {
-  envs: Environment[];
-  /** Pending approvals in the selected environments; credential changes revoke them. */
-  pendingCount: number;
-  allTags: string[];
-  credentialPlugins?: Plugin[];
-  onBatchSignIn?: (ids: string[]) => void;
-  refresh: () => Promise<void>;
-  clear: () => void;
-  cancel: () => void;
-}) {
-  const { t } = useTranslation();
-  const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
-  const tagColors = useTagColors();
-  const [proxies, setProxies] = useState<ProxiesView | null>(null);
-  const [proxy, setProxy] = useState("inherit");
-  const [tagInput, setTagInput] = useState("");
-  const [login, setLogin] = useState("");
-  const [secret, setSecret] = useState("");
-  const [running, setRunning] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [result, setResult] = useState<{ tone: "ok" | "warn" | "danger" | "info"; message: string } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    ipc.proxies().then((list) => { if (active) setProxies(list); }, () => { if (active) setProxies({ proxies: [], default: null }); });
-    return () => { active = false; };
-  }, []);
-
-  const selectedTags = useMemo(
-    () => uniqueTags(envs.flatMap((e) => e.tags)).sort((a, b) => a.localeCompare(b)),
-    [envs],
-  );
-  const signInIds = useMemo(
-    () => envs.filter((env) => !!resolveCredentialFlow(credentialPlugins, env.credential_provider)).map((env) => env.id),
-    [envs, credentialPlugins],
-  );
-
-  async function runBulk(fn: (env: Environment) => Promise<boolean>) {
-    if (running || envs.length === 0) return;
-    setRunning(true);
-    setResult(null);
-    let updated = 0;
-    let failed = 0;
-    let firstError: ErrorState = "";
-    try {
-      for (const env of envs) {
-        try {
-          if (await fn(env)) {
-            updated += 1;
-            forgetHealth(env.id);
-          }
-        } catch (reason) {
-          failed += 1;
-          if (!firstError) firstError = normalizeAppError(reason);
-        }
-      }
-      if (updated > 0) await refresh();
-      if (failed > 0 && updated === 0) {
-        setResult({ tone: "danger", message: formatAppError(firstError) });
-      } else if (failed > 0) {
-        setResult({
-          tone: "warn",
-          message: tr("environments.bulk.partial", "Updated {{updated}} environments; {{failed}} failed ({{error}}).", {
-            updated, failed, error: formatAppError(firstError),
-          }),
-        });
-      } else if (updated === 0) {
-        setResult({ tone: "info", message: tr("environments.bulk.noChanges", "No environments needed changes.") });
-      } else {
-        setResult({
-          tone: "ok",
-          message: updated === 1
-            ? tr("environments.bulk.updatedOne", "Updated 1 environment")
-            : tr("environments.bulk.updatedMany", "Updated {{count}} environments", { count: updated }),
-        });
-      }
-    } finally {
-      setRunning(false);
-    }
-  }
-
-  const applyProxy = () => runBulk(async (env) => {
-    await ipc.saveEnvironmentProxy(env.id, proxyChoice(proxy));
-    return true;
-  });
-
-  const addTag = async () => {
-    const tag = tagInput.trim();
-    if (!tag) return;
-    await runBulk(async (env) => {
-      if (env.tags.some((existing) => sameTag(existing, tag)) || env.tags.length >= MAX_TAGS) return false;
-      await ipc.setTags(env.id, [...env.tags, tag]);
-      return true;
-    });
-    setTagInput("");
-  };
-
-  const removeTag = (tag: string) => runBulk(async (env) => {
-    if (!env.tags.some((existing) => sameTag(existing, tag))) return false;
-    await ipc.setTags(env.id, env.tags.filter((existing) => !sameTag(existing, tag)));
-    return true;
-  });
-
-  const applyCredentials = async () => {
-    const nextLogin = login.trim();
-    if (!nextLogin && !secret) return;
-    await runBulk(async (env) => {
-      const effectiveLogin = nextLogin || env.login;
-      if (effectiveLogin === env.login && !secret) return false;
-      await ipc.updateEnvironment(env.id, draftFrom(env, { login: effectiveLogin, secret }));
-      return true;
-    });
-    setSecret("");
-  };
-
-  return <div className={detail} aria-label={tr("environments.bulk.title", "Bulk actions")}>
-    <header className={detailHeader}>
-      <span className={tile("accent")}><Icon name="rows" /></span>
-      <div className="min-w-0 flex-1 grid gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2>{tr("environments.bulk.selectedCount", envs.length === 1 ? "{{count}} environment selected" : "{{count}} environments selected", { count: envs.length })}</h2>
-          <span className="flex items-center gap-2 ml-auto">
-            <Button size="sm" variant="ghost" disabled={running} onClick={clear}>{tr("environments.clearSelection", "Clear")}</Button>
-            <Button size="sm" disabled={running} onClick={cancel}>{t("common.cancel")}</Button>
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {envs.slice(0, 8).map((env) => <span key={env.id} className={chip()}>{env.name}</span>)}
-          {envs.length > 8 && <span className={chip()}>+{envs.length - 8}</span>}
-        </div>
-      </div>
-    </header>
-
-    {running && <Banner tone="info" role="status"><Icon name="refresh" className="animate-spin" />{tr("environments.bulk.applying", "Updating {{count}} environments…", { count: envs.length })}</Banner>}
-    {result && !running && <Banner tone={result.tone} role={result.tone === "danger" ? "alert" : "status"}><Icon name={result.tone === "ok" ? "check" : "alert"} />{result.message}</Banner>}
-
-    {onBatchSignIn && signInIds.length > 0 && (
-      <section className={panel} aria-label={t("environments.batchSignIn.title")}>
-        <PanelHeader><h3>{t("environments.batchSignIn.title")}</h3></PanelHeader>
-        <div className={cx(panelBody, "flex flex-wrap items-center justify-between gap-3")}>
-          <p className="text-xs text-fg-3">
-            {t("environments.batchSignIn.bulkHint", { count: signInIds.length })}
-          </p>
-          <Button variant="primary" disabled={running} onClick={() => onBatchSignIn(signInIds)}>
-            <Icon name="key" />
-            {t("environments.signInAll", { count: signInIds.length })}
-          </Button>
-        </div>
-      </section>
-    )}
-
-    <section className={panel} aria-label={t("proxy.title")}>
-      <PanelHeader><h3>{t("proxy.title")}</h3></PanelHeader>
-      <div className={cx(panelBody, "flex flex-wrap items-end gap-3")}>
-        <label className={cx(field, "grow min-w-[200px]")}>
-          <span>{t("environments.environmentProxy")}</span>
-          {proxies
-            ? <Select label={t("environments.environmentProxy")} value={proxy} options={proxyOptions(proxies)} onChange={setProxy} disabled={running} />
-            : <span className="text-fg-3 text-sm">{t("common.loading")}</span>}
-        </label>
-        <Button variant="primary" disabled={running || !proxies} onClick={() => void applyProxy()}>{tr("environments.bulk.applyProxy", "Apply proxy")}</Button>
-      </div>
-    </section>
-
-    <form className={panel} aria-label={t("environments.tags")} onSubmit={(e) => { e.preventDefault(); void addTag(); }}>
-      <PanelHeader><h3>{t("environments.tags")}</h3></PanelHeader>
-      <div className={cx(panelBody, "grid gap-3")}>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className={cx(field, "grow min-w-[200px]")}>
-            <span>{t("environments.addTag")}</span>
-            <HeaderInput aria-label={t("environments.addTag")} maxLength={32} disabled={running} placeholder={t("environments.addTag")}
-              value={tagInput} suggestions={allTags} showAll onChange={setTagInput} onBlur={() => undefined} />
-          </label>
-          <Button type="submit" variant="primary" disabled={running || !tagInput.trim()}>{tr("environments.bulk.addTag", "Add tag")}</Button>
-        </div>
-        {selectedTags.length > 0 && <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-line">
-          <span className="text-xs text-fg-3 mr-1">{tr("environments.bulk.removeTagHint", "Remove from selected:")}</span>
-          {selectedTags.map((tag) => <span key={tag} className={chip({ token: true, tone: tagTone(tagColors, tag) })} style={tagChipStyle(tagColors, tag)}>
-            {tag}
-            <button type="button" disabled={running} aria-label={tr("environments.bulk.removeTag", "Remove tag {{tag}} from selected", { tag })} onClick={() => void removeTag(tag)}>
-              <Icon name="x" />
-            </button>
-          </span>)}
-        </div>}
-      </div>
-    </form>
-
-    <form className={panel} autoComplete="off" aria-label={t("environmentForm.credential")} onSubmit={(e) => { e.preventDefault(); if (pendingCount > 0 && (login.trim() || secret)) setConfirming(true); else void applyCredentials(); }}>
-      <PanelHeader><h3>{t("environmentForm.credential")}</h3></PanelHeader>
-      <ConfirmDialog open={confirming} busy={running} tone="warn"
-        title={t("environments.bulk.updateCredentials")}
-        description={t("environments.bulk.credentialsWarning", { count: pendingCount })}
-        confirmLabel={t("settingsTable.saveAndRevoke")}
-        onOpenChange={(open) => { if (!open) setConfirming(false); }}
-        onConfirm={applyCredentials} />
-      <div className={cx(panelBody, "grid gap-3")}>
-        <p className="text-xs text-fg-3">{tr("environments.bulk.credentialsHint", "Leave a field blank to keep each environment's current value.")}</p>
-        <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-          <label className={field}>
-            <span>{t("environmentForm.user")}</span>
-            <input type="text" aria-label={t("environmentForm.user")} autoComplete="off" disabled={running}
-              placeholder={tr("environments.bulk.keepCurrent", "Keep current")} value={login} onChange={(e) => setLogin(e.target.value)} />
-          </label>
-          <label className={field}>
-            <span>{t("environmentForm.apiKey")}</span>
-            <input type="password" aria-label={t("environmentForm.apiKey")} autoComplete="new-password" disabled={running}
-              placeholder={tr("environments.bulk.keepCurrent", "Keep current")} value={secret} onChange={(e) => setSecret(e.target.value)} />
-          </label>
-        </div>
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" disabled={running || (!login.trim() && !secret)}>{tr("environments.bulk.updateCredentials", "Update credentials")}</Button>
-        </div>
-      </div>
-    </form>
-  </div>;
 }
 
 export default memo(EnvironmentsPage);

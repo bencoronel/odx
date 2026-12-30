@@ -2,11 +2,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentForm from "./EnvironmentForm";
 import EnvironmentsPage from "./EnvironmentsPage";
+import { useSignIns } from "./useSignIns";
 import { ipc, type Health, type Plugin } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
 vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn() }));
-vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
+vi.mock("./HealthChip", () => ({ HealthChip: () => null, HealthDot: () => null, autoCheck: () => true, checkHealth: vi.fn(), forgetHealth: vi.fn(), useHealth: () => undefined, hasConnectionProblem: () => false, useHealthChanges: () => 0 }));
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); localStorage.removeItem("odx.collapsed.connection"); });
 
 it("creates with automatic detection without opening advanced options", async () => {
@@ -221,10 +222,19 @@ it("shows the needs-sign-in banner and invokes signInEnvironment for linked envi
   });
   vi.mocked(ipc.signInEnvironment).mockResolvedValueOnce({ environment: { ...env, has_secret: true, needs_sign_in: false } });
   const refresh = vi.fn().mockResolvedValue(undefined);
-  render(<EnvironmentsPage refresh={refresh} envs={[env]} credentialPlugins={[credPlugin]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} />);
+  const Page = () => { const { signIns, signIn } = useSignIns(refresh, true); return <EnvironmentsPage signIns={signIns} onSignIn={signIn} refresh={refresh} envs={[env]} credentialPlugins={[credPlugin]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} />; };
+  render(<Page />);
   expect(screen.getByText(/needs sign-in/i)).toBeTruthy();
   const buttons = screen.getAllByRole("button", { name: "Sign in again" });
   fireEvent.click(buttons[0]);
   await vi.waitFor(() => expect(ipc.signInEnvironment).toHaveBeenCalledWith("linked-1"));
   await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+});
+
+it("does not offer a new environment the flow of a plugin limited to others", () => {
+  render(<EnvironmentForm busy={false} tagSuggestions={[]} save={vi.fn()} cancel={vi.fn()} credentialPlugins={[credPlugin, { ...credPlugin, id: "other", name: "Elsewhere", environments: ["e9"] }]} />);
+  fireEvent.click(screen.getByRole("combobox", { name: "Authentication" }));
+  const options = screen.getAllByRole("option").map((option) => option.textContent);
+  expect(options.some((option) => option?.startsWith(credPlugin.name))).toBe(true);
+  expect(options.some((option) => option?.startsWith("Elsewhere"))).toBe(false);
 });

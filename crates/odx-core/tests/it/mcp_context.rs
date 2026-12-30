@@ -37,6 +37,11 @@ async fn request(
         .expect("channel open")
 }
 
+fn private_cache(reply: &Value) {
+    assert!(reply["result"]["ttlMs"].is_u64(), "{reply}");
+    assert_eq!(reply["result"]["cacheScope"], "private", "{reply}");
+}
+
 async fn client_for(core: &Arc<Core>, label: &str, scope: ClientScope) -> odx_core::ClientIdentity {
     let issued = core
         .create_client(label, scope, vec![Capability::OdooRead])
@@ -224,6 +229,7 @@ async fn mcp_resources_and_prompts_are_static_filtered_and_hidden_when_disabled(
     );
 
     let listed = request(&conn, &mut rx, 2, "resources/list", json!({})).await;
+    private_cache(&listed);
     let list = listed["result"]["resources"].as_array().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0]["uri"], disabled_uri);
@@ -239,6 +245,7 @@ async fn mcp_resources_and_prompts_are_static_filtered_and_hidden_when_disabled(
         json!({"uri": disabled_uri}),
     )
     .await;
+    private_cache(&read);
     assert_eq!(read["result"]["contents"][0]["uri"], disabled_uri);
     assert_eq!(read["result"]["contents"][0]["mimeType"], "text/markdown");
     assert_eq!(
@@ -254,9 +261,10 @@ async fn mcp_resources_and_prompts_are_static_filtered_and_hidden_when_disabled(
     )
     .await;
     assert!(denied.get("error").is_some(), "{denied}");
-    assert_eq!(denied["error"]["code"], -32002);
+    assert_eq!(denied["error"]["code"], -32602);
 
     let prompts = request(&conn, &mut rx, 5, "prompts/list", json!({})).await;
+    private_cache(&prompts);
     let prompts = prompts["result"]["prompts"].as_array().unwrap();
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["name"], prompt_name);
@@ -291,7 +299,41 @@ async fn mcp_resources_and_prompts_are_static_filtered_and_hidden_when_disabled(
         json!({"name": prompt_name, "arguments": {}}),
     )
     .await;
-    assert!(missing.get("error").is_some(), "{missing}");
+    assert_eq!(missing["error"]["code"], -32602, "{missing}");
+    let unknown = request(
+        &conn,
+        &mut rx,
+        8,
+        "prompts/get",
+        json!({"name": "plugin.none.x"}),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+
+    // A 2025-06-18 session keeps that revision's own code for a missing resource, and none of the new fields.
+    let (tx, mut replies) = mpsc::channel(64);
+    let legacy = McpConnection::new(core.clone(), client_a.clone(), tx);
+    let mut ask = async |id: u64, method: &str, params: Value| {
+        let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        legacy.on_message(message.to_string().as_bytes()).await;
+        tokio::time::timeout(Duration::from_secs(5), replies.recv())
+            .await
+            .expect("reply within deadline")
+            .expect("channel open")
+    };
+    ask(
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+               "clientInfo": {"name": "old", "version": "1"}}),
+    )
+    .await;
+    let listed = ask(2, "resources/list", json!({})).await;
+    assert!(listed["result"]["ttlMs"].is_null(), "{listed}");
+    let denied = ask(3, "resources/read", json!({"uri": b_only_uri})).await;
+    assert_eq!(denied["error"]["code"], -32002);
+    let missing = ask(4, "prompts/get", json!({"name": prompt_name})).await;
+    assert_eq!(missing["error"]["code"], -32602, "{missing}");
 
     // Disabling the plugin hides its resources and prompts immediately.
     core.set_plugin_enabled(&plugin.id, false).await.unwrap();
@@ -395,6 +437,7 @@ async fn fields_and_models_surface_plugin_context_hints_for_covered_models() {
             "uri": uri,
             "name": "Contact guide",
             "description": "Fields and relations of res.partner",
+            "plugin": "Example Model Docs",
         }])
     );
     let other = core
@@ -408,12 +451,13 @@ async fn fields_and_models_surface_plugin_context_hints_for_covered_models() {
         .await
         .unwrap();
     assert_eq!(
-        models.meta["plugin_context_models"]["res.partner"],
-        json!([{
+        models.meta["plugin_context_models"],
+        json!({"res.partner": [{
             "uri": uri,
             "name": "Contact guide",
             "description": "Fields and relations of res.partner",
-        }])
+            "plugin": "Example Model Docs",
+        }]})
     );
     assert!(
         models.meta["plugin_context_models"]
@@ -421,6 +465,12 @@ async fn fields_and_models_surface_plugin_context_hints_for_covered_models() {
             .is_none(),
         "a prompt model does not create a resource hint"
     );
+    // Only the models of this page carry their hints.
+    let others = core
+        .run_tool(&client, "models", json!({"env": "A", "q": "sale"}))
+        .await
+        .unwrap();
+    assert!(others.meta.get("plugin_context_models").is_none());
 
     // Turning it off removes the hints immediately.
     core.set_plugin_enabled(&plugin_id, false).await.unwrap();
@@ -438,4 +488,105 @@ async fn fields_and_models_surface_plugin_context_hints_for_covered_models() {
         .await
         .unwrap();
     assert!(models.meta.get("plugin_context_models").is_none());
+}
+
+#[tokio::test]
+async fn plugins_tool_filters_mcp_resources_and_prompts_by_client_environments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let env_a = core
+        .save_environment(support::draft("EnvA", "https://a.example.test"))
+        .await
+        .unwrap();
+    let env_b = core
+        .save_environment(support::draft("EnvB", "https://b.example.test"))
+        .await
+        .unwrap();
+
+    let draft: odx_core::PluginDraft = serde_json::from_value(json!({
+        "name": "Scoped Context",
+        "permissions": ["mcp_context"],
+        "resources": [
+            {
+                "slug": "for-a",
+                "name": "A guide",
+                "environments": ["EnvA"],
+                "content": "Visible in A"
+            },
+            {
+                "slug": "for-b",
+                "name": "B secret guide",
+                "environments": ["EnvB"],
+                "content": "ONLY_FOR_ENV_B_CONTENT"
+            }
+        ],
+        "prompts": [
+            {
+                "name": "prompt_a",
+                "environments": ["EnvA"],
+                "template": "Prompt for A"
+            },
+            {
+                "name": "prompt_b",
+                "environments": ["EnvB"],
+                "template": "ONLY_FOR_ENV_B_PROMPT"
+            }
+        ]
+    }))
+    .unwrap();
+    let plugin = core.save_plugin(draft).await.unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+
+    // A plugin scoped exclusively to EnvB must expose zero resources/prompts to client_a.
+    let b_only_draft: odx_core::PluginDraft = serde_json::from_value(json!({
+        "name": "EnvB Only Context",
+        "permissions": ["mcp_context"],
+        "environments": ["EnvB"],
+        "resources": [{
+            "slug": "b-private",
+            "name": "B private",
+            "content": "B_ONLY_PLUGIN_RESOURCE"
+        }]
+    }))
+    .unwrap();
+    let b_only = core.save_plugin(b_only_draft).await.unwrap();
+    core.set_plugin_enabled(&b_only.id, true).await.unwrap();
+
+    let client_a = client_for(&core, "agent-a", ClientScope::Only(vec![env_a.id.clone()])).await;
+
+    // 1. `plugins()` list never discloses EnvB resources or prompts.
+    let list = core
+        .run_tool(&client_a, "plugins", json!({}))
+        .await
+        .unwrap();
+    let list_text = serde_json::to_string(&list.data).unwrap();
+    assert!(list_text.contains("for-a"));
+    assert!(list_text.contains("prompt_a"));
+    assert!(!list_text.contains("for-b"));
+    assert!(!list_text.contains("ONLY_FOR_ENV_B_CONTENT"));
+    assert!(!list_text.contains("prompt_b"));
+    assert!(!list_text.contains("ONLY_FOR_ENV_B_PROMPT"));
+    assert!(!list_text.contains("B_ONLY_PLUGIN_RESOURCE"));
+
+    // 2. `plugins(id=...)` also strips EnvB resources and prompts.
+    let detail = core
+        .run_tool(&client_a, "plugins", json!({"id": plugin.id}))
+        .await
+        .unwrap();
+    let detail_text = serde_json::to_string(&detail.data).unwrap();
+    assert!(detail_text.contains("for-a"));
+    assert!(!detail_text.contains("ONLY_FOR_ENV_B_CONTENT"));
+    assert!(!detail_text.contains("ONLY_FOR_ENV_B_PROMPT"));
+
+    let b_detail = core
+        .run_tool(&client_a, "plugins", json!({"id": b_only.id}))
+        .await
+        .unwrap();
+    assert!(b_detail.data.get("resources").is_none());
+    assert!(
+        !serde_json::to_string(&b_detail.data)
+            .unwrap()
+            .contains("B_ONLY_PLUGIN_RESOURCE")
+    );
+    let _ = env_b;
 }

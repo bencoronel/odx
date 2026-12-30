@@ -1,12 +1,30 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { dialogContent, dialogOverlay } from "./ConfirmDialog";
+import { ConfirmDialog, dialogContent, dialogOverlay } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { StageBadge } from "./StageBadge";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
-import { ipc, type EnvironmentSourceApplyReport, type EnvironmentSourceDiff } from "./ipc";
-import { Banner, Button, Chip, chip } from "./ui";
+import { ipc, type EnvironmentSourceApplyReport, type EnvironmentSourceDiff, type EnvironmentSourceDraft, type SourceDiffChanged } from "./ipc";
+import { Banner, Button, Chip, banner } from "./ui";
+
+const FIELDS = {
+  name: "environments.sources.fields.name", url: "environments.sources.fields.url", database: "environments.sources.fields.database", login: "environments.sources.fields.login",
+  project: "environments.sources.fields.project", stage: "environments.sources.fields.stage", tags: "environments.sources.fields.tags", headers: "environments.sources.fields.headers",
+  credential_provider: "environments.sources.fields.credentialProvider", source: "environments.sources.fields.source",
+} as const;
+
+/** Each changed field, before and after. */
+function Changes({ item }: { item: SourceDiffChanged }) {
+  const { t } = useTranslation();
+  const shown = (value: string | undefined) => value || t("environments.sources.emptyValue");
+  return <dl className="grid gap-0.5 text-xs">
+    {item.changes.map((field) => <div key={field} className="grid grid-cols-[110px_minmax(0,1fr)] gap-2">
+      <dt className="text-fg-3">{field in FIELDS ? t(FIELDS[field as keyof typeof FIELDS]) : field}</dt>
+      <dd className="font-mono wrap-anywhere"><span className="text-fg-3">{shown(item.before[field])}</span> <span aria-hidden="true">→</span><span className="sr-only">{t("environments.sources.becomes")}</span> <span className="text-fg">{shown(item.after[field])}</span></dd>
+    </div>)}
+  </dl>;
+}
 
 export default function EnvironmentSourceDialog({
   diff,
@@ -22,18 +40,23 @@ export default function EnvironmentSourceDialog({
   const [selectedRemove, setSelectedRemove] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorState>("");
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     if (!diff) return;
+    // A row whose name is taken would fail as it is, also when a removal nobody ticked yet would free it.
+    const free = (draft: EnvironmentSourceDraft) => !diff.name_conflicts.includes(draft.external_key) && !diff.removed.some((item) => item.name === draft.name);
     setSelectedImport(
       new Set([
-        ...diff.added.map((d) => d.external_key),
-        ...diff.changed.map((c) => c.draft.external_key),
-      ]),
+        ...diff.added,
+        // Another server or user drops the saved key and more: that takes a decision, row by row.
+        ...diff.changed.filter((c) => !c.retarget).map((c) => c.draft),
+      ].filter(free).map((draft) => draft.external_key)),
     );
     // Removals are always opt-in for safety.
     setSelectedRemove(new Set());
     setError("");
+    setConfirming(false);
   }, [diff]);
 
   if (!diff) return null;
@@ -51,6 +74,13 @@ export default function EnvironmentSourceDialog({
       return next;
     });
 
+  const retargeted = diff.changed.filter((c) => c.retarget && selectedImport.has(c.draft.external_key));
+  const removed = diff.removed.filter((item) => selectedRemove.has(item.environment_id));
+  // The core applies all or nothing, so one of these would make everything else fail.
+  const needsRemoval = (draft: EnvironmentSourceDraft) => selectedImport.has(draft.external_key) && diff.removed.some((item) => item.name === draft.name && !selectedRemove.has(item.environment_id));
+  const blocked = diff.added.some(needsRemoval) || diff.changed.some((c) => needsRemoval(c.draft));
+  const removalNote = (draft: EnvironmentSourceDraft) => needsRemoval(draft) && <small className="text-xs text-danger" role="alert">{t("environments.sources.needsRemoval", { name: draft.name })}</small>;
+  const nameOf = (key: string) => diff.added.find((d) => d.external_key === key)?.name ?? diff.changed.find((c) => c.draft.external_key === key)?.draft.name ?? key;
   const totalSelected = selectedImport.size + selectedRemove.size;
   const emptyDiff = diff.added.length === 0 && diff.changed.length === 0 && diff.removed.length === 0;
 
@@ -109,6 +139,24 @@ export default function EnvironmentSourceDialog({
             </Banner>
           )}
 
+          {diff.name_conflicts.length > 0 && (
+            <Banner tone="warn" compact>
+              <Icon name="alert" />
+              <span>{t("environments.sources.nameConflicts", { names: diff.name_conflicts.map(nameOf).join(", ") })}</span>
+            </Banner>
+          )}
+          {diff.skipped.length > 0 && (
+            <div className={banner({ tone: "warn", compact: true })}>
+              <Icon name="alert" />
+              <div className="grid gap-1 min-w-0">
+                <strong className="font-medium">{t("environments.sources.skipped", { count: diff.skipped.length })}</strong>
+                <ul className="grid gap-0.5 max-h-28 overflow-auto">
+                  {diff.skipped.map((row, index) => <li key={index}><code>{row.external_key || "—"}</code>: {row.reason}</li>)}
+                </ul>
+              </div>
+            </div>
+          )}
+
           {!emptyDiff && (
             <div className="grid gap-3 max-h-[55dvh] overflow-auto pr-0.5">
               {diff.added.length > 0 && (
@@ -136,6 +184,7 @@ export default function EnvironmentSourceDialog({
                             <small className="font-mono text-xs text-fg-3 truncate">
                               {draft.url} · {draft.database} · {draft.login}
                             </small>
+                            {removalNote(draft)}
                           </span>
                         </label>
                       </li>
@@ -163,17 +212,12 @@ export default function EnvironmentSourceDialog({
                           <span className="min-w-0 flex-1 grid gap-1">
                             <span className="flex flex-wrap items-center gap-1.5">
                               <StageBadge stage={item.draft.stage} compact />
-                              <strong className="font-medium text-fg">{item.draft.name}</strong>
-                              <Chip tone="warn">{t("environments.sources.changedBadge")}</Chip>
+                              <strong className="font-medium text-fg">{item.current_name}</strong>
+                              <Chip tone={item.retarget ? "danger" : "warn"}>{t(item.retarget ? "environments.sources.retargetBadge" : "environments.sources.changedBadge")}</Chip>
                             </span>
-                            <small className="font-mono text-xs text-fg-3 truncate">
-                              {item.draft.url} · {item.draft.database} · {item.draft.login}
-                            </small>
-                            <span className="flex flex-wrap gap-1">
-                              {item.changes.map((field) => (
-                                <span key={field} className={chip()}>{field}</span>
-                              ))}
-                            </span>
+                            <Changes item={item} />
+                            {item.retarget && <small className="text-xs text-danger">{t("environments.sources.retargetWarning")}</small>}
+                            {removalNote(item.draft)}
                           </span>
                         </label>
                       </li>
@@ -220,13 +264,26 @@ export default function EnvironmentSourceDialog({
               {t(emptyDiff ? "common.close" : "common.cancel")}
             </Button>
             {!emptyDiff && (
-              <Button variant="primary" disabled={busy || totalSelected === 0} onClick={() => void apply()}>
+              <Button variant="primary" disabled={busy || blocked || totalSelected === 0} onClick={() => { if (retargeted.length || removed.length) setConfirming(true); else void apply(); }}>
                 {busy
                   ? t("common.saving")
                   : t("environments.sources.apply", { count: totalSelected })}
               </Button>
             )}
           </footer>
+          <ConfirmDialog
+            open={confirming}
+            busy={busy}
+            destructive
+            title={t("environments.sources.confirmTitle")}
+            description={[
+              retargeted.length ? t("environments.sources.confirmRetarget", { count: retargeted.length, names: retargeted.map((item) => item.current_name).join(", ") }) : "",
+              removed.length ? t("environments.sources.confirmRemove", { count: removed.length, names: removed.map((item) => item.name).join(", ") }) : "",
+            ].filter(Boolean).join("\n\n")}
+            confirmLabel={t("environments.sources.apply", { count: totalSelected })}
+            onOpenChange={(open) => { if (!open && !busy) setConfirming(false); }}
+            onConfirm={async () => { await apply(); }}
+          />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

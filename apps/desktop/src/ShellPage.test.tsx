@@ -4,7 +4,7 @@ import ShellPage, { HINT_DELAY_MS, SAVE_DELAY_MS } from "./ShellPage";
 import App from "./App";
 import { ipc, type AgentRequest, type Environment, type Health, type HistoryEntry } from "./ipc";
 import { captureWindowState } from "./windowState";
-import { envNamed, shellResult } from "./test/fixtures";
+import { envNamed, pluginFixture, shellResult } from "./test/fixtures";
 import { command, newSession, stubScroll } from "./test/terminal";
 
 vi.mock("./ipc", async () => (await import("./test/terminal")).terminalIpc());
@@ -140,6 +140,18 @@ it("asks for confirmation only when the core answers confirmation_required", asy
   command("y");
   await waitFor(() => expect(sent()).toHaveLength(3));
   expect(sent()[2]).toMatchObject({ environment_id: "A", method: "action_custom", confirmed: true });
+});
+
+it("shows the context a write is sent with, plugin keys included, before asking", async () => {
+  vi.mocked(ipc.shell).mockImplementation(async (call) => {
+    if (call.method === "write" && !call.confirmed) throw { code: "confirmation_required", params: { context: '{"lang":"es_ES"}', context_rules: "Language/spanish" } };
+    return shellResult(true, true);
+  });
+  render(<ShellPage envs={envs} />);
+  await openSession("A");
+  command("write res.partner [1] {'name': 'Ada'}");
+  expect(await screen.findByText("Send to A? [y/N]")).toBeTruthy();
+  expect(panel().textContent).toContain('context {"lang":"es_ES"} (Language/spanish)');
 });
 
 it("says the environment is read-only instead of asking to confirm a write it would refuse", async () => {
@@ -691,7 +703,12 @@ it("finds text in the output with Ctrl+F and zooms the font with Ctrl +/-", asyn
   expect(within(panel()).queryByRole("search")).toBeNull();
   const term = panel().querySelector(".term") as HTMLElement;
   const before = parseInt(term.style.fontSize);
+  // Not the window's scale as well, which listens on the window.
+  const onWindow = vi.fn();
+  window.addEventListener("keydown", onWindow);
   fireEvent.keyDown(input, { key: "+", ctrlKey: true });
+  window.removeEventListener("keydown", onWindow);
+  expect(onWindow).not.toHaveBeenCalled();
   expect(parseInt(term.style.fontSize)).toBe(before + 1);
   fireEvent.keyDown(input, { key: "0", ctrlKey: true });
   expect(parseInt(term.style.fontSize)).toBe(12);
@@ -1320,4 +1337,43 @@ it("Escape on a write confirmation stops a pasted batch, as answering n does", a
   await waitFor(() => expect(within(panel()).getByText("Stopped after command 1 of 2.")).toBeTruthy());
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(vi.mocked(ipc.shell).mock.calls.some(([call]) => call.method === "search_count")).toBe(false);
+});
+
+it("opens a plugin's record link, says when it cannot, and hides it where the plugin does not apply", async () => {
+  const link = { id: "crm", label: "Open in CRM", icon: "", url: "https://crm.example.test/{id}", model: "res.partner" };
+  const plugins = [pluginFixture({ links: [link] }), pluginFixture({ id: "p2", environments: ["B"], links: [{ ...link, label: "Only in B" }] })];
+  const pluginLinksResolve = vi.fn();
+  const openExternal = vi.fn();
+  Object.assign(ipc, { plugins: vi.fn().mockResolvedValue(plugins), themes: vi.fn().mockResolvedValue([]), pluginLinksResolve, openExternal });
+  vi.mocked(ipc.status).mockResolvedValue("unlocked");
+  vi.mocked(ipc.environments).mockResolvedValue(envs.map((env) => ({ ...env, id: env.name })));
+  vi.mocked(ipc.approvals).mockResolvedValue([]);
+  vi.mocked(ipc.clients).mockResolvedValue([]);
+  vi.mocked(ipc.serviceStatus).mockResolvedValue(null as never);
+  vi.mocked(ipc.shell).mockImplementation(async (call) => shellResult(call.model === "res.partner" ? [{ id: 7, name: "Ada" }] : []));
+  localStorage.setItem("odx.page", "shell");
+  try {
+    render(<App />);
+    await screen.findByRole("heading", { name: "No sessions" });
+    await openSession("A");
+    command("search res.partner");
+    const button = await screen.findByRole("button", { name: "Open in CRM" });
+    expect(screen.queryByRole("button", { name: "Only in B" })).toBeNull();
+    pluginLinksResolve.mockResolvedValueOnce([]);
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain("Open in CRM");
+    expect(pluginLinksResolve).toHaveBeenCalledWith("A", { model: "res.partner", id: 7 });
+    expect(openExternal).not.toHaveBeenCalled();
+    pluginLinksResolve.mockResolvedValue([{ plugin_id: "p1", plugin_name: "Helper", link_id: "crm", label: "Open in CRM", icon: "", url: "https://crm.example.test/7", model: "res.partner" }]);
+    openExternal.mockResolvedValueOnce(undefined);
+    fireEvent.click(button);
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://crm.example.test/7"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    openExternal.mockRejectedValueOnce({ code: "app.invalid_input" });
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  } finally {
+    localStorage.removeItem("odx.page");
+    for (const key of ["plugins", "themes", "pluginLinksResolve", "openExternal"]) Reflect.deleteProperty(ipc, key);
+  }
 });

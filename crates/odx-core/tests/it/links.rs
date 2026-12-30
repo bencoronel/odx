@@ -205,3 +205,66 @@ async fn links_resolve_per_environment_and_record_and_hide_when_off_or_out_of_sc
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn one_unrenderable_link_does_not_hide_other_links_or_environments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    // `{env.url}` may be plain http, but only to reach the environment's own host: extending the
+    // host fails when rendered over http, while the other links and environments stay valid.
+    let http_env = core
+        .save_environment(support::draft("Legacy", "http://legacy.example.test"))
+        .await
+        .unwrap();
+    let https_env = core
+        .save_environment(support::draft("Healthy", "https://healthy.example.test"))
+        .await
+        .unwrap();
+
+    let draft: PluginDraft = serde_json::from_value(json!({
+        "name": "Mixed Links",
+        "links": [
+            { "id": "broken-on-http", "label": "Direct", "url": "{env.url}.proxy.example.test/web" },
+            { "id": "direct", "label": "Open", "url": "{env.url}/web" },
+            { "id": "always-https", "label": "Ops", "url": "https://ops.example.test/{env.database}" }
+        ]
+    }))
+    .unwrap();
+    let plugin = core.save_plugin(draft).await.unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+
+    // On the HTTP environment, the bad link is skipped without dropping the valid HTTPS link,
+    // and the failure is recorded in the plugin's logs.
+    let legacy_links = core.resolve_plugin_links(&http_env.id, None).await.unwrap();
+    assert_eq!(legacy_links.len(), 2);
+    assert_eq!(legacy_links[0].url, "http://legacy.example.test/web");
+    assert_eq!(legacy_links[1].link_id, "always-https");
+    let client = core
+        .authenticate_client(
+            &core
+                .create_client(
+                    "agent",
+                    odx_core::ClientScope::All,
+                    vec![odx_core::Capability::OdooRead],
+                )
+                .await
+                .unwrap()
+                .token,
+        )
+        .await
+        .unwrap();
+    let logs = core
+        .run_tool(&client, "plugin_logs", json!({"id": plugin.id}))
+        .await
+        .unwrap();
+    let logs_text = serde_json::to_string(&logs.data).unwrap();
+    assert!(
+        logs_text.contains("broken-on-http"),
+        "expected link failure in plugin logs: {logs_text}"
+    );
+
+    // Across all environments, BOTH environments keep their valid links.
+    let all = core.resolve_all_plugin_links().await.unwrap();
+    assert_eq!(all[&http_env.id].len(), 2);
+    assert_eq!(all[&https_env.id].len(), 3);
+}

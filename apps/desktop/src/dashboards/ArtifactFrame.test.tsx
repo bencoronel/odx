@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArtifactFrame, artifactExportHtml } from "./ArtifactFrame";
+import { changeZoom } from "../zoom";
+
+vi.mock("../zoom", async (original) => ({ ...await original<typeof import("../zoom")>(), changeZoom: vi.fn() }));
 
 afterEach(cleanup);
 
@@ -39,5 +42,17 @@ describe("ArtifactFrame", () => {
 
     rerender(<ArtifactFrame html="<p>hi</p>" datasets={{}} height={200} environments={[]} />);
     expect(screen.getByTestId("dashboard-artifact-frame").getAttribute("title")).toBe("Odx Artifact");
+  });
+
+  it("passes the scale keys on only while the user is in the page", () => {
+    render(<ArtifactFrame html="<p>hi</p>" datasets={{}} height={200} environments={[]} />);
+    const frame = screen.getByTestId("dashboard-artifact-frame") as HTMLIFrameElement;
+    const press = (key: string) => window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, data: { type: "odx:zoom", key } }));
+    press("+");
+    expect(changeZoom).not.toHaveBeenCalled();
+    frame.focus();
+    press("x");
+    press("+");
+    expect(vi.mocked(changeZoom).mock.calls).toEqual([["+"]]);
   });
 });

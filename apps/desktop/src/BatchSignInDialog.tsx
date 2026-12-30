@@ -34,9 +34,8 @@ export default function BatchSignInDialog({
   if (!state) return null;
 
   const progress = state.progress;
-  const pct = progress && progress.total > 0
-    ? Math.min(100, Math.round(((progress.index + 1) / progress.total) * 100))
-    : 0;
+  // `index` counts from 0 and arrives before each sign-in, so it is also how many are finished.
+  const pct = progress && progress.total > 0 ? Math.min(100, Math.round((progress.index / progress.total) * 100)) : 0;
   const report = state.report;
 
   return (
@@ -51,7 +50,7 @@ export default function BatchSignInDialog({
 
           {state.running && (
             <div className="grid gap-2">
-              <p className="text-sm text-fg-2">
+              <p className="text-sm text-fg-2" role="status">
                 {state.cancelling
                   ? t("environments.batchSignIn.cancelling")
                   : progress
@@ -62,7 +61,8 @@ export default function BatchSignInDialog({
                       })
                     : t("common.loading")}
               </p>
-              <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden" role="progressbar" aria-label={t("environments.batchSignIn.title")}
+                aria-valuemin={0} aria-valuemax={progress?.total ?? 1} aria-valuenow={progress?.index ?? 0}>
                 <div className="h-full bg-accent transition-[width] duration-200" style={{ width: `${pct}%` }} />
               </div>
             </div>

@@ -695,11 +695,13 @@ async fn field_blocks_reject_mixed_and_relational_writes_without_stripping_paylo
         .unwrap()
         .unwrap();
     assert_eq!(
-        details.policy_rules.unwrap(),
-        vec![odx_core::RuleTrace {
-            rule_id: blocked_rule.rule.id,
-            rule_revision: 1
-        }]
+        details
+            .policy_rules
+            .unwrap()
+            .into_iter()
+            .map(|trace| (trace.rule_id, trace.rule_revision))
+            .collect::<Vec<_>>(),
+        vec![(blocked_rule.rule.id, 1)]
     );
     assert!(
         details.request.is_none(),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { ipc, type CredentialFlow, type CredentialProvider, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
+import { ipc, type CredentialFlow, type CredentialProvider, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
 import { i18n } from "./i18n";
 import HeaderInput from "./HeaderInput";
 import TagEditor from "./TagEditor";
@@ -8,10 +8,16 @@ import { Icon } from "./Icon";
 import Select from "./Select";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
+import { covers } from "./pluginHost";
 import { Banner, Button, PanelHeader, cx, detail, detailHeader, field, panel, panelBody, tile } from "./ui";
 
 export type Protocol = EnvironmentDraft["protocol"];
 export type ConnectionValues = { name: string; url: string; database: string; login: string; secret: string; protocol: Protocol; credential_provider?: CredentialProvider | null };
+
+/** Build a saved environment draft; an empty credential preserves it. Context is edited separately and ignored on update. */
+export function draftFrom(env: Environment, changes: Partial<EnvironmentDraft>): EnvironmentDraft {
+  return { name: env.name, url: env.url, database: env.database, login: env.login, secret: "", protocol: env.protocol as EnvironmentDraft["protocol"], context: env.context, credential_provider: env.credential_provider ?? null, ...changes };
+}
 
 export function encodeCredentialProvider(provider: CredentialProvider | null | undefined): string {
   return provider ? `flow:${provider.plugin_id}:${provider.flow_id}` : "";
@@ -25,13 +31,14 @@ export function decodeCredentialProvider(value: string): CredentialProvider | nu
   return { plugin_id: rest.slice(0, sep), flow_id: rest.slice(sep + 1) };
 }
 
-export function credentialFlowOptions(plugins: Plugin[], envId?: string): { value: string; label: string }[] {
+/** Ways to sign in that every one of these environments may use; with none (a new one), a plugin limited to some is left out. */
+export function credentialFlowOptions(plugins: Plugin[], envIds: string[] = []): { value: string; label: string }[] {
   const flows: { value: string; label: string }[] = [
     { value: "", label: i18n.t("environmentForm.authPassword") },
   ];
   for (const plugin of plugins) {
     if (!plugin.enabled || !plugin.permissions.includes("credentials")) continue;
-    if (envId && plugin.environments?.length && !plugin.environments.includes(envId)) continue;
+    if (plugin.environments?.length && !(envIds.length && envIds.every((id) => covers(plugin, id)))) continue;
     for (const flow of plugin.credential_flows ?? []) {
       flows.push({ value: encodeCredentialProvider({ plugin_id: plugin.id, flow_id: flow.id }), label: `${plugin.name} · ${flow.label}` });
     }

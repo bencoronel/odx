@@ -1,4 +1,6 @@
-import { checkHealth, forgetHealth } from "./HealthChip";
+import { checkHealth, forgetHealth, pruneHealth } from "./HealthChip";
+import { usePluginHealthPolling } from "./usePluginHealthPolling";
+import { useSignIns } from "./useSignIns";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -20,7 +22,7 @@ import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
 import { Icon, isIconName } from "./Icon";
 import type { PluginContext, ToolResult } from "./PluginPage";
-import { PluginRecordActions, setPendingApprovals, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
+import { PluginRecordActions, covers, setPendingApprovals, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
 import { recordIds } from "./ApprovalDetails";
 import { Banner, Button, Chip, IconButton, Props, appWindow, field, toast, method, methodTone } from "./ui";
 import Sidebar, { PAGE_ORDER, pages, pluginPage, type Page } from "./Sidebar";
@@ -295,11 +297,21 @@ export default function App() {
   const [minutes, setMinutes] = useState("60");
   const [batchSignIn, setBatchSignIn] = useState<BatchSignInState | null>(null);
   const [sourceDiff, setSourceDiff] = useState<EnvironmentSourceDiff | null>(null);
+  // An open one is never replaced: the user would apply rows they did not review. Read from a ref, two may arrive in one tick.
+  const openDiff = useRef<EnvironmentSourceDiff | null>(null);
+  const openSourceDiff = useStable((diff: EnvironmentSourceDiff) => {
+    if (openDiff.current) return false;
+    openDiff.current = diff;
+    setSourceDiff(diff);
+    return true;
+  });
+  const closeSourceDiff = useStable(() => { openDiff.current = null; setSourceDiff(null); });
+  useEffect(() => { if (status !== "unlocked") closeSourceDiff(); }, [status, closeSourceDiff]);
   const syncEnvironmentSource = useStable((pluginId: string, sourceId: string) => {
     setBusy(true);
     setError("");
     void ipc.fetchEnvironmentSource(pluginId, sourceId).then(
-      (diff) => setSourceDiff(diff),
+      (diff) => { if (!openSourceDiff(diff)) setError(t("environments.sources.busy")); },
       (reason) => setError(normalizeAppError(reason)),
     ).finally(() => setBusy(false));
   });
@@ -318,8 +330,8 @@ export default function App() {
         for (const item of report.items) {
           if (item.status === "succeeded") forgetHealth(item.environment_id);
         }
-        await refresh().catch(() => undefined);
-        const latestEnvs = envsRef.current;
+        // As just read: a sign-in changes the environment, and the state from before would check the old one.
+        const latestEnvs = await refresh().catch(() => undefined) ?? envsRef.current;
         for (const item of report.items) {
           if (item.status === "succeeded") {
             const env = latestEnvs.find((e) => e.id === item.environment_id);
@@ -337,8 +349,11 @@ export default function App() {
     setBatchSignIn((cur) => cur && cur.running ? { ...cur, cancelling: true } : cur);
     void ipc.cancelBatchSignIn().catch(() => undefined);
   });
+  const { signIns, signIn, cancelSignIn, dismissSignIn } = useSignIns(() => refresh(), status === "unlocked");
+  usePluginHealthPolling(envs, enabledPlugins, status === "unlocked");
+  useEffect(() => { if (status === "unlocked" && plugins !== null) pruneHealth(envs, enabledPlugins); }, [status, plugins, envs, enabledPlugins]);
   useWindowLifecycle((error) => setError(normalizeAppError(error)));
-  usePreventUnload(status === "loading" || busy || deciding.size > 0 || creatingEnvironment || decision !== null || modeDecision !== null || !!batchSignIn?.running);
+  usePreventUnload(status === "loading" || busy || deciding.size > 0 || creatingEnvironment || decision !== null || modeDecision !== null || !!batchSignIn?.running || Object.values(signIns).some((item) => item.running));
 
   // Before paint, so the first frame already uses the stored theme. Built-in themes are constants; saved ones change with rev.
   // active is rebuilt each render: its id, rev and base say when it really changed.
@@ -366,19 +381,22 @@ export default function App() {
 
   // Refreshes overlap (poll, actions, deadlines); only the latest may apply, or an old "unlocked" result could undo a lock.
   const refreshes = useRef(0);
-  async function refresh() {
+  /** Resolves to the environments it read, also when a later refresh is the one that applies. */
+  async function refresh(): Promise<Environment[] | undefined> {
     const current = ++refreshes.current;
     const next = await ipc.status();
+    let read: Environment[] | undefined;
     if (next === "unlocked") {
       const [environments, approvals, clientList, serviceStatus] = await Promise.all([ipc.environments(), ipc.approvals(), ipc.clients(), ipc.serviceStatus()]);
-      if (current !== refreshes.current) return;
+      read = environments;
+      if (current !== refreshes.current) return read;
       setEnvs((shown) => keep(shown, environments));
       setPending((shown) => keep(shown, approvals));
       setClients((shown) => keep(shown, clientList));
       setServices((shown) => keep(shown, serviceStatus));
       setRefreshKey((k) => k + 1);
     } else {
-      if (current !== refreshes.current) return;
+      if (current !== refreshes.current) return read;
       discardRestoredWindowState();
       setEnvs([]);
       setPending([]);
@@ -390,10 +408,11 @@ export default function App() {
       setDashboardFocus(null);
       // MCP listens while locked and rejects requests until unlock.
       const serviceStatus = await ipc.serviceStatus().catch(() => null);
-      if (current !== refreshes.current) return;
+      if (current !== refreshes.current) return read;
       setServices(serviceStatus);
     }
     setStatus(next);
+    return read;
   }
   useEffect(() => { void refresh().catch((e) => setError(normalizeAppError(e))); }, []);
 
@@ -417,7 +436,7 @@ export default function App() {
       const same = <T,>(next: T) => (shown: T) => JSON.stringify(shown) === JSON.stringify(next) ? shown : next;
       // Reflect locks triggered outside the window, including the tray.
       void ipc.status().then((vault) => vault === "unlocked" ? Promise.all([ipc.approvals(), ipc.serviceStatus()])
-        .then(([approvals, serviceStatus]) => { if (current === refreshes.current) { setPending(same(approvals)); setServices(same<ServiceStatus | null>(serviceStatus)); } }) : refresh())
+        .then(([approvals, serviceStatus]) => { if (current === refreshes.current) { setPending(same(approvals)); setServices(same<ServiceStatus | null>(serviceStatus)); } }) : refresh().then(() => undefined))
         .catch(() => { /* The next full refresh reports errors. */ });
     }, 6000);
     return () => window.clearInterval(timer);
@@ -492,7 +511,7 @@ export default function App() {
   // Page props: stable identities, so the memoized pages re-render only when their data changes.
   type EnvProps = ComponentProps<typeof EnvironmentsPage>;
   type ApprovalProps = ComponentProps<typeof ApprovalsPage>;
-  const refreshPage = useStable(refresh);
+  const refreshPage = useStable(async () => { await refresh(); });
   const openShellFor = useStable((env: string, command?: string) => { setShellTarget({ env, command }); setPage("shell"); });
   const openShellEnv = useStable((env: Environment) => openShellFor(env.name));
   const openActivity = useStable((env: Environment) => { setActivityEnv(env.id); setPage("activity"); });
@@ -540,22 +559,23 @@ export default function App() {
   }, []);
   const openPluginFor = useCallback((id: string, env: Environment) => openPlugin(id, { environment: { id: env.id, name: env.name } }), [openPlugin]);
   const renderTabPlugin = useCallback((plugin: Plugin, env: Environment) =>
-    <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} onSourceDiff={setSourceDiff} /></PageLoadBoundary>, [envs, openShellFor]);
+    <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} onSourceDiff={openSourceDiff} /></PageLoadBoundary>, [envs, openShellFor]);
   const shellActions = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => action.model).map((action): PluginRecordAction => ({
     key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!,
     run: ({ environment, model, ids }) => openPlugin(plugin.id, { action: action.id, model, ids, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }),
   }))), [enabledPlugins, openPlugin]);
   const shellLinks = useMemo(() => enabledPlugins.flatMap((plugin) => (plugin.links ?? []).filter((link) => link.model).map((link): PluginRecordLink => ({
-    key: `${plugin.id}:${link.id}`, plugin: plugin.id, link: link.id, label: link.label, icon: isIconName(link.icon) ? link.icon : "external", model: link.model!,
+    key: `${plugin.id}:${link.id}`, plugin: plugin.id, link: link.id, label: link.label, icon: isIconName(link.icon) ? link.icon : "external", model: link.model!, environments: plugin.environments,
     run: ({ environment, model, id }) => {
       if (!environment) return;
-      void ipc.pluginLinksResolve(environment.id, { model, id }).then((links) => {
+      setError("");
+      void ipc.pluginLinksResolve(environment.id, { model, id }).then(async (links) => {
         const resolved = links.find((item) => item.plugin_id === plugin.id && item.link_id === link.id);
-        if (resolved) return ipc.openExternal(resolved.url);
-        return undefined;
-      }, () => undefined);
+        if (resolved) await ipc.openExternal(resolved.url);
+        else setError(t("plugins.linkUnresolved", { label: link.label }));
+      }).catch((reason) => setError(normalizeAppError(reason)));
     },
-  }))), [enabledPlugins]);
+  }))), [enabledPlugins, t]);
   const paletteEnvLinks = useMemo(() => envs.flatMap((env) => (environmentLinks[env.id] ?? []).filter((link) => !link.model).map((link) => ({ env, link }))), [envs, environmentLinks]);
   const paletteCommands = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => !action.model).map((action) => ({
     id: `${plugin.id}:${action.id}`, label: action.label, keywords: plugin.name, icon: isIconName(plugin.icon) ? plugin.icon : "code" as const,
@@ -570,7 +590,7 @@ export default function App() {
   }, [enabledPlugins, startTool]);
   // Only plugins allowed on the request's environment; the call's arguments only to one that may read that model.
   const renderApprovalPlugins = useCallback((item: Pending) => approvalPlugins.filter((plugin) => (!plugin.models.length || plugin.models.includes(item.model))
-    && (!plugin.environments?.length || plugin.environments.includes(item.environment_id))).map((plugin) =>
+    && covers(plugin, item.environment_id)).map((plugin) =>
     <section key={`${plugin.id}:${item.id}`} className="grid gap-1.5" aria-label={plugin.name}>
       <h3 className="flex items-center gap-1.5 text-fg-3 text-xs font-semibold uppercase tracking-[.06em]"><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{plugin.name}</h3>
       <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} embedded openShell={openShellFor} context={{
@@ -625,6 +645,7 @@ export default function App() {
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
         plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} factPlugins={factPlugins} linkPlugins={linkPlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
+        signIns={signIns} onSignIn={signIn} onCancelSignIn={cancelSignIn} onDismissSignIn={dismissSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
@@ -633,7 +654,7 @@ export default function App() {
         decide={decide} decideMany={decideMany} openInShell={openApprovalInShell} openEnvironment={openEnvironment}
         filter={approvalFilter} setFilter={setApprovalFilter} renderPlugins={approvalPlugins.length ? renderApprovalPlugins : undefined} />)}
       {pagedPlugins.map((plugin) => pane(pluginPage(plugin.id), () =>
-        <PluginPage plugin={plugin} envs={envs} context={pluginContext[plugin.id]} openShell={openShellFor} onSourceDiff={setSourceDiff} />))}
+        <PluginPage plugin={plugin} envs={envs} context={pluginContext[plugin.id]} openShell={openShellFor} onSourceDiff={openSourceDiff} />))}
       {/* Plugins that run without being seen: status bar items, and tool runs. */}
       <div hidden>
         {statusPlugins.map((plugin) => <PageLoadBoundary key={`status:${plugin.id}`}><PluginPage plugin={plugin} envs={envs} embedded openShell={openShellFor} context={BACKGROUND} /></PageLoadBoundary>)}
@@ -663,7 +684,7 @@ export default function App() {
     <BatchSignInDialog state={batchSignIn} onCancel={cancelBatchSignIn} onClose={() => setBatchSignIn(null)} />
     <EnvironmentSourceDialog
       diff={sourceDiff}
-      onClose={() => setSourceDiff(null)}
+      onClose={closeSourceDiff}
       onApplied={(report) => {
         void refreshPage();
         setNotice({ text: t("environments.sources.appliedNotice", { created: report.created, updated: report.updated, removed: report.removed }), activity: false });

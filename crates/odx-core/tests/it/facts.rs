@@ -147,7 +147,7 @@ async fn facts_compute_cache_expose_and_invalidate_on_reach_and_environment_chan
     let all = core.cached_environment_facts_all().await.unwrap();
     assert_eq!(all.get(&env.id).map(Vec::len), Some(5));
 
-    // MCP `envs` and `whoami` expose cached facts namespaced by a clean plugin slug.
+    // MCP `envs` and `whoami` expose cached facts under a stable `<slug>__<plugin_id>` namespace.
     let issued = core
         .create_client(
             "agent",
@@ -157,24 +157,16 @@ async fn facts_compute_cache_expose_and_invalidate_on_reach_and_environment_chan
         .await
         .unwrap();
     let client = core.authenticate_client(&issued.token).await.unwrap();
+    let ns = format!("ops-metadata__{}", plugin.id);
     let envs = core.run_tool(&client, "envs", json!({})).await.unwrap();
-    assert_eq!(
-        envs.data[0]["facts"]["ops-metadata"]["version"],
-        json!("17.0")
-    );
-    assert_eq!(
-        envs.data[0]["facts"]["ops-metadata"]["build"],
-        json!("b-43")
-    );
+    assert_eq!(envs.data[0]["facts"][&ns]["version"], json!("17.0"));
+    assert_eq!(envs.data[0]["facts"][&ns]["build"], json!("b-43"));
     let who = core
         .run_tool(&client, "whoami", json!({"env": "Prod"}))
         .await
         .unwrap();
-    assert_eq!(
-        who.data["facts"]["ops-metadata"]["partner-count"],
-        json!("5")
-    );
-    assert_eq!(who.data["facts"]["ops-metadata"]["build"], json!("b-43"));
+    assert_eq!(who.data["facts"][&ns]["partner-count"], json!("5"));
+    assert_eq!(who.data["facts"][&ns]["build"], json!("b-43"));
 
     // Refresh recomputes declarative facts but keeps the bridge value.
     let before_refresh = sim.counts.queries();
@@ -298,27 +290,51 @@ async fn facts_enforce_policy_and_plugin_and_environment_scope() {
     );
 
     // Blocking reads of res.partner suppresses its declarative facts; server_version still works.
-    core.save_rule(
-        serde_json::from_value(json!({
-            "action": "block",
-            "scope": { "kind": "environment" },
-            "environment_id": env.id,
-            "operations": ["read"],
-            "model": "res.partner",
-            "model_selector": { "kind": "exact", "value": "res.partner" },
-            "method": "all",
-            "kind": "method",
-            "context": {},
-            "max_records": 0
-        }))
-        .unwrap(),
-    )
-    .await
-    .unwrap();
+    let rule = core
+        .save_rule(
+            serde_json::from_value(json!({
+                "action": "block",
+                "scope": { "kind": "environment" },
+                "environment_id": env.id,
+                "operations": ["read"],
+                "model": "res.partner",
+                "model_selector": { "kind": "exact", "value": "res.partner" },
+                "method": "all",
+                "kind": "method",
+                "context": {},
+                "max_records": 0
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     let facts = core.environment_facts(&env.id, true).await.unwrap();
     assert_eq!(value_of(&facts, "version"), Some("17.0"));
     assert_eq!(value_of(&facts, "partner-count"), None);
     assert_eq!(sim.counts.queries(), 0, "the blocked read is never sent");
+
+    // Failed declarative facts are negatively cached: a second non-refresh call does not re-attempt
+    // them (and does not emit additional denied Activity events).
+    let events_before = core
+        .activity(None, odx_core::ActivityFilter::default())
+        .await
+        .unwrap()
+        .events
+        .len();
+    let cached_again = core.environment_facts(&env.id, false).await.unwrap();
+    assert_eq!(value_of(&cached_again, "partner-count"), None);
+    let events_after = core
+        .activity(None, odx_core::ActivityFilter::default())
+        .await
+        .unwrap()
+        .events
+        .len();
+    assert_eq!(events_after, events_before, "negative cache avoids retry");
+
+    // Deleting the blocking rule clears the fact cache so the next non-refresh read succeeds.
+    core.delete_rule(&rule.rule.id).await.unwrap();
+    let unblocked = core.environment_facts(&env.id, false).await.unwrap();
+    assert_eq!(value_of(&unblocked, "partner-count"), Some("5"));
 
     // Reporting a non-bridge fact or an unknown key is refused.
     assert!(

@@ -68,7 +68,9 @@ pub(crate) fn authorization_current(
         args,
         kwargs,
     };
-    let rules = crate::extensions::effective_rules(v);
+    let Ok(rules) = crate::extensions::effective_rules(v) else {
+        return false;
+    };
     // Blocks are checked with the delete-aware classification, as at dispatch; the authorization
     // itself is revalidated as the write it was requested as (authorize below, never a second decide).
     let block_effect = Effect::classify(&call.method, &call.args);
@@ -358,10 +360,8 @@ impl Core {
         reason: Option<String>,
     ) -> Result<(Value, Upstream)> {
         // Only the winning decision closes the request.
-        let (env, call, client, authorization) = self.claim(id, approve).await?;
-        let result = self
-            .dispatch(id, approve, env, call, client, authorization)
-            .await;
+        let (env, call, client, details) = self.claim(id, approve).await?;
+        let result = self.dispatch(id, approve, env, call, client, details).await;
         let mut s = self.inner.lock().await;
         if let Some(tx) = s.waiters.remove(id) {
             let end = match &result {
@@ -382,7 +382,7 @@ impl Core {
         Environment,
         crate::approval::ApprovalCall,
         Option<String>,
-        policy::Authorization,
+        AuditDetails,
     )> {
         let mut s = self.inner.lock().await;
         let v = s.vault()?;
@@ -404,7 +404,9 @@ impl Core {
             },
             now,
         )?;
-        Ok((env, p.call.clone(), p.client_id.clone(), p.authorization()))
+        let mut details = p.details.clone();
+        details.authorization = Some(p.authorization());
+        Ok((env, p.call.clone(), p.client_id.clone(), details))
     }
     async fn dispatch(
         &self,
@@ -413,15 +415,16 @@ impl Core {
         env: Environment,
         call: crate::approval::ApprovalCall,
         client: Option<String>,
-        authorization: policy::Authorization,
+        details: AuditDetails,
     ) -> Result<(Value, Upstream)> {
         // Measure `upstream_ms` after the decision: admission, audit, login and dispatch.
         let mut up = Upstream::start();
         let client = client.as_deref();
         let operation = format!("{}:{}", call.method, call.model);
-        let mut details =
-            AuditDetails::call(&env, &call.model, &call.method, &call.args, &call.kwargs);
-        details.authorization = Some(authorization.clone());
+        let authorization = details
+            .authorization
+            .clone()
+            .unwrap_or(policy::Authorization::Individual);
         let audit = self.audit_request(id, details).await?;
         if !approve {
             self.log_outcome_as(audit, client, &env.id, &operation, AuditOutcome::Rejected)
@@ -458,7 +461,7 @@ impl Core {
                 let latest = v.data().connection_environment(&env.id)?;
                 // Revalidate against current mode, deadline and rule.
                 let now = v.now();
-                let latest_rules = crate::extensions::effective_rules(v);
+                let latest_rules = crate::extensions::effective_rules(v)?;
                 let block_rule = if let (Some(args), Some(kwargs)) =
                     (call.args.as_array(), call.kwargs.as_object())
                 {
@@ -511,6 +514,7 @@ impl Core {
         args: Value,
         kwargs: Value,
         effect: Effect,
+        context_rules: Vec<String>,
         detach: bool,
     ) -> Result<Submitted, ToolError> {
         let env = &target.env;
@@ -532,12 +536,11 @@ impl Core {
                 policy::Decision::Blocked(blocks) => blocks.first(),
                 _ => None,
             };
-            let blocked = deciding_rule.is_some();
-            if blocked {
-                let details = crate::audit::AuditDetails {
-                    error_code: Some("app.denied".into()),
-                    policy_rules: deciding_rule.map(|rule| vec![policy::trace_rule(rule)]),
-                    ..Default::default()
+            if let Some(rule) = deciding_rule {
+                let rules = vec![policy::trace_rule(rule)];
+                let details = AuditDetails {
+                    context_rules,
+                    ..AuditDetails::denied(rules.clone())
                 };
                 self.log_as(
                     Some(&client.client_id),
@@ -548,11 +551,7 @@ impl Core {
                 )
                 .await
                 .map_err(ToolError::from)?;
-                return Err(ToolError::new(
-                    ErrorCode::Forbidden,
-                    "operation blocked by a rule",
-                    Outcome::NotSent,
-                ));
+                return Err(ToolError::blocked("operation blocked", rules));
             }
         }
         // Human wait spans request creation to execution start.
@@ -561,7 +560,7 @@ impl Core {
             let mut s = self.inner.lock().await;
             let v = s.vault()?;
             let now = v.now();
-            let rules = crate::extensions::effective_rules(v);
+            let rules = crate::extensions::effective_rules(v)?;
             let decision =
                 if let (Some(positional), Some(named)) = (args.as_array(), kwargs.as_object()) {
                     let call = policy::EffectiveCall {
@@ -588,13 +587,10 @@ impl Core {
                     } else if blocks.opaque.is_some() {
                         "opaque methods are blocked while field protection applies"
                     } else {
-                        "operation blocked by a rule"
+                        "operation blocked"
                     };
-                    return Err(ToolError::new(
-                        ErrorCode::Forbidden,
-                        message,
-                        Outcome::NotSent,
-                    ));
+                    let rules = blocks.first().map(policy::trace_rule);
+                    return Err(ToolError::blocked(message, rules.into_iter().collect()));
                 }
                 policy::Decision::ReadOnly => {
                     return Err(ToolError::new(
@@ -649,6 +645,7 @@ impl Core {
             );
             approval.client_id = Some(client.client_id.clone());
             approval.details.authorization = Some(authorization);
+            approval.details.context_rules = context_rules;
             let id = approval.id.clone();
             // Wait on Instant from the vault-clock TTL; system time can be skewed against the vault clock.
             let ttl = (approval.call.expires_at - now)

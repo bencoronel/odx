@@ -95,10 +95,6 @@ impl BrowserFlowDriver for StubBrowserDriver {
         request: BrowserStepRequest,
     ) -> Pin<Box<dyn Future<Output = odx_core::error::Result<BrowserStepOutcome>> + Send + '_>>
     {
-        // Like the desktop driver: a watch that disagrees with the session means the vault locked.
-        if *request.session_watch.borrow() != request.session {
-            return Box::pin(async { Err(odx_core::error::OdxError::Locked) });
-        }
         self.seen_urls
             .lock()
             .unwrap()
@@ -109,28 +105,113 @@ impl BrowserFlowDriver for StubBrowserDriver {
     }
 }
 
-struct WaitingLockDriver {
-    opened: Arc<tokio::sync::Notify>,
+/// A sign-in window nobody completes until `finish`; `closed` is set when the core drops its step.
+#[derive(Default)]
+struct OpenWindowDriver {
+    opened: tokio::sync::Notify,
+    finish: tokio::sync::Notify,
+    closed: std::sync::atomic::AtomicBool,
 }
 
-impl BrowserFlowDriver for WaitingLockDriver {
+impl OpenWindowDriver {
+    fn closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+struct Window<'a>(&'a OpenWindowDriver);
+impl Drop for Window<'_> {
+    fn drop(&mut self) {
+        self.0
+            .closed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl BrowserFlowDriver for OpenWindowDriver {
     fn run_browser_step(
         &self,
-        mut request: BrowserStepRequest,
+        _request: BrowserStepRequest,
     ) -> Pin<Box<dyn Future<Output = odx_core::error::Result<BrowserStepOutcome>> + Send + '_>>
     {
-        self.opened.notify_one();
         Box::pin(async move {
-            loop {
-                if *request.session_watch.borrow() != request.session {
-                    return Err(odx_core::error::OdxError::Locked);
-                }
-                if request.session_watch.changed().await.is_err() {
-                    return Err(odx_core::error::OdxError::Locked);
-                }
-            }
+            let _window = Window(self);
+            self.opened.notify_one();
+            self.finish.notified().await;
+            Ok(BrowserStepOutcome {
+                value: Zeroizing::new("late-credential".into()),
+                expires_in: None,
+            })
         })
     }
+}
+
+fn not_cancelled() -> tokio::sync::watch::Receiver<bool> {
+    tokio::sync::watch::channel(false).1
+}
+
+/// A turned-on plugin with one flow, `sign-in`, made of `steps`.
+async fn flow_plugin(
+    core: &odx_core::Core,
+    hosts: serde_json::Value,
+    steps: serde_json::Value,
+    extra: serde_json::Value,
+) -> odx_core::Plugin {
+    let mut flow = json!({
+        "id": "sign-in",
+        "label": "Sign-in",
+        "steps": steps,
+        "apply": { "target": "secret" }
+    });
+    let mut draft = json!({
+        "name": "Sign-in",
+        "permissions": ["credentials"],
+        "hosts": hosts,
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        let target = if matches!(key.as_str(), "apply" | "timeout_secs") {
+            &mut flow
+        } else {
+            &mut draft
+        };
+        target[key] = value.clone();
+    }
+    draft["credential_flows"] = json!([flow]);
+    let plugin = core
+        .save_plugin(serde_json::from_value(draft).unwrap())
+        .await
+        .unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap()
+}
+
+fn browser_step(url: &str) -> serde_json::Value {
+    json!({
+        "kind": "browser",
+        "url": url,
+        "match_url": "{env.url}/cb*",
+        "capture": { "from": "query", "name": "t" }
+    })
+}
+
+/// A draft without a credential of its own, linked to the plugin's `sign-in` flow.
+fn linked(name: &str, url: &str, plugin: &odx_core::Plugin) -> EnvironmentDraft {
+    let mut draft = support::draft_with_secret(name, url, "");
+    draft.credential_provider = Some(CredentialProvider {
+        plugin_id: plugin.id.clone(),
+        flow_id: "sign-in".into(),
+    });
+    draft
+}
+
+async fn sign_in_with(core: &odx_core::Core, env_id: &str, value: &str) {
+    let driver = StubBrowserDriver {
+        value: value.into(),
+        expires_in: None,
+        seen_urls: Default::default(),
+    };
+    core.run_credential_flow(env_id, Some(&driver), not_cancelled())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -314,12 +395,11 @@ async fn http_credential_flow_against_fake_https_server_applies_secret_and_heade
         .run_credential_flow_with_client(&env.id, None, server.client.clone())
         .await
         .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            odx_core::error::OdxError::HttpStatus { status: 302, .. }
-        ),
-        "expected HTTP 302 without following redirects, got {err:?}"
+    // The failure names the provider and the step, not Odoo.
+    assert_eq!(err.code(), "upstream.credential_http_status", "{err:?}");
+    assert_eq!(
+        err.ui_params(),
+        json!({ "status": 302, "step": 1, "host": "login.example.test" })
     );
 
     // Verify Activity recorded the flows without leaking any secret or captured value.
@@ -348,15 +428,24 @@ async fn http_credential_flow_against_fake_https_server_applies_secret_and_heade
     assert!(server.requests.lock().unwrap().len() >= 3);
 }
 
+fn url_pairs(form: &str) -> Vec<(String, String)> {
+    reqwest::Url::parse(&format!("https://x.test/?{form}"))
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
+}
+
 #[tokio::test]
 async fn browser_to_http_chained_flow_never_exposes_captured_value_to_plugin_or_views() {
     let sim = support::simulator().await;
-    const BROWSER_CODE: &str = "one-time-browser-code-xyz";
+    const BROWSER_CODE: &str = "one-time+browser&code=xyz";
     const FINAL_TOKEN: &str = "super-secret-bearer-999";
 
     let server = FakeServer::start(|path, _head, body| {
         assert_eq!(path, "/exchange");
-        assert!(body.contains(BROWSER_CODE), "body missing browser capture: {body}");
+        let form: Vec<_> = url_pairs(body);
+        assert_eq!(form, [("code".to_owned(), BROWSER_CODE.to_owned())], "{body}");
         let payload = format!(r#"{{"token":"{FINAL_TOKEN}","expires_in":900}}"#);
         format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -375,7 +464,7 @@ async fn browser_to_http_chained_flow_never_exposes_captured_value_to_plugin_or_
                 "name": "Chained Auth",
                 "html": "<script>/* plugin page has zero access to captured credentials */</script>",
                 "permissions": ["credentials", "storage"],
-                "hosts": [host_port],
+                "hosts": [host_port, "login.example.test"],
                 "credential_flows": [{
                     "id": "code-flow",
                     "label": "Browser + Exchange",
@@ -391,6 +480,7 @@ async fn browser_to_http_chained_flow_never_exposes_captured_value_to_plugin_or_
                             "kind": "http",
                             "url": format!("https://login.example.test:{}/exchange", server.port),
                             "method": "POST",
+                            "headers": { "Content-Type": "application/x-www-form-urlencoded" },
                             "body": "code={{capture:auth_code}}",
                             "capture": { "from": "json", "pointer": "/token" },
                             "expires_in_pointer": "/expires_in"
@@ -436,7 +526,7 @@ async fn browser_to_http_chained_flow_never_exposes_captured_value_to_plugin_or_
     // Verify the browser URL rendered env placeholders cleanly.
     assert_eq!(
         seen_urls.lock().unwrap()[0],
-        "https://login.example.test/authorize?db=base-a&login=alice@example.test"
+        "https://login.example.test/authorize?db=base-a&login=alice%40example.test"
     );
 
     // Prove NONE of the surfaces reachable by a plugin page, UI or Activity ever contain either secret.
@@ -870,16 +960,15 @@ async fn vault_lock_cancels_in_flight_browser_flow() {
         .await
         .unwrap();
 
-    let opened = Arc::new(tokio::sync::Notify::new());
-    let driver = WaitingLockDriver {
-        opened: opened.clone(),
-    };
-    let core_bg = core.clone();
-    let env_id = env.id.clone();
-    let task =
-        tokio::spawn(async move { core_bg.run_credential_flow(&env_id, Some(&driver)).await });
+    let driver = Arc::new(OpenWindowDriver::default());
+    let (core_bg, window, env_id) = (core.clone(), driver.clone(), env.id.clone());
+    let task = tokio::spawn(async move {
+        core_bg
+            .run_credential_flow(&env_id, Some(&*window), not_cancelled())
+            .await
+    });
 
-    opened.notified().await;
+    driver.opened.notified().await;
     core.lock().await;
 
     let res = tokio::time::timeout(std::time::Duration::from_secs(2), task)
@@ -890,6 +979,7 @@ async fn vault_lock_cancels_in_flight_browser_flow() {
         matches!(res, Err(odx_core::error::OdxError::Locked)),
         "expected Locked on vault lock during flow, got {res:?}"
     );
+    assert!(driver.closed());
 }
 
 #[tokio::test]
@@ -975,42 +1065,6 @@ async fn persistent_browser_profile_reach_and_lifecycle_cleanup() {
     assert!(!dir2.exists());
 }
 
-struct CancellableBrowserDriver {
-    opened: Arc<tokio::sync::Notify>,
-}
-
-impl BrowserFlowDriver for CancellableBrowserDriver {
-    fn run_browser_step(
-        &self,
-        mut request: BrowserStepRequest,
-    ) -> Pin<Box<dyn Future<Output = odx_core::error::Result<BrowserStepOutcome>> + Send + '_>>
-    {
-        self.opened.notify_one();
-        Box::pin(async move {
-            let Some(mut cancel) = request.cancel.take() else {
-                return Err(odx_core::error::OdxError::validation(
-                    "app.credential_flow_cancelled",
-                    "no cancel watch",
-                ));
-            };
-            loop {
-                if *cancel.borrow() {
-                    return Err(odx_core::error::OdxError::validation(
-                        "app.credential_flow_cancelled",
-                        "sign-in was cancelled",
-                    ));
-                }
-                if cancel.changed().await.is_err() {
-                    return Err(odx_core::error::OdxError::validation(
-                        "app.credential_flow_cancelled",
-                        "sign-in was cancelled",
-                    ));
-                }
-            }
-        })
-    }
-}
-
 #[tokio::test]
 async fn batch_sign_in_chains_flows_skips_failures_cancels_and_writes_one_activity_record() {
     let sim = support::simulator().await;
@@ -1047,7 +1101,7 @@ async fn batch_sign_in_chains_flows_skips_failures_cancels_and_writes_one_activi
                 "name": "Batch Provider",
                 "html": "<p>Batch</p>",
                 "permissions": ["credentials"],
-                "hosts": [host_port],
+                "hosts": [host_port, "login.example.test"],
                 "credential_flows": [
                     {
                         "id": "http-flow",
@@ -1150,7 +1204,7 @@ async fn batch_sign_in_chains_flows_skips_failures_cancels_and_writes_one_activi
     assert_eq!(report.items[1].status, odx_core::BatchSignInStatus::Failed);
     assert_eq!(
         report.items[1].error_code.as_deref(),
-        Some("upstream.http_status")
+        Some("upstream.credential_http_status")
     );
     assert_eq!(report.items[2].status, odx_core::BatchSignInStatus::Skipped);
     assert_eq!(
@@ -1203,19 +1257,17 @@ async fn batch_sign_in_chains_flows_skips_failures_cancels_and_writes_one_activi
         .save_environment(make_env("Browser Two", "base-b2", Some("browser-flow")))
         .await
         .unwrap();
-    let opened = Arc::new(tokio::sync::Notify::new());
-    let driver = CancellableBrowserDriver {
-        opened: opened.clone(),
-    };
+    let driver = Arc::new(OpenWindowDriver::default());
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     let core_bg = core.clone();
+    let window = driver.clone();
     let ids = vec![env_b1.id.clone(), env_b2.id.clone()];
     let task = tokio::spawn(async move {
         core_bg
-            .run_credential_batch(&ids, Some(&driver), cancel_rx, |_| {})
+            .run_credential_batch(&ids, Some(&*window), cancel_rx, |_| {})
             .await
     });
-    opened.notified().await;
+    driver.opened.notified().await;
     let _ = cancel_tx.send(true);
     let cancel_report = tokio::time::timeout(std::time::Duration::from_secs(2), task)
         .await
@@ -1233,4 +1285,497 @@ async fn batch_sign_in_chains_flows_skips_failures_cancels_and_writes_one_activi
         cancel_report.items[1].status,
         odx_core::BatchSignInStatus::Cancelled
     );
+}
+
+#[tokio::test]
+async fn a_browser_step_never_opens_a_host_that_is_not_the_environment_or_declared() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    // The host comes from a secret, so saving the plugin cannot check it.
+    let plugin = flow_plugin(
+        &core,
+        json!(["login.example.test"]),
+        json!([browser_step("https://{{secret:TENANT}}.example.test/login")]),
+        json!({}),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Hosts", "https://odoo.example.test", &plugin))
+        .await
+        .unwrap();
+    let driver = StubBrowserDriver {
+        value: "token".into(),
+        expires_in: None,
+        seen_urls: Default::default(),
+    };
+    for (tenant, allowed) in [("evil-tenant", false), ("login", true)] {
+        core.set_plugin_secrets(
+            &plugin.id,
+            BTreeMap::from([("TENANT".into(), Some(tenant.into()))]),
+        )
+        .await
+        .unwrap();
+        let result = core
+            .run_credential_flow(&env.id, Some(&driver), not_cancelled())
+            .await;
+        assert_eq!(result.is_ok(), allowed, "{tenant}: {result:?}");
+        if let Err(error) = result {
+            assert_eq!(error.code(), "validation.extension.invalid");
+            assert!(!error.to_string().contains(tenant), "{error}");
+        }
+    }
+    assert_eq!(
+        *driver.seen_urls.lock().unwrap(),
+        ["https://login.example.test/login"]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_or_running_out_of_time_closes_the_sign_in_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({ "timeout_secs": 5 }),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Window", "https://odoo.example.test", &plugin))
+        .await
+        .unwrap();
+    for (cancels, code) in [
+        (true, "app.credential_flow_cancelled"),
+        (false, "upstream.credential_flow_timeout"),
+    ] {
+        let driver = Arc::new(OpenWindowDriver::default());
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let (core_bg, window, id) = (core.clone(), driver.clone(), env.id.clone());
+        let task = tokio::spawn(async move {
+            core_bg
+                .run_credential_flow(&id, Some(&*window), cancelled)
+                .await
+        });
+        driver.opened.notified().await;
+        assert!(!driver.closed());
+        if cancels {
+            cancel.send(true).unwrap();
+        } else {
+            tokio::time::pause();
+            tokio::time::advance(std::time::Duration::from_secs(6)).await;
+            tokio::time::resume();
+        }
+        assert_eq!(task.await.unwrap().unwrap_err().code(), code);
+        assert!(driver.closed(), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn an_http_only_flow_stops_at_once_when_cancelled_or_locked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!(["login.example.test"]),
+        json!([{
+            "kind": "http",
+            "url": "https://login.example.test/token",
+            "capture": { "from": "json", "pointer": "/t" }
+        }]),
+        json!({}),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Http", "https://odoo.example.test", &plugin))
+        .await
+        .unwrap();
+    // A proxy that takes the connection and never answers holds the request.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = core
+        .save_proxy(
+            None,
+            odx_core::proxy::ProxyInput {
+                name: "Silent".into(),
+                url: format!("http://{}", listener.local_addr().unwrap()),
+                username: String::new(),
+                password: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    core.set_environment_proxy(
+        &env.id,
+        odx_core::proxy::EnvironmentProxyInput::Profile { id: proxy },
+    )
+    .await
+    .unwrap();
+    for (locks, code) in [
+        (false, "app.credential_flow_cancelled"),
+        (true, "app.locked"),
+    ] {
+        let (cancel, cancelled) = tokio::sync::watch::channel(false);
+        let (core_bg, id) = (core.clone(), env.id.clone());
+        let task =
+            tokio::spawn(async move { core_bg.run_credential_flow(&id, None, cancelled).await });
+        let _held = listener.accept().await.unwrap();
+        if locks {
+            core.lock().await;
+        } else {
+            cancel.send(true).unwrap();
+        }
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+            .await
+            .expect("stops without waiting for the server");
+        assert_eq!(result.unwrap().unwrap_err().code(), code);
+    }
+}
+
+#[tokio::test]
+async fn a_proxy_the_window_cannot_use_stops_the_sign_in_before_it_opens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({}),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Proxied", "https://odoo.example.test", &plugin))
+        .await
+        .unwrap();
+    let proxy = core
+        .save_proxy(
+            None,
+            odx_core::proxy::ProxyInput {
+                name: "Office".into(),
+                url: "http://proxy.example.test:3128".into(),
+                username: "alice".into(),
+                password: "proxy-password".into(),
+            },
+        )
+        .await
+        .unwrap();
+    core.set_environment_proxy(
+        &env.id,
+        odx_core::proxy::EnvironmentProxyInput::Profile { id: proxy },
+    )
+    .await
+    .unwrap();
+    let driver = StubBrowserDriver {
+        value: "token".into(),
+        expires_in: None,
+        seen_urls: Default::default(),
+    };
+    let error = core
+        .run_credential_flow(&env.id, Some(&driver), not_cancelled())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "system.credential_browser_proxy_unsupported");
+    assert!(driver.seen_urls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_credential_is_not_stored_when_its_environment_or_plugin_changed_meanwhile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({}),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Moving", "https://odoo.example.test", &plugin))
+        .await
+        .unwrap();
+    for change in ["target", "disabled", "unlinked"] {
+        let driver = Arc::new(OpenWindowDriver::default());
+        let (core_bg, window, id) = (core.clone(), driver.clone(), env.id.clone());
+        let task = tokio::spawn(async move {
+            core_bg
+                .run_credential_flow(&id, Some(&*window), not_cancelled())
+                .await
+        });
+        driver.opened.notified().await;
+        match change {
+            "target" => {
+                core.update_environment(
+                    &env.id,
+                    linked("Moving", "https://other.example.test", &plugin),
+                )
+                .await
+                .unwrap();
+            }
+            "disabled" => {
+                core.set_plugin_enabled(&plugin.id, false).await.unwrap();
+            }
+            _ => {
+                let mut manual = linked("Moving", "https://other.example.test", &plugin);
+                manual.credential_provider = None;
+                manual.secret = "manual-secret".into();
+                core.update_environment(&env.id, manual).await.unwrap();
+            }
+        }
+        driver.finish.notify_one();
+        let error = task.await.unwrap().unwrap_err();
+        assert_eq!(
+            error.code(),
+            "app.credential_environment_changed",
+            "{change}"
+        );
+        let stored = &core.environments().await.unwrap()[0];
+        assert_eq!(stored.has_secret, change == "unlinked", "{change}");
+        core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_wins_over_calls_that_started_with_the_old_credential() {
+    let sim = support::simulator().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({}),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Renewed", &sim.url, &plugin))
+        .await
+        .unwrap();
+    let client = crate::flow::client(&core).await;
+    let read = |method: &'static str| {
+        let (core, client) = (core.clone(), client.clone());
+        tokio::spawn(async move {
+            core.run_tool(
+                &client,
+                method,
+                json!({"env": "Renewed", "model": "res.partner"}),
+            )
+            .await
+        })
+    };
+
+    // Odoo rejects the old credential after the new one was stored.
+    sign_in_with(&core, &env.id, "expired-secret").await;
+    sim.counts.pause_next_login();
+    let late = read("search_count");
+    sim.counts.wait_for_login().await;
+    sign_in_with(&core, &env.id, "fixture-secret").await;
+    sim.counts.release_login();
+    assert!(late.await.unwrap().is_err());
+    assert!(!core.environments().await.unwrap()[0].needs_sign_in);
+    let logins = sim.counts.logins();
+    read("search_count").await.unwrap().unwrap();
+    assert_eq!(sim.counts.logins(), logins + 1);
+
+    // A call waiting for a slot meanwhile sends the new credential.
+    core.save_settings(odx_core::Settings {
+        environment_concurrency: 1,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    sim.counts.pause_next_search();
+    let holder = read("search_read");
+    sim.counts.wait_for_search().await;
+    sign_in_with(&core, &env.id, "expired-secret").await;
+    let waiting = read("search_count");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    sign_in_with(&core, &env.id, "fixture-secret").await;
+    sim.counts.release_search();
+    holder.await.unwrap().unwrap();
+    waiting.await.unwrap().unwrap();
+    assert!(!core.environments().await.unwrap()[0].needs_sign_in);
+}
+
+#[tokio::test]
+async fn a_captured_header_does_not_follow_the_environment_to_another_server_or_flow() {
+    let (old, new) = (support::simulator().await, support::simulator().await);
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({ "apply": { "target": "header", "name": "Cookie", "template": "sid={{value}}" } }),
+    )
+    .await;
+    for unlink in [false, true] {
+        let name = if unlink { "Unlinked" } else { "Moved" };
+        let mut draft = linked(name, &old.url, &plugin);
+        let env = core.save_environment(draft.clone()).await.unwrap();
+        core.set_headers(
+            Some(&env.id),
+            vec![odx_core::headers::HeaderEntry {
+                name: "Accept-Language".into(),
+                value: "es".into(),
+                enabled: true,
+            }],
+        )
+        .await
+        .unwrap();
+        sign_in_with(&core, &env.id, "captured-session").await;
+        let names = async || {
+            let settings = core.header_settings(Some(&env.id)).await.unwrap();
+            settings
+                .headers
+                .iter()
+                .map(|h| h.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names().await, ["Accept-Language", "Cookie"]);
+
+        // Renaming keeps it.
+        draft.name = format!("{name} again");
+        core.update_environment(&env.id, draft.clone())
+            .await
+            .unwrap();
+        assert_eq!(names().await, ["Accept-Language", "Cookie"]);
+
+        draft.secret = "fixture-secret".into();
+        if unlink {
+            draft.credential_provider = None;
+        } else {
+            draft.url = new.url.clone();
+        }
+        core.update_environment(&env.id, draft).await.unwrap();
+        assert_eq!(names().await, ["Accept-Language"], "{name}");
+        core.check_environment(&env.id).await.unwrap();
+    }
+    let sent = new.counts.headers();
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(|headers| !headers.contains_key("cookie")));
+}
+
+#[tokio::test]
+async fn only_a_plugin_for_every_environment_can_sign_in_a_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let base = core
+        .save_environment(support::draft("Base", "https://odoo.example.test"))
+        .await
+        .unwrap();
+    let steps = json!([browser_step("{env.url}/login")]);
+    let everywhere = flow_plugin(&core, json!([]), steps.clone(), json!({})).await;
+    let scoped = flow_plugin(&core, json!([]), steps, json!({ "environments": ["Base"] })).await;
+
+    let url = "https://odoo.example.test";
+    let error = core
+        .save_environment(linked("New", url, &scoped))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        "validation.environment.credential_provider_invalid"
+    );
+    for (plugin, kept) in [(&scoped, false), (&everywhere, true)] {
+        core.update_environment(&base.id, linked("Base", url, plugin))
+            .await
+            .unwrap();
+        let clone = core
+            .clone_environment(&base.id, &format!("Copy {kept}"))
+            .await
+            .unwrap();
+        assert_eq!(clone.credential_provider.is_some(), kept);
+        assert_eq!(clone.needs_sign_in, kept);
+    }
+}
+
+#[tokio::test]
+async fn a_stored_browser_profile_goes_away_with_the_flow_that_kept_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let draft = |id: Option<&str>, flows: &[(&str, &str)]| -> PluginDraft {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": "Profiles",
+            "permissions": ["credentials"],
+            "credential_flows": flows.iter().map(|(flow, profile)| json!({
+                "id": flow,
+                "label": flow,
+                "browser_profile": profile,
+                "steps": [browser_step("{env.url}/login")],
+                "apply": { "target": "secret" }
+            })).collect::<Vec<_>>()
+        }))
+        .unwrap()
+    };
+    let plugin = core
+        .save_plugin(draft(
+            None,
+            &[
+                ("kept", "persistent"),
+                ("ephemeral", "persistent"),
+                ("removed", "persistent"),
+            ],
+        ))
+        .await
+        .unwrap();
+    let dirs = ["kept", "ephemeral", "removed"].map(|flow| {
+        let dir = core.credential_profile_dir(&plugin.id, flow).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cookies"), "session").unwrap();
+        dir
+    });
+    core.save_plugin(draft(
+        Some(&plugin.id),
+        &[("kept", "persistent"), ("ephemeral", "ephemeral")],
+    ))
+    .await
+    .unwrap();
+    assert_eq!(dirs.map(|dir| dir.exists()), [true, false, false]);
+}
+
+#[tokio::test]
+async fn signing_in_drops_cached_facts_and_health_checks() {
+    let sim = support::simulator().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let plugin = flow_plugin(
+        &core,
+        json!([]),
+        json!([browser_step("{env.url}/login")]),
+        json!({
+            "permissions": ["credentials", "odoo:read"],
+            "models": ["res.partner"],
+            "health_checks": [{
+                "id": "partners",
+                "label": "Partners",
+                "kind": "search_count",
+                "model": "res.partner",
+                "domain": [],
+                "warn_above": 1000
+            }],
+            "environment_facts": [{
+                "key": "partners",
+                "label": "Partners",
+                "kind": "count",
+                "model": "res.partner",
+                "domain": []
+            }]
+        }),
+    )
+    .await;
+    let env = core
+        .save_environment(linked("Cached", &sim.url, &plugin))
+        .await
+        .unwrap();
+    sign_in_with(&core, &env.id, "fixture-secret").await;
+    let load = async || {
+        let before = sim.counts.queries();
+        core.environment_facts(&env.id, false).await.unwrap();
+        core.run_plugin_health_checks(&env.id).await.unwrap();
+        sim.counts.queries() - before
+    };
+    assert_eq!(load().await, 2);
+    assert_eq!(load().await, 0, "cached");
+    sign_in_with(&core, &env.id, "fixture-secret").await;
+    assert_eq!(load().await, 2);
 }

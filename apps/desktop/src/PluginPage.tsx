@@ -7,7 +7,8 @@ import { ipc, type Environment, type EnvironmentSourceDiff, type Plugin, type Pl
 import { formatAppError, normalizeAppError } from "./appError";
 import { Banner, Chip, IconButton, Props, chip, cx } from "./ui";
 import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, writtenValues } from "./ApprovalDetails";
-import { setPluginBadge, setPluginStatus, usePendingApprovals } from "./pluginHost";
+import { reportedFact, setPluginBadge, setPluginStatus, usePendingApprovals } from "./pluginHost";
+import { usePageVisible } from "./pageVisibility";
 import { applyPluginHealthCheck } from "./HealthChip";
 import { tones, type Tone } from "./ui";
 
@@ -19,7 +20,9 @@ const DECLINE_PAUSE_MS = 10_000;
 const MAX_BATCH = 100;
 const MAX_FILE_CHARS = 10_000_000;
 
-type PlannedWrite = { call: ShellCall; env: Environment };
+type PlannedWrite = { call: ShellCall; env: Environment;
+  /** The context it will be sent with, as one line. */
+  context?: string };
 /** A call in the shape ApprovalDetails reads. */
 const callItem = (call: ShellCall) => ({ ...call, args: call.args ?? [], kwargs: call.kwargs ?? {}, context: call.context ?? {} });
 /** Writes waiting for the user: one dialog for one write (`odx.write`) or a batch (`odx.writeBatch`). */
@@ -50,8 +53,8 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   /** Fill the parent's height (a Terminal table view) instead of a fixed height. */
   fill?: boolean;
   openShell: (environment: string, command?: string) => void;
-  /** Opens the user-reviewed diff/import dialog for bridge environment sources. */
-  onSourceDiff?: (diff: EnvironmentSourceDiff) => void;
+  /** Opens the user-reviewed diff/import dialog for bridge environment sources; false when another one is open. */
+  onSourceDiff?: (diff: EnvironmentSourceDiff) => boolean;
 }) {
   const { t } = useTranslation();
   // Only the environments it may use (the core checks again).
@@ -76,6 +79,8 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   const [url, setUrl] = useState<string | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   const lastOpen = useRef(0);
+  const visible = useRef(true);
+  visible.current = usePageVisible();
   const lastNotify = useRef(0);
   const pendingWrite = useRef<WriteRequest | null>(null);
   const lastDecline = useRef(0);
@@ -112,7 +117,9 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
     return new Promise((resolve, reject) => {
       const request = { writes, batch, resolve, reject };
       pendingWrite.current = request;
-      setWrite(request);
+      // What the user confirms includes the context that settings and plugins add.
+      void Promise.all(writes.map(async (planned) => ({ ...planned, context: await ipc.pluginWriteContext(plugin.id, planned.call) })))
+        .then((shown) => setWrite({ ...request, writes: shown }));
     });
   };
 
@@ -236,16 +243,22 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       if (!env) throw new Error("environment: the id or name of one of the plugin's environments");
       if (typeof key !== "string" || !key.trim()) throw new Error("key is required");
       if (typeof value !== "string") throw new Error("value must be text");
-      return ipc.reportPluginFact(plugin.id, env.id, key.trim(), value);
+      const fact = await ipc.reportPluginFact(plugin.id, env.id, key.trim(), value);
+      reportedFact({ environmentId: env.id, fact });
+      return fact;
     }
     if (kind === "environment_source") {
       allows("environment_sources");
-      if (hidden) throw new Error("submitEnvironmentSource works from a visible plugin page");
+      const seen = () => { if (hidden || !onSourceDiff || !visible.current) throw new Error("submitEnvironmentSource works from a visible plugin page"); };
+      seen();
       const { source_id, drafts } = (payload ?? {}) as Record<string, unknown>;
       if (typeof source_id !== "string" || !source_id.trim()) throw new Error("source_id is required");
       if (!Array.isArray(drafts)) throw new Error("drafts must be a list");
+      if (!mayOpen()) throw new Error("submitting too often");
       const diff = await ipc.diffEnvironmentSource(plugin.id, source_id.trim(), drafts);
-      onSourceDiff?.(diff);
+      // Again: the user may have moved on while it was compared.
+      seen();
+      if (!onSourceDiff!(diff)) throw new Error("another environment sync is waiting for the user");
       return {
         added: diff.added.length,
         changed: diff.changed.length,
@@ -283,6 +296,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
     }
   };
   const writeEnvs = [...new Set(write?.writes.map((w) => w.env.name))];
+  const writeContexts = [...new Set(write?.writes.flatMap((w) => w.context || []))];
   const writesPro = write?.writes.some((w) => w.env.stage === "pro") ?? false;
   const singleItem = write?.writes.length === 1 ? callItem(write.writes[0].call) : null;
   const single = singleItem && { item: singleItem, ids: recordIds(singleItem), values: writtenValues(singleItem) };
@@ -338,6 +352,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
             </span>)}
           </li>;
         })}</ol></dd></div>}
+        {writeContexts.length > 0 && <div><dt>{t("approvals.context")}</dt><dd className="mono wrap-anywhere">{writeContexts.map((line) => <div key={line}>{line}</div>)}</dd></div>}
       </Props>}
       {single && <div className="max-h-[260px] overflow-auto">
         {single.values && <ValuesTable values={single.values} />}

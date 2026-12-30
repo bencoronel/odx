@@ -210,7 +210,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugin_delete",
         title: "Delete plugin",
-        description: "Delete an Odx plugin and the data it stored, by id. Needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Delete an Odx plugin and the data it stored, by id. Refused while a rule pack of it is on. Needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: true,
         access: Access::Write,
@@ -226,7 +226,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugin_restore",
         title: "Restore plugin version",
-        description: "Put back an earlier version of a plugin (plugins with id lists the last 20 as revisions). It is saved as a new version, so the one replaced can be restored too; like plugin_save, it turns the plugin off unless only its code changed and the user lets it take code updates. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Put back an earlier version of a plugin (plugins with id lists the last 20 as revisions). It is saved as a new version, so the one replaced can be restored too; like plugin_save, it turns the plugin off unless only its code changed and the user lets it take code updates. Refused when that would stop a rule pack that is on. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -242,7 +242,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugin_save",
         title: "Save plugin",
-        description: "Create or update an Odx plugin. A plugin with a page, tools, actions or bridge-driven contributions is a full page in the Odx sidebar written as one self-contained HTML document (inline style and script) that runs in the artifact sandbox, without network. A declarative-only plugin (no placements, tools, actions or bridge-driven health checks or environment sources) needs no page or html: it only declares credential_flows, rule_packs, declarative health_checks, declarative environment_sources or static MCP resources/prompts that Odx runs itself, and its placements stay empty. Its bridge window.odx can query and read fields (odoo:read, its models only), write one call or a batch of up to 100 (odoo:write; the user confirms each write or batch, write modes and rules apply) and keep a JSON value (storage), plus copy, saveFile, notify, badge, openRecord, openUrl and openTerminal. It can also add a panel to approvals, an item to the status bar (running hidden), buttons under tables of its models, Terminal table views (table_views with the table_view placement: a toggle that replaces the default table with its html, receiving the already-redacted rows, columns and ids in odx.context), Ctrl+K commands, and tools that are Terminal commands and plugin_run tools for agents. With mcp_context it can declare static MCP resources and prompt templates (resources/prompts) that agents list and read without running plugin code. Read plugin_logs to see its errors and console output; plugin_restore puts back an earlier version. environments limits the environments it may use. Saved turned off: the user reviews its permissions and turns it on; any later change to html, permissions, models, placements, table_views, resources or prompts turns it off again. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Create or update an Odx plugin. A plugin with a page, tools, actions or bridge-driven contributions is a full page in the Odx sidebar written as one self-contained HTML document (inline style and script) that runs in the artifact sandbox, without network. A declarative-only plugin (no placements, tools, actions or bridge-driven health checks or environment sources) needs no page or html: it only declares credential_flows, rule_packs, declarative health_checks, declarative environment_sources or static MCP resources/prompts that Odx runs itself, and its placements stay empty. Its bridge window.odx can query and read fields (odoo:read, its models only), write one call or a batch of up to 100 (odoo:write; the user confirms each write or batch, write modes and rules apply) and keep a JSON value (storage), plus copy, saveFile, notify, badge, openRecord, openUrl and openTerminal. It can also add a panel to approvals, an item to the status bar (running hidden), buttons under tables of its models, Terminal table views (table_views with the table_view placement: a toggle that replaces the default table with its html, receiving the already-redacted rows, columns and ids in odx.context), Ctrl+K commands, and tools that are Terminal commands and plugin_run tools for agents. With mcp_context it can declare static MCP resources and prompt templates (resources/prompts) that agents list and read without running plugin code. Read plugin_logs to see its errors and console output; plugin_restore puts back an earlier version. environments limits the environments it may use. Saved turned off: the user reviews its permissions and turns it on; any later change to what it runs or may reach turns it off again, and is refused while the user has one of its rule packs on. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -250,7 +250,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugins",
         title: "Plugins",
-        description: "List Odx plugins (id, name, permissions, models, resources, prompts, whether the user turned them on); with id, one plugin including its html. Makes no Odoo calls.",
+        description: "List Odx plugins (id, name, permissions, models, resources and prompts without their texts, whether the user turned them on); with id, one plugin including its html, and the texts once it is on. Parts too large for one answer are left out and named in omitted. Makes no Odoo calls.",
         read_only: true,
         destructive: false,
         access: Access::Read,

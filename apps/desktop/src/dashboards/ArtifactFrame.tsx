@@ -6,6 +6,7 @@ import { formatAppError, normalizeAppError } from "../appError";
 import { dialogContent, dialogOverlay } from "../ConfirmDialog";
 import { Icon } from "../Icon";
 import { Banner, IconButton, selectOption } from "../ui";
+import { changeZoom, isZoomKey } from "../zoom";
 
 // An artifact cannot prove a user click, so record opens are rate-limited instead.
 const OPEN_RECORD_INTERVAL_MS = 1500;
@@ -297,6 +298,11 @@ const BOOTSTRAP = `
   }, true);
   document.addEventListener("keydown", function (ev) {
     if (exported) return;
+    if (ev.ctrlKey && !ev.altKey && !ev.metaKey && ["+", "=", "-", "0"].indexOf(ev.key) >= 0) {
+      ev.preventDefault();
+      post({ type: "odx:zoom", key: ev.key });
+      return;
+    }
     var sel = ev.target && ev.target.tagName === "SELECT" ? ev.target : null;
     if (!sel || sel.disabled || sel.multiple || sel.size > 1) return;
     if (ev.key === " " || ev.key === "Enter" || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
@@ -674,7 +680,7 @@ export function ArtifactFrame({
     };
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return;
-      const msg = ev.data as { type?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown; kind?: unknown; payload?: unknown; level?: unknown; title?: unknown; html?: unknown; width?: unknown; param?: unknown; value?: unknown; label?: unknown; page?: unknown; tone?: unknown; rect?: unknown; selectedIndex?: unknown; options?: unknown; data?: unknown } | null;
+      const msg = ev.data as { type?: unknown; key?: unknown; id?: unknown; model?: unknown; height?: unknown; url?: unknown; text?: unknown; query?: unknown; environment?: unknown; message?: unknown; where?: unknown; kind?: unknown; payload?: unknown; level?: unknown; title?: unknown; html?: unknown; width?: unknown; param?: unknown; value?: unknown; label?: unknown; page?: unknown; tone?: unknown; rect?: unknown; selectedIndex?: unknown; options?: unknown; data?: unknown } | null;
       if (!msg || typeof msg !== "object") return;
       const h = handlers.current;
       if (msg.type === "odx:ready") {
@@ -710,6 +716,9 @@ export function ArtifactFrame({
       } else if (msg.type === "odx:error" && typeof msg.message === "string") {
         const where = typeof msg.where === "string" && msg.where ? ` (${msg.where.slice(0, 40)})` : "";
         h.onError?.(msg.message.slice(0, 500) + where);
+      } else if (msg.type === "odx:zoom" && isZoomKey(msg.key)) {
+        // Only while the user is in this page: it could send the message on its own.
+        if (document.activeElement === iframeRef.current) changeZoom(msg.key);
       } else if (msg.type === "odx:log" && typeof msg.message === "string" && typeof msg.level === "string") {
         h.onLog?.(msg.level, msg.message.slice(0, 2000));
       } else if (msg.type === "odx:resize" && typeof msg.height === "number" && msg.height >= MIN_HEIGHT && msg.height <= MAX_HEIGHT) {

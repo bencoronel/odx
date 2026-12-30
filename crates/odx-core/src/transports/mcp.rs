@@ -49,6 +49,12 @@ fn result(id: &Value, mut body: Value) -> Value {
     body["_meta"] = server_meta();
     json!({"jsonrpc": "2.0", "id": id, "result": body})
 }
+/// What depends on the client's grant: cached briefly, and by that client only.
+fn grant_result(id: &Value, mut body: Value) -> Value {
+    body["ttlMs"] = json!(LIST_TTL_MS);
+    body["cacheScope"] = json!("private");
+    result(id, body)
+}
 /// 2025-06-18 results carry no 2026-07-28 fields.
 fn legacy_result(id: &Value, body: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": body})
@@ -284,11 +290,7 @@ impl McpConnection {
                 let reply = if legacy {
                     legacy_result(&id, json!({"tools": tools}))
                 } else {
-                    // Grant-dependent tool lists use short private caching.
-                    result(
-                        &id,
-                        json!({"tools": tools, "ttlMs": LIST_TTL_MS, "cacheScope": "private"}),
-                    )
+                    grant_result(&id, json!({"tools": tools}))
                 };
                 let _ = self.out.send(reply).await;
             }
@@ -318,12 +320,12 @@ impl McpConnection {
                         let reply = if legacy {
                             legacy_result(&id, body)
                         } else {
-                            result(&id, body)
+                            grant_result(&id, body)
                         };
                         let _ = self.out.send(reply).await;
                     }
                     Err(err) => {
-                        let _ = self.out.send(context_error(&id, &err)).await;
+                        let _ = self.out.send(context_error(&id, &err, false)).await;
                     }
                 }
             }
@@ -347,12 +349,12 @@ impl McpConnection {
                         let reply = if legacy {
                             legacy_result(&id, body)
                         } else {
-                            result(&id, body)
+                            grant_result(&id, body)
                         };
                         let _ = self.out.send(reply).await;
                     }
                     Err(err) => {
-                        let _ = self.out.send(context_error(&id, &err)).await;
+                        let _ = self.out.send(context_error(&id, &err, legacy)).await;
                     }
                 }
             }
@@ -391,12 +393,12 @@ impl McpConnection {
                         let reply = if legacy {
                             legacy_result(&id, body)
                         } else {
-                            result(&id, body)
+                            grant_result(&id, body)
                         };
                         let _ = self.out.send(reply).await;
                     }
                     Err(err) => {
-                        let _ = self.out.send(context_error(&id, &err)).await;
+                        let _ = self.out.send(context_error(&id, &err, false)).await;
                     }
                 }
             }
@@ -450,7 +452,7 @@ impl McpConnection {
                         let _ = self.out.send(reply).await;
                     }
                     Err(err) => {
-                        let _ = self.out.send(context_error(&id, &err)).await;
+                        let _ = self.out.send(context_error(&id, &err, false)).await;
                     }
                 }
             }
@@ -639,11 +641,16 @@ impl Drop for McpConnection {
 }
 
 /// JSON-RPC error for a failed static MCP context request; hidden/forbidden resources look missing.
-fn context_error(id: &Value, err: &crate::error::OdxError) -> Value {
+/// 2026-07-28 reports a missing resource as invalid params, 2025-06-18 with its own code.
+fn context_error(id: &Value, err: &crate::error::OdxError, legacy_resource: bool) -> Value {
     use crate::error::OdxError;
     let code = match err {
         OdxError::Invalid(_) | OdxError::Validation { .. } | OdxError::EnvironmentNotFound => {
-            -32002
+            if legacy_resource {
+                -32002
+            } else {
+                -32602
+            }
         }
         OdxError::Unauthorized => -32001,
         _ => -32603,

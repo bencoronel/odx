@@ -154,7 +154,7 @@ impl Core {
             "theme_save" => self.tool_theme_save(&client, arguments).await,
             "theme_apply" => self.tool_theme_apply(arguments).await,
             "theme_delete" => self.tool_theme_delete(arguments).await,
-            "plugins" => self.tool_plugins(arguments).await,
+            "plugins" => self.tool_plugins(&client, arguments).await,
             "plugin_save" => self.tool_plugin_save(&client, arguments).await,
             "plugin_logs" => self.tool_plugin_logs(&client, arguments).await,
             "plugin_run" => self.tool_plugin_run(&client, arguments).await,

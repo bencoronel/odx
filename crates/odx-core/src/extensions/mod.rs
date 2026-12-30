@@ -20,7 +20,10 @@ use crate::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::Arc,
+};
 use uuid::Uuid;
 
 mod bridge;
@@ -33,6 +36,7 @@ mod links;
 mod mcp_context;
 mod rules;
 mod sources;
+mod strict;
 mod validate;
 
 pub use context_rules::*;
@@ -40,9 +44,12 @@ pub use credentials::*;
 pub use facts::*;
 pub use health::*;
 pub use links::*;
+pub(crate) use mcp_context::filter_plugin_mcp_context;
 pub use mcp_context::*;
 pub use rules::*;
 pub use sources::*;
+pub(crate) use strict::parse_strict;
+use strict::strict;
 pub(crate) use validate::clean_css;
 use validate::*;
 
@@ -551,14 +558,14 @@ pub struct PluginDraft {
     #[serde(default)]
     pub placements: Vec<PluginPlacement>,
     /// Terminal table views offered when the plugin declares the `table_view` placement.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginTableView>>", optional))]
     pub table_views: Vec<PluginTableView>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     pub actions: Vec<PluginAction>,
     #[serde(default)]
     pub hosts: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginTool>>", optional))]
     pub tools: Vec<PluginTool>,
     /// Environment ids or names it may use; empty means all.
@@ -566,39 +573,39 @@ pub struct PluginDraft {
     #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub environments: Vec<String>,
     /// Declarative credential flows offered when the plugin declares the `credentials` permission.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<CredentialFlow>>", optional))]
     pub credential_flows: Vec<CredentialFlow>,
     /// Declarative policy rule packs offered when the plugin declares the `rules` permission.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginRulePack>>", optional))]
     pub rule_packs: Vec<PluginRulePack>,
     /// Per-environment health checks declared by this plugin.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginHealthCheck>>", optional))]
     pub health_checks: Vec<PluginHealthCheck>,
     /// Environment sources offered when the plugin declares the `environment_sources` permission.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentSource>>", optional))]
     pub environment_sources: Vec<PluginEnvironmentSource>,
     /// Static MCP resources offered when the plugin declares the `mcp_context` permission.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginResource>>", optional))]
     pub resources: Vec<PluginResource>,
     /// Static MCP prompt templates offered when the plugin declares the `mcp_context` permission.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginPrompt>>", optional))]
     pub prompts: Vec<PluginPrompt>,
     /// Per-environment computed metadata declared by this plugin.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentFact>>", optional))]
     pub environment_facts: Vec<PluginEnvironmentFact>,
     /// Context transformation rules applied when the plugin declares the `context_rules` permission.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginContextRule>>", optional))]
     pub context_rules: Vec<PluginContextRule>,
     /// External links opened from environment details, Ctrl+K and Terminal tables (URL templates).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginLink>>", optional))]
     pub links: Vec<PluginLink>,
 }
@@ -611,6 +618,59 @@ fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
         rows.map(|row| serde_json::from_slice(&row?).map_err(crate::security::decode_error))
             .collect()
     })
+}
+
+/// Every plugin, parsed once per change: policy, context rules, facts and links read them on each call.
+fn plugins_in(vault: &Vault) -> Result<Arc<Vec<Plugin>>> {
+    let mut cached = vault.plugins.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(plugins) = cached.as_ref() {
+        return Ok(plugins.clone());
+    }
+    let plugins = Arc::new(list(vault, PLUGIN)?);
+    *cached = Some(plugins.clone());
+    Ok(plugins)
+}
+
+fn forget_plugins(vault: &Vault) {
+    *vault.plugins.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Ids authors choose inside a manifest: 1 to 40 ASCII letters, digits, `_` or `-`.
+fn valid_id(id: &str) -> bool {
+    (1..=40).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Inserts into a cache of at most `max` entries, dropping the oldest one to make room.
+fn insert_bounded<K: Eq + std::hash::Hash + Clone, V>(
+    cache: &mut HashMap<K, V>,
+    max: usize,
+    key: K,
+    value: V,
+    recorded_at: impl Fn(&V) -> std::time::Instant,
+) {
+    if !cache.contains_key(&key)
+        && cache.len() >= max
+        && let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| recorded_at(entry))
+            .map(|(k, _)| k.clone())
+    {
+        cache.remove(&oldest);
+    }
+    cache.insert(key, value);
+}
+
+impl Plugin {
+    /// Whether the user lets it use environment `id`: an empty scope means all of them.
+    pub(crate) fn covers(&self, id: &str) -> bool {
+        self.environments.is_empty() || self.environments.iter().any(|allowed| allowed == id)
+    }
+    pub(crate) fn active_in(&self, id: &str) -> bool {
+        self.enabled && self.covers(id)
+    }
 }
 
 fn get<T: DeserializeOwned>(vault: &Vault, kind: &str, id: &str) -> Result<Option<T>> {
@@ -639,7 +699,11 @@ fn put(vault: &Vault, kind: &str, id: &str, at: DateTime<Utc>, data: &[u8]) -> R
             )?;
             Ok(())
         })
-    })
+    })?;
+    if kind == PLUGIN {
+        forget_plugins(vault);
+    }
+    Ok(())
 }
 
 const PLUGIN_REVISION: &str = "plugin_revision";
@@ -711,7 +775,7 @@ pub fn decode_plugin_file(encoded: &str) -> std::result::Result<Vec<u8>, ToolErr
 
 /// Deletes `id` of `kind` (and a plugin's storage); whether it existed.
 fn delete(vault: &Vault, kind: &str, id: &str) -> Result<bool> {
-    crate::database::blocking(|| {
+    let deleted = crate::database::blocking(|| {
         vault.database.transaction(|tx| {
             let deleted = tx.execute(
                 "DELETE FROM extensions WHERE kind=?1 AND id=?2",
@@ -726,7 +790,11 @@ fn delete(vault: &Vault, kind: &str, id: &str) -> Result<bool> {
             }
             Ok(deleted > 0)
         })
-    })
+    })?;
+    if kind == PLUGIN {
+        forget_plugins(vault);
+    }
+    Ok(deleted)
 }
 
 fn storage_id(plugin: &str) -> String {
@@ -793,16 +861,27 @@ impl Core {
 
     pub async fn plugins(&self) -> Result<Vec<Plugin>> {
         let s = self.inner.lock().await;
-        list(s.vault()?, PLUGIN)
+        Ok(plugins_in(s.vault()?)?.to_vec())
     }
     pub async fn save_plugin(&self, draft: PluginDraft) -> Result<Plugin> {
-        self.save_plugin_as(draft, "user").await
+        self.save_plugin_as(draft, None).await
     }
-    pub(crate) async fn save_plugin_as(&self, draft: PluginDraft, author: &str) -> Result<Plugin> {
+    /// What an enabled plugin answered or computed under its previous version is not reused.
+    fn forget_plugin_results(&self, id: &str) {
+        self.clear_plugin_health_checks(id);
+        self.clear_plugin_facts(id);
+        self.dashboard_rpc_cache.clear();
+    }
+    /// `client`: the label of the MCP client saving it, `None` for the user in the window.
+    pub(crate) async fn save_plugin_as(
+        &self,
+        draft: PluginDraft,
+        client: Option<&str>,
+    ) -> Result<Plugin> {
         let mut draft = clean_plugin(draft)?;
         let mut s = self.inner.lock().await;
         let v = s.vault()?;
-        let existing: Vec<Plugin> = list(v, PLUGIN)?;
+        let existing = plugins_in(v)?;
         let ids: Vec<&str> = existing.iter().map(|p| p.id.as_str()).collect();
         let id = save_id(draft.id.as_deref(), &ids, MAX_PLUGINS, "plugin")?;
         let environments = scope_ids(v, &draft.environments)?;
@@ -818,6 +897,13 @@ impl Core {
         });
         let code_updates = previous.is_some_and(|p| p.code_updates && same_reach(p));
         let reach_changed = previous.is_some_and(|p| !same_reach(p));
+        // Staying on needs the same reach, which includes identical rule packs: then they all stay in force.
+        if client.is_some()
+            && !enabled
+            && let Some(p) = previous
+        {
+            rules::refuse_client_change(v, p)?;
+        }
         if let Some(p) = previous {
             keep_revision(v, p)?;
             // What it logged under its old reach must not reach a client allowed only on the new one.
@@ -850,8 +936,12 @@ impl Core {
             links: draft.links,
             enabled,
             code_updates,
-            author: author.to_owned(),
-            updated_at: v.now(),
+            author: client.unwrap_or("user").to_owned(),
+            // Always later than the version it replaces: rule revisions and reviews are told apart by it.
+            updated_at: previous.map_or(v.now(), |p| {
+                v.now()
+                    .max(p.updated_at + chrono::Duration::microseconds(1))
+            }),
         };
         put(
             v,
@@ -860,16 +950,27 @@ impl Core {
             plugin.updated_at,
             &serde_json::to_vec(&plugin)?,
         )?;
+        if let Some(p) = previous {
+            self.clear_dropped_credential_profiles(p, &plugin);
+        }
+        self.forget_plugin_results(&id);
         if reach_changed || !enabled {
             let prefix = rules::plugin_rule_id_prefix(&id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
-            self.clear_plugin_health_checks(&id);
-            self.clear_plugin_facts(&id);
+        }
+        if let Some(p) = previous {
+            rules::drop_changed_activations(s.vault_mut()?, p, &plugin.rule_packs)?;
         }
         Ok(plugin)
     }
     pub async fn delete_plugin(&self, id: &str) -> Result<()> {
+        self.delete_plugin_as(id, false).await
+    }
+    pub(crate) async fn delete_plugin_as(&self, id: &str, by_client: bool) -> Result<()> {
         let mut s = self.inner.lock().await;
+        if by_client && let Some(plugin) = plugins_in(s.vault()?)?.iter().find(|p| p.id == id) {
+            rules::refuse_client_change(s.vault()?, plugin)?;
+        }
         if !delete(s.vault()?, PLUGIN, id)? {
             return Err(invalid(format!("plugin {id} not found")));
         }
@@ -888,8 +989,7 @@ impl Core {
         crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
         drop(s);
         self.forget_plugin_logs(id);
-        self.clear_plugin_health_checks(id);
-        self.clear_plugin_facts(id);
+        self.forget_plugin_results(id);
         let _ = self.clear_credential_profile(id, None);
         Ok(())
     }
@@ -925,13 +1025,13 @@ impl Core {
         revisions(s.vault()?, id)
     }
 
-    /// Saves earlier version `revision` (its `updated_at`) as the current one, as `author`; the usual rules
-    /// say whether it stays on.
+    /// Saves earlier version `revision` (its `updated_at`) as the current one; the usual rules say whether
+    /// it stays on. `client` as in `save_plugin_as`.
     pub async fn restore_plugin_revision(
         &self,
         id: &str,
         revision: &str,
-        author: &str,
+        client: Option<&str>,
     ) -> Result<Plugin> {
         let old = self
             .plugin_revisions(id)
@@ -968,7 +1068,7 @@ impl Core {
                 context_rules: old.context_rules,
                 links: old.links,
             },
-            author,
+            client,
         )
         .await
     }
@@ -1002,11 +1102,10 @@ impl Core {
             plugin.updated_at,
             &serde_json::to_vec(&plugin)?,
         )?;
+        self.forget_plugin_results(&plugin.id);
         if !enabled {
             let prefix = rules::plugin_rule_id_prefix(&plugin.id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
-            self.clear_plugin_health_checks(&plugin.id);
-            self.clear_plugin_facts(&plugin.id);
         }
         Ok(plugin)
     }

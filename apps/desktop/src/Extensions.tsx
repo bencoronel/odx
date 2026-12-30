@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
-import { ipc, type Plugin, type PluginDraft, type Theme as SavedTheme } from "./ipc";
+import { ipc, type Environment, type Plugin, type PluginDraft, type Theme as SavedTheme } from "./ipc";
 import { formatAppError, normalizeAppError } from "./appError";
 import { formatDateTime, formatNumber } from "./i18n/format";
-import { bundlePlugin, parsePlugins } from "./TeamBundlePanel";
+import { bundlePlugin, environmentNames, parsePlugins, resolvePluginScopes, type BundlePlugin, type ScopeWarning } from "./pluginBundle";
+import { PermissionList } from "./PluginReview";
+import { ScopeWarnings } from "./ScopeWarnings";
 import { BUILTIN_THEMES, fromSaved, swatch, themeFile, themeFromFile, type ThemeDef } from "./themes";
-import { Banner, Button, Chip, IconButton, PanelHeader, cx, panel, panelBody } from "./ui";
+import { Banner, Button, Chip, IconButton, PanelHeader, banner, cx, panel, panelBody } from "./ui";
 
 type Message = { text: string; error?: boolean } | null;
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "export";
@@ -86,67 +88,32 @@ export function ThemePicker({ theme, change, saved, reload }: { theme: string; c
   </div>;
 }
 
-const pluginFile = (plugin: Plugin) => {
-  const { ref: _ref, ...rest } = bundlePlugin(plugin);
+const pluginFile = (plugin: Plugin, envs: Environment[]) => {
+  const { ref: _ref, ...rest } = bundlePlugin(plugin, environmentNames(envs));
   return JSON.stringify({ odx: "plugin", version: 1, ...rest }, null, 2);
 };
-function pluginFromFile(data: unknown): PluginDraft | null {
-  const [found] = (data as { odx?: unknown } | null)?.odx === "plugin" ? parsePlugins([data]) : [];
-  if (!found) return null;
-  const { ref: _ref, ...draft } = found;
-  return { ...draft, id: null };
-}
+const pluginFromFile = (data: unknown): BundlePlugin | undefined => (data as { odx?: unknown } | null)?.odx === "plugin" ? parsePlugins([data])[0] : undefined;
 
-const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield", environment_sources: "server", mcp_context: "message", context_rules: "settings" } as const;
-const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules", environment_sources: "environmentSources", mcp_context: "mcpContext", context_rules: "contextRules" } as const;
+/** What is left to do once a plugin is on: declaring a flow, a pack or a source uses none of them yet. */
+function NextSteps({ plugin, onClose }: { plugin: Plugin; onClose: () => void }) {
+  const { t } = useTranslation();
+  return <div className={banner({ tone: "info", compact: true })} role="status">
+    <Icon name="arrow" />
+    <div className="grid gap-0.5 min-w-0 flex-1">
+      <strong className="font-medium text-fg">{t("plugins.next.title", { name: plugin.name })}</strong>
+      <ul className="grid gap-0.5">
+        {!!plugin.credential_flows?.length && <li>{t("plugins.next.flows")}</li>}
+        {!!plugin.rule_packs?.length && <li>{t("plugins.next.packs")}</li>}
+        {!!plugin.environment_sources?.length && <li>{t("plugins.next.sources")}</li>}
+      </ul>
+    </div>
+    <IconButton size="sm" aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
+  </div>;
+}
+const hasNextSteps = (plugin: Plugin) => !!(plugin.credential_flows?.length || plugin.rule_packs?.length || plugin.environment_sources?.length);
+
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
-
-const metaPill = "inline-flex items-center px-1.5 py-px rounded-sm border border-line bg-surface-2 font-mono text-xs text-fg";
-
-function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: Record<string, string> }) {
-  const { t } = useTranslation();
-  const scope = <p className="text-fg-3 text-sm">{t("plugins.environments")}: <span className="text-fg-2">{plugin.environments?.length ? plugin.environments.map((id) => envNames[id] ?? id).join(", ") : t("plugins.allEnvironments")}</span></p>;
-  const declarative = [
-    plugin.credential_flows?.length ? t("plugins.declarative.credentialFlows") : null,
-    plugin.rule_packs?.length ? t("plugins.declarative.rulePacks") : null,
-    plugin.health_checks?.length ? t("plugins.declarative.healthChecks") : null,
-    plugin.environment_sources?.length ? t("plugins.declarative.environmentSources") : null,
-    plugin.environment_facts?.length ? t("plugins.declarative.environmentFacts") : null,
-    plugin.links?.length ? t("plugins.declarative.externalLinks") : null,
-    plugin.resources?.length || plugin.prompts?.length ? t("plugins.declarative.mcpContext") : null,
-    plugin.context_rules?.length ? t("plugins.declarative.contextRules") : null,
-  ].filter((item): item is string => !!item);
-  const placements = <>
-    {plugin.placements.length > 0
-      ? <p className="text-fg-3 text-sm">{t("plugins.shows")}: <span className="text-fg-2">{plugin.placements.map((place) => t(`plugins.placement.${place}`)).join(", ")}</span></p>
-      : <p className="text-fg-3 text-sm">{t("plugins.noPage", { items: declarative.join(", ") })}</p>}
-    {scope}
-  </>;
-  // Run hidden on request: by a Terminal command, or by an agent through plugin_run.
-  const tools = plugin.tools?.length ? <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tools")}:</span>{plugin.tools.map((tool) => <code key={tool.name} className={metaPill}>{tool.name}</code>)}</li> : null;
-  if (!plugin.permissions.length) return <>{placements}<p className="text-fg-3 text-sm">{t("plugins.noPermissions")}</p>{tools && <ul className="grid gap-1.5 text-sm">{tools}</ul>}</>;
-  return <>{placements}<ul className="grid gap-1.5 text-sm">
-    {plugin.permissions.map((permission) => <li key={permission} className="flex items-start gap-1.5">
-      <Icon name={PERMISSION_ICON[permission]} className="mt-0.5 text-fg-3" />
-      <span><code className={metaPill}>{permission}</code> <span className="text-fg-2">· {t(`plugins.permission.${PERMISSION_TEXT[permission]}`)}</span></span>
-    </li>)}
-    {plugin.models.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.models")}:</span>{plugin.models.map((model) => <code key={model} className={metaPill}>{model}</code>)}</li>}
-    {plugin.hosts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.hosts")}:</span>{plugin.hosts.map((host) => <code key={host} className={metaPill}>{host}</code>)}</li>}
-    {plugin.credential_flows && plugin.credential_flows.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.credentialFlows")}:</span>{plugin.credential_flows.map((flow) => <code key={flow.id} className={metaPill}>{flow.label} ({flow.steps.map((step) => step.kind).join(" → ")}{flow.browser_profile === "persistent" ? ` · ${t("plugins.persistentProfile")}` : ""})</code>)}</li>}
-    {plugin.rule_packs && plugin.rule_packs.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.rulePacks")}:</span>{plugin.rule_packs.map((pack) => <code key={pack.id} className={metaPill}>{pack.name} ({t("rules.count", { count: pack.rules.length })})</code>)}</li>}
-    {plugin.health_checks && plugin.health_checks.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.healthChecks")}:</span>{plugin.health_checks.map((check) => <code key={check.id} className={metaPill}>{check.label} ({check.kind})</code>)}</li>}
-    {plugin.environment_sources && plugin.environment_sources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentSources")}:</span>{plugin.environment_sources.map((src) => <code key={src.id} className={metaPill}>{src.label} ({src.kind})</code>)}</li>}
-    {plugin.resources && plugin.resources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.resources")} ({plugin.resources.length}):</span>{plugin.resources.map((resource) => <code key={resource.slug} className={metaPill}>{resource.slug}</code>)}</li>}
-    {plugin.prompts && plugin.prompts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.prompts")} ({plugin.prompts.length}):</span>{plugin.prompts.map((prompt) => <code key={prompt.name} className={metaPill}>{prompt.name}</code>)}</li>}
-    {plugin.environment_facts && plugin.environment_facts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentFacts")}:</span>{plugin.environment_facts.map((fact) => <code key={fact.key} className={metaPill}>{fact.label} ({fact.kind})</code>)}</li>}
-    {plugin.context_rules && plugin.context_rules.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.contextRules")}:</span>{plugin.context_rules.map((rule) => <code key={rule.id} className={metaPill}>{rule.id}</code>)}</li>}
-    {plugin.table_views && plugin.table_views.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tableViews")}:</span>{plugin.table_views.map((view) => <code key={view.model} className={metaPill}>{view.label} ({view.model})</code>)}</li>}
-    {plugin.links && plugin.links.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.links")}:</span>{plugin.links.map((link) => <code key={link.id} className={metaPill}>{link.label}{link.model ? ` (${link.model})` : ""}</code>)}</li>}
-    {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
-    {tools}
-  </ul></>;
-}
 
 /** Plugins saved by agents or imported: off until the user reviews what they may do and turns them on. */
 export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; reload: () => void }) {
@@ -156,17 +123,30 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
   const [removing, setRemoving] = useState<Plugin | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [envNames, setEnvNames] = useState<Record<string, string>>({});
+  const [scopeWarnings, setScopeWarnings] = useState<ScopeWarning[]>([]);
+  const [justEnabled, setJustEnabled] = useState<string | null>(null);
   const [history, setHistory] = useState<string | null>(null);
   useEffect(() => {
     void Promise.resolve().then(() => ipc.environments()).then((list) => { if (Array.isArray(list)) setEnvNames(Object.fromEntries(list.map((env) => [env.id, env.name]))); }, () => undefined);
-  }, []);
+  }, [plugins]);
   const fail = (reason: unknown) => setMessage({ text: formatAppError(normalizeAppError(reason)), error: true });
   const run = (action: () => Promise<unknown>) => action().then(reload, fail);
   const importFile = async (file: File | undefined) => {
-    const draft = pluginFromFile(await readJsonFile(file));
-    if (!draft) return setMessage({ text: t("plugins.invalidFile"), error: true });
-    try { const plugin = await ipc.savePlugin(draft); reload(); setMessage({ text: t("plugins.imported", { name: plugin.name }) }); } catch (reason) { fail(reason); }
+    setScopeWarnings([]);
+    const shared = pluginFromFile(await readJsonFile(file));
+    if (!shared) return setMessage({ text: t("plugins.invalidFile"), error: true });
+    try {
+      const { plugin: resolved, warnings } = resolvePluginScopes(shared, await ipc.environments());
+      setScopeWarnings(warnings);
+      if (!resolved) return setMessage({ text: t("plugins.notImported", { name: shared.name }), error: true });
+      const { ref: _ref, ...draft } = resolved;
+      const plugin = await ipc.savePlugin({ ...draft, id: null } satisfies PluginDraft);
+      reload();
+      setMessage({ text: t("plugins.imported", { name: plugin.name }) });
+    } catch (reason) { fail(reason); }
   };
+  const exportFile = async (plugin: Plugin) => ipc.shellExport(`odx-plugin-${slug(plugin.name)}.json`, pluginFile(plugin, await ipc.environments()))
+    .then((path) => setMessage({ text: t("plugins.exported", { path }) }));
   return <section className={panel} aria-labelledby="plugins-title">
     <PanelHeader>
       <div className="flex-auto min-w-0"><h3 id="plugins-title">{t("plugins.title")}</h3><p className="text-fg-3 text-sm normal-case tracking-normal font-normal mt-px">{t("plugins.subtitle")}</p></div>
@@ -175,6 +155,7 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
       <Button size="sm" onClick={() => fileInput.current?.click()}><Icon name="plus" />{t("plugins.import")}</Button>
     </PanelHeader>
     {message && <div className={panelBody}><p className={cx("flex items-center gap-1.5 text-sm", message.error ? "text-danger" : "text-ok")} role={message.error ? "alert" : "status"}><Icon name={message.error ? "alert" : "check"} />{message.text}</p></div>}
+    {scopeWarnings.length > 0 && <div className={panelBody}><ScopeWarnings warnings={scopeWarnings} /></div>}
     {plugins !== null && plugins.length === 0 && <div className={panelBody}><p className="text-fg-3 text-sm">{t("plugins.empty")}</p></div>}
     <ul>
       {(plugins ?? []).map((plugin) => <li key={plugin.id} className="grid gap-2 px-3.5 py-3 border-t border-line first:border-t-0">
@@ -190,10 +171,11 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
             <IconButton size="sm" aria-label={t("plugins.history", { name: plugin.name })} data-tip={t("plugins.historyTip")} aria-expanded={history === plugin.id}
               onClick={() => setHistory(history === plugin.id ? null : plugin.id)}><Icon name="clock" /></IconButton>
             <IconButton size="sm" aria-label={t("plugins.export", { name: plugin.name })}
-              onClick={() => void ipc.shellExport(`odx-plugin-${slug(plugin.name)}.json`, pluginFile(plugin)).then((path) => setMessage({ text: t("plugins.exported", { path }) }), fail)}><Icon name="external" /></IconButton>
+              onClick={() => void exportFile(plugin).catch(fail)}><Icon name="external" /></IconButton>
             <IconButton size="sm" aria-label={t("plugins.delete", { name: plugin.name })} onClick={() => setRemoving(plugin)}><Icon name="trash" /></IconButton>
           </span>
         </div>
+        {plugin.enabled && justEnabled === plugin.id && hasNextSteps(plugin) && <NextSteps plugin={plugin} onClose={() => setJustEnabled(null)} />}
         {plugin.description && <p className="text-fg-2 text-sm">{plugin.description}</p>}
         <PermissionList plugin={plugin} envNames={envNames} />
         <label className="flex items-center gap-2 text-sm text-fg-2 cursor-pointer" data-tip={t("plugins.codeUpdatesTip")}>
@@ -216,10 +198,10 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
       description={t("plugins.enableDescription", { author: enabling?.author ?? "" })}
       confirmLabel={t("plugins.turnOn")}
       onOpenChange={(open) => { if (!open) setEnabling(null); }}
-      onConfirm={async () => { if (enabling) await run(() => ipc.enablePlugin(enabling.id, true, enabling.updated_at)); setEnabling(null); }}>
+      onConfirm={async () => { if (enabling) await run(async () => { await ipc.enablePlugin(enabling.id, true, enabling.updated_at); setJustEnabled(enabling.id); }); setEnabling(null); }}>
       {enabling && <>
         {enabling.description && <p className="text-sm">{enabling.description}</p>}
-        <PermissionList plugin={enabling} envNames={envNames} />
+        <PermissionList plugin={enabling} envNames={envNames} open />
         {readsAndSends(enabling) && <Banner tone="danger" compact><Icon name="alert" />{t("plugins.readsAndSends", { hosts: enabling.hosts.join(", ") })}</Banner>}
         {enabling.permissions.includes("credentials") && <Banner tone="info" compact><Icon name="key" />{t("plugins.credentialsSandbox")}</Banner>}
         {enabling.credential_flows?.some((flow) => flow.browser_profile === "persistent") && <Banner tone="warn" compact><Icon name="alert" />{t("plugins.persistentProfileWarning")}</Banner>}

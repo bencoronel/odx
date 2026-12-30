@@ -239,10 +239,7 @@ pub(super) fn public_ip(ip: std::net::IpAddr) -> bool {
 }
 
 /// Resolves plugin hosts and keeps only public addresses, so a name cannot point a fetch inward.
-pub(super) struct PublicResolver;
-pub(super) fn public_resolver() -> std::sync::Arc<PublicResolver> {
-    std::sync::Arc::new(PublicResolver)
-}
+struct PublicResolver;
 impl reqwest::dns::Resolve for PublicResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
@@ -257,6 +254,39 @@ impl reqwest::dns::Resolve for PublicResolver {
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
     }
+}
+
+/// HTTP client for a plugin's own hosts: no redirects; public addresses only when direct.
+pub(super) fn http_client(
+    proxy: Option<&ProxySettings>,
+    connect: std::time::Duration,
+    total: Option<std::time::Duration>,
+) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .user_agent(concat!("Odx/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(connect);
+    if let Some(total) = total {
+        builder = builder.timeout(total);
+    }
+    let builder = match proxy {
+        // shortcut: Basic auth only, no Digest relay like Odoo calls have; add it if a plugin proxy needs Digest.
+        // The proxy resolves the host, so private addresses can't be refused here: it decides what it reaches.
+        Some(p) => {
+            let mut config = reqwest::Proxy::all(p.url.as_str()).map_err(|_| {
+                OdxError::validation("validation.proxy.url_invalid", "invalid proxy URL")
+            })?;
+            if !p.username.is_empty() {
+                config = config.basic_auth(p.username.as_str(), p.password.as_str());
+            }
+            builder.proxy(config)
+        }
+        // Direct: only public addresses, checked on the address connected to.
+        None => builder.no_proxy().dns_resolver(PublicResolver),
+    };
+    builder
+        .build()
+        .map_err(|_| OdxError::Upstream("could not create HTTP client".into()))
 }
 
 pub(super) async fn fetch(
@@ -276,32 +306,11 @@ pub(super) async fn fetch(
         match cached.as_ref() {
             Some((used, client)) if used.as_ref() == proxy => client.clone(),
             _ => {
-                let builder = reqwest::Client::builder()
-                    .user_agent(concat!("Odx/", env!("CARGO_PKG_VERSION")))
-                    .redirect(reqwest::redirect::Policy::none())
-                    .connect_timeout(std::time::Duration::from_secs(5))
-                    .timeout(std::time::Duration::from_secs(30));
-                let builder = match proxy {
-                    // shortcut: Basic auth only, no Digest relay like Odoo calls have; add it if a plugin proxy needs Digest.
-                    // The proxy resolves the host, so private addresses can't be refused here: it decides what it reaches.
-                    Some(p) => {
-                        let mut config = reqwest::Proxy::all(p.url.as_str()).map_err(|_| {
-                            OdxError::validation(
-                                "validation.proxy.url_invalid",
-                                "invalid proxy URL",
-                            )
-                        })?;
-                        if !p.username.is_empty() {
-                            config = config.basic_auth(p.username.as_str(), p.password.as_str());
-                        }
-                        builder.proxy(config)
-                    }
-                    // Direct: only public addresses, checked on the address connected to.
-                    None => builder.no_proxy().dns_resolver(PublicResolver),
-                };
-                let client = builder
-                    .build()
-                    .map_err(|_| OdxError::Upstream("could not create HTTP client".into()))?;
+                let client = http_client(
+                    proxy,
+                    std::time::Duration::from_secs(5),
+                    Some(std::time::Duration::from_secs(30)),
+                )?;
                 *cached = Some((proxy.cloned(), client.clone()));
                 client
             }

@@ -4,10 +4,10 @@ use crate::{
     clients::{Capability, ClientIdentity},
     execution::Core,
     extensions::{BUILTIN_THEMES, Plugin, PluginDraft, PluginPermission, THEME_TOKENS, ThemeDraft},
-    output::{ErrorCode, Outcome, ToolError, ToolOutput},
+    output::{ErrorCode, MAX_OUTPUT, Outcome, ToolError, ToolOutput},
     tools::{args::Args, terminal::DesktopRequest},
 };
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 /// `key` parsed as `T`, or its default when absent.
@@ -18,6 +18,77 @@ fn parse<T: DeserializeOwned + Default>(
     args.raw(key).map_or(Ok(T::default()), |value| {
         serde_json::from_value(value).map_err(|e| ToolError::invalid(format!("{key}: {e}")))
     })
+}
+
+/// `parse` for a manifest part, refusing keys Odx would ignore.
+fn strict<T: DeserializeOwned + Default + Serialize>(
+    args: &mut Args,
+    key: &'static str,
+) -> Result<T, ToolError> {
+    args.raw(key).map_or(Ok(T::default()), |value| {
+        crate::extensions::parse_strict(value)
+            .map_err(|e| ToolError::invalid(format!("{key}: {e}")))
+    })
+}
+
+/// A plugin's resources and prompts without their texts, which can be 256 KiB.
+fn mcp_context_summary(plugin: &Plugin) -> (Value, Value) {
+    (
+        plugin
+            .resources
+            .iter()
+            .map(|r| {
+                json!({"slug": r.slug, "name": r.name, "mime_type": r.mime_type, "model": r.model,
+                       "environments": r.environments, "bytes": r.content.len()})
+            })
+            .collect(),
+        plugin
+            .prompts
+            .iter()
+            .map(|p| {
+                let arguments: Vec<&str> = p.arguments.iter().map(|a| a.name.as_str()).collect();
+                json!({"name": p.name, "model": p.model, "environments": p.environments,
+                       "arguments": arguments, "bytes": p.template.len()})
+            })
+            .collect(),
+    )
+}
+
+/// Leaves out the largest parts of a plugin until it fits one answer, naming them and their bytes in `omitted`.
+fn fit_plugin(mut out: Value, plugin: &Plugin) -> Value {
+    // Room for the envelope around the text.
+    const LIMIT: usize = MAX_OUTPUT - 8 * 1024;
+    let bytes = |value: &Value| {
+        serde_json::to_string(&value.to_string()).map_or(usize::MAX, |text| text.len())
+    };
+    let (resources, prompts) = mcp_context_summary(plugin);
+    while bytes(&out) > LIMIT {
+        let Some((key, size)) = out.as_object().and_then(|fields| {
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), bytes(value)))
+                .max_by_key(|(_, size)| *size)
+        }) else {
+            break;
+        };
+        let summary = match key.as_str() {
+            "resources" if out[&key] != resources => resources.clone(),
+            "prompts" if out[&key] != prompts => prompts.clone(),
+            _ => Value::Null,
+        };
+        out[&key] = summary;
+        out["omitted"][&key] = json!(size);
+    }
+    if let Some(fields) = out.as_object_mut()
+        && fields.contains_key("omitted")
+    {
+        fields.retain(|_, value| !value.is_null());
+        fields.insert(
+            "note".into(),
+            json!("omitted lists the parts too large to return here, in bytes; the user can export the whole plugin from Odx."),
+        );
+    }
+    out
 }
 
 /// A long picture is not worth an agent's context: its size stands for it.
@@ -120,10 +191,30 @@ impl Core {
         Ok(ToolOutput::compact(json!({ "deleted": true, "id": id })))
     }
 
-    pub(crate) async fn tool_plugins(&self, arguments: Value) -> Result<ToolOutput, ToolError> {
+    pub(crate) async fn tool_plugins(
+        &self,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("plugins", arguments)?;
         let wanted = args.str_opt("id")?;
-        let plugins = self.plugins().await?;
+        let vault_envs: Vec<String> = {
+            let s = self.inner.lock().await;
+            s.vault()?
+                .data()
+                .environments
+                .iter()
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        let mut plugins = self.plugins().await?;
+        for plugin in &mut plugins {
+            crate::extensions::filter_plugin_mcp_context(
+                plugin,
+                &client.environment_ids,
+                &vault_envs,
+            );
+        }
         if let Some(id) = wanted {
             let plugin = plugins
                 .into_iter()
@@ -135,16 +226,23 @@ impl Core {
                 .iter()
                 .map(|p| json!({"revision": p.updated_at.to_rfc3339(), "author": p.author, "html_bytes": p.html.len()}))
                 .collect();
-            let mut out = serde_json::to_value(plugin).unwrap_or_default();
+            let mut out = serde_json::to_value(&plugin).unwrap_or_default();
             out["revisions"] = Value::Array(revisions);
-            return Ok(ToolOutput::compact(out));
+            // The texts of a plugin nobody turned on are not agent context yet.
+            if !plugin.enabled {
+                let (resources, prompts) = mcp_context_summary(&plugin);
+                out["resources"] = resources;
+                out["prompts"] = prompts;
+            }
+            return Ok(ToolOutput::compact(fit_plugin(out, &plugin)));
         }
         let list: Vec<Value> = plugins
             .iter()
             .map(|p| {
+                let (resources, prompts) = mcp_context_summary(p);
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": resources, "prompts": prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -276,7 +374,7 @@ impl Core {
             .await?;
         let author = self.client_label(client).await?;
         let plugin = self
-            .restore_plugin_revision(&id, &revision, &author)
+            .restore_plugin_revision(&id, &revision, Some(&author))
             .await?;
         let _ = self.send_desktop(DesktopRequest::ExtensionsChanged);
         Ok(ToolOutput::compact(json!({
@@ -360,20 +458,20 @@ impl Core {
             permissions: parse(&mut args, "permissions")?,
             models: parse(&mut args, "models")?,
             placements: parse(&mut args, "placements")?,
-            table_views: parse(&mut args, "table_views")?,
-            actions: parse(&mut args, "actions")?,
+            table_views: strict(&mut args, "table_views")?,
+            actions: strict(&mut args, "actions")?,
             hosts: parse(&mut args, "hosts")?,
-            tools: parse(&mut args, "tools")?,
+            tools: strict(&mut args, "tools")?,
             environments: parse(&mut args, "environments")?,
-            credential_flows: parse(&mut args, "credential_flows")?,
-            rule_packs: parse(&mut args, "rule_packs")?,
-            health_checks: parse(&mut args, "health_checks")?,
-            environment_sources: parse(&mut args, "environment_sources")?,
-            resources: parse(&mut args, "resources")?,
-            prompts: parse(&mut args, "prompts")?,
-            environment_facts: parse(&mut args, "environment_facts")?,
-            context_rules: parse(&mut args, "context_rules")?,
-            links: parse(&mut args, "links")?,
+            credential_flows: strict(&mut args, "credential_flows")?,
+            rule_packs: strict(&mut args, "rule_packs")?,
+            health_checks: strict(&mut args, "health_checks")?,
+            environment_sources: strict(&mut args, "environment_sources")?,
+            resources: strict(&mut args, "resources")?,
+            prompts: strict(&mut args, "prompts")?,
+            environment_facts: strict(&mut args, "environment_facts")?,
+            context_rules: strict(&mut args, "context_rules")?,
+            links: strict(&mut args, "links")?,
         };
         if let Some(id) = &draft.id {
             self.may_change_plugin(client, id, "plugin_save").await?;
@@ -386,7 +484,7 @@ impl Core {
         )
         .await?;
         let author = self.client_label(client).await?;
-        let plugin = self.save_plugin_as(draft, &author).await?;
+        let plugin = self.save_plugin_as(draft, Some(&author)).await?;
         let _ = self.send_desktop(DesktopRequest::ExtensionsChanged);
         let mut out = json!({
             "saved": true,
@@ -410,7 +508,7 @@ impl Core {
         let mut args = Args::for_tool("plugin_delete", arguments)?;
         let id = args.str("id")?;
         self.may_change_plugin(client, &id, "plugin_delete").await?;
-        self.delete_plugin(&id).await?;
+        self.delete_plugin_as(&id, true).await?;
         let _ = self.send_desktop(DesktopRequest::ExtensionsChanged);
         Ok(ToolOutput::compact(json!({ "deleted": true, "id": id })))
     }

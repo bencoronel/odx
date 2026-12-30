@@ -138,6 +138,10 @@ pub struct AuditDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub redacted_fields: Option<Vec<String>>,
+    /// Plugin context rules that changed the call's context, as `plugin name/rule id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+    pub context_rules: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
@@ -158,6 +162,22 @@ impl AuditDetails {
                 &Environment::default(),
                 REQUEST_BUDGET,
             )),
+            ..Default::default()
+        }
+    }
+    /// A call refused before it was sent, with the rules behind it when there are any.
+    pub(crate) fn denied(rules: Vec<crate::policy::RuleTrace>) -> Self {
+        if rules.is_empty() {
+            return Self {
+                error_code: Some(OdxError::Denied.code().into()),
+                ..Default::default()
+            };
+        }
+        let error = OdxError::RuleDenied(rules.clone());
+        Self {
+            error_code: Some(error.code().into()),
+            error_params: Some(error.ui_params()),
+            policy_rules: Some(rules),
             ..Default::default()
         }
     }

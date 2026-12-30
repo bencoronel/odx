@@ -16,6 +16,7 @@
     "core:window:allow-set-focus",
     "core:window:allow-set-title",
     "core:window:allow-set-fullscreen",
+    "core:webview:allow-set-webview-zoom",
     "allow-table-window-take",
     "allow-shell-call",
     "allow-shell-export",

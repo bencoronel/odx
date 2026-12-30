@@ -14,7 +14,8 @@ import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { bundleDashboard, bundlePlugin, envKey, parseBundleDashboard, parsePlugins, relinkBundleDashboard, relinkPluginWidgets } from "./TeamBundlePanel";
+import { bundlePlugin, environmentNames, parsePlugins, relinkPluginWidgets } from "./pluginBundle";
+import { bundleDashboard, envKey, parseBundleDashboard, relinkBundleDashboard } from "./TeamBundlePanel";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
 import { modalOpen } from "./modal";
@@ -95,7 +96,7 @@ export function portableDashboard(d: Dashboard, envs: Environment[], plugins: Pl
     version: 1,
     ...bundleDashboard(d, new Map(envs.map((e) => [e.id, envKey(e)]))),
     monitor_widget_id: d.monitor_widget_id ?? null,
-    plugins: plugins.filter((p) => used.has(p.id)).map(bundlePlugin),
+    plugins: plugins.filter((p) => used.has(p.id)).map((p) => bundlePlugin(p, environmentNames(envs))),
   };
 }
 

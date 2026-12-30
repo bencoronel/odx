@@ -24,7 +24,7 @@ export const stageShortLabel: Record<Stage, string> = {
   dev: "DEV",
 };
 
-export function StageBadge({ stage, compact = false, className }: { stage?: Stage | null; compact?: boolean; className?: string }) {
+export function StageBadge({ stage, compact = false, className }: { stage?: Stage | "" | null; compact?: boolean; className?: string }) {
   const { t } = useTranslation();
   if (!stage) return null;
   const label = stageShortLabel[stage];
