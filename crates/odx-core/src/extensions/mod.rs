@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 mod bridge;
 mod credentials;
+mod facts;
 mod fetch;
 mod health;
 mod mcp_context;
@@ -33,6 +34,7 @@ mod sources;
 mod validate;
 
 pub use credentials::*;
+pub use facts::*;
 pub use health::*;
 pub use mcp_context::*;
 pub use rules::*;
@@ -449,6 +451,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginPrompt>>", optional))]
     pub prompts: Vec<PluginPrompt>,
+    /// Per-environment computed metadata (declarative reads or bridge-reported facts).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentFact>>", optional))]
+    pub environment_facts: Vec<PluginEnvironmentFact>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -521,6 +527,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginPrompt>>", optional))]
     pub prompts: Vec<PluginPrompt>,
+    /// Per-environment computed metadata declared by this plugin.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentFact>>", optional))]
+    pub environment_facts: Vec<PluginEnvironmentFact>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -742,6 +752,7 @@ impl Core {
                 && p.environment_sources == draft.environment_sources
                 && p.resources == draft.resources
                 && p.prompts == draft.prompts
+                && p.environment_facts == draft.environment_facts
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -776,6 +787,7 @@ impl Core {
             environment_sources: draft.environment_sources,
             resources: draft.resources,
             prompts: draft.prompts,
+            environment_facts: draft.environment_facts,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -792,6 +804,7 @@ impl Core {
             let prefix = rules::plugin_rule_id_prefix(&id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
             self.clear_plugin_health_checks(&id);
+            self.clear_plugin_facts(&id);
         }
         Ok(plugin)
     }
@@ -816,6 +829,7 @@ impl Core {
         drop(s);
         self.forget_plugin_logs(id);
         self.clear_plugin_health_checks(id);
+        self.clear_plugin_facts(id);
         let _ = self.clear_credential_profile(id, None);
         Ok(())
     }
@@ -889,6 +903,7 @@ impl Core {
                 environment_sources: old.environment_sources,
                 resources: old.resources,
                 prompts: old.prompts,
+                environment_facts: old.environment_facts,
             },
             author,
         )
@@ -928,6 +943,7 @@ impl Core {
             let prefix = rules::plugin_rule_id_prefix(&plugin.id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
             self.clear_plugin_health_checks(&plugin.id);
+            self.clear_plugin_facts(&plugin.id);
         }
         Ok(plugin)
     }

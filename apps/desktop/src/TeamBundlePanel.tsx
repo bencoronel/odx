@@ -296,6 +296,7 @@ export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ...(plugin.environment_sources?.length ? { environment_sources: plugin.environment_sources } : {}),
   ...(plugin.resources?.length ? { resources: plugin.resources } : {}),
   ...(plugin.prompts?.length ? { prompts: plugin.prompts } : {}),
+  ...(plugin.environment_facts?.length ? { environment_facts: plugin.environment_facts } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -346,6 +347,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     ...(Array.isArray(p.environment_sources) ? { environment_sources: p.environment_sources as BundlePlugin["environment_sources"] } : {}),
     ...(Array.isArray(p.resources) ? { resources: p.resources as BundlePlugin["resources"] } : {}),
     ...(Array.isArray(p.prompts) ? { prompts: p.prompts as BundlePlugin["prompts"] } : {}),
+    ...(Array.isArray(p.environment_facts) ? { environment_facts: p.environment_facts as BundlePlugin["environment_facts"] } : {}),
   }));
 }
 

@@ -13,6 +13,7 @@ mod composite;
 mod context;
 mod contracts;
 mod credentials;
+mod facts;
 mod favicon;
 mod files;
 mod headers;

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./Icon";
-import type { Environment, Stage, WriteMode } from "./ipc";
+import type { Environment, EnvironmentFactValue, Stage, WriteMode } from "./ipc";
 import { modeIcons, modeLabels, modeTone } from "./ModeSelect";
 import { STAGES, StageBadge } from "./StageBadge";
 import { sameTag, uniqueTags } from "./TagEditor";
@@ -12,7 +12,7 @@ import { Button, filterBadge, filterCount, filterHeading, filterOption, filterOp
 export const WRITE_MODES: WriteMode[] = ["read_only", "approval", "temporary", "permanent"];
 
 /** Filter button with a panel to pick tags (all must match), stages and write modes (any may match). */
-export default function EnvironmentFilters({ envs, tags, setTags, modes, setModes, stages = [], setStages, problems = false, setProblems, problemCount = 0 }: {
+export default function EnvironmentFilters({ envs, tags, setTags, modes, setModes, stages = [], setStages, problems = false, setProblems, problemCount = 0, facts = {}, factFilter = [], setFactFilter }: {
   envs: Environment[];
   tags: string[];
   setTags: (tags: string[]) => void;
@@ -24,6 +24,10 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
   problems?: boolean;
   setProblems?: (problems: boolean) => void;
   problemCount?: number;
+  /** Cached environment facts by environment id, for filtering by key=value. */
+  facts?: Record<string, EnvironmentFactValue[]>;
+  factFilter?: string[];
+  setFactFilter?: (facts: string[]) => void;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -37,8 +41,14 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
   const q = query.trim().toLowerCase();
   const listed = allTags.filter((tag) => !q || tag.toLowerCase().includes(q));
   const hasStages = envs.some((env) => !!env.stage) || stages.length > 0;
-  const active = tags.length + modes.length + stages.length + (problems ? 1 : 0);
+  const factTokens = Array.from(new Set(Object.values(facts).flat().map((fact) => `${fact.key}=${fact.value}`))).sort((a, b) => a.localeCompare(b));
+  const factCount = (token: string) => envs.filter((env) => (facts[env.id] ?? []).some((fact) => `${fact.key}=${fact.value}` === token)).length;
+  const active = tags.length + modes.length + stages.length + (problems ? 1 : 0) + factFilter.length;
   const toggle = (tag: string) => setTags(checked(tag) ? tags.filter((other) => !sameTag(other, tag)) : [...tags, tag]);
+  const toggleFact = (token: string) => {
+    if (!setFactFilter) return;
+    setFactFilter(factFilter.includes(token) ? factFilter.filter((other) => other !== token) : [...factFilter, token]);
+  };
 
   return <div className="flex-none" ref={root} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); } }}>
     <Button size="sm" iconOnly variant={active ? "accent" : "default"} className="relative" aria-expanded={open} aria-haspopup="dialog"
@@ -78,6 +88,15 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
           </label></li>)}
         </ul>
       </div>
+      {setFactFilter && factTokens.length > 0 && <div className={filterSection}>
+        <span className={filterHeading}>{t("environments.factFilter")}</span>
+        <ul className={filterOptions} aria-label={t("environments.factFilter")}>
+          {factTokens.map((token) => <li key={token}><label className={filterOption}>
+            <input type="checkbox" checked={factFilter.includes(token)} onChange={() => toggleFact(token)} />
+            <span className="truncate font-mono">{token}</span><span className={filterCount}>{factCount(token)}</span>
+          </label></li>)}
+        </ul>
+      </div>}
       {setProblems && <div className={filterSection}>
         <span className={filterHeading}>{t("environments.connection")}</span>
         <ul className={filterOptions} aria-label={t("environments.connection")}>
@@ -88,7 +107,7 @@ export default function EnvironmentFilters({ envs, tags, setTags, modes, setMode
           </label></li>
         </ul>
       </div>}
-      {active > 0 && <div className="flex justify-end px-2 py-1.5 border-t border-line"><Button size="sm" variant="ghost" onClick={() => { setTags([]); setModes([]); setStages?.([]); setProblems?.(false); }}>{t("environments.clearFilters")}</Button></div>}
+      {active > 0 && <div className="flex justify-end px-2 py-1.5 border-t border-line"><Button size="sm" variant="ghost" onClick={() => { setTags([]); setModes([]); setStages?.([]); setProblems?.(false); setFactFilter?.([]); }}>{t("environments.clearFilters")}</Button></div>}
     </div>}
   </div>;
 }

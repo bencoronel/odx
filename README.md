@@ -357,6 +357,59 @@ problems filter, the status bar (when the plugin includes the `status` placement
 tool, without marking the environment itself unreachable. Changing `health_checks` turns the plugin
 off until reviewed.
 
+## Plugins: environment facts
+
+A plugin can declare computed per-environment metadata in `environment_facts`: declarative reads
+with a per-fact `ttl_secs` (60–604800, default 3600) or `bridge` facts reported from its sandboxed
+code via `odx.reportFact({ environment, key, value })`. Each fact has a unique `key` (up to 40
+letters, digits, `_` or `-`), a `label`, and a `kind`: `server_version` (Odoo `common.version`, no
+`odoo:read` needed), `exists` or `count` (`search_count` on a declared model), `field`
+(`search_read(limit=1)` returning the formatted scalar or many2one display value), or `bridge`.
+Declarative model reads require `odoo:read` and the model in `models`; domains cannot follow
+relations and values are capped at 200 characters.
+
+```json
+{
+  "name": "Example Environment Info",
+  "html": "<p>Publishes environment metadata.</p>",
+  "permissions": ["odoo:read"],
+  "models": ["ir.module.module", "res.company"],
+  "environment_facts": [
+    { "key": "version", "label": "Odoo version", "kind": "server_version", "ttl_secs": 3600 },
+    {
+      "key": "has-sales",
+      "label": "Sales installed",
+      "kind": "exists",
+      "model": "ir.module.module",
+      "domain": [["name", "=", "sale"], ["state", "=", "installed"]]
+    },
+    {
+      "key": "company-count",
+      "label": "Companies",
+      "kind": "count",
+      "model": "res.company",
+      "domain": []
+    },
+    {
+      "key": "main-company",
+      "label": "Main company",
+      "kind": "field",
+      "model": "res.company",
+      "domain": [["id", "=", 1]],
+      "field": "name"
+    },
+    { "key": "build", "label": "Build", "kind": "bridge" }
+  ]
+}
+```
+
+Declarative facts run through the same policy rules, field redactions and Activity log as any other
+Odoo read and are cached until their TTL expires (or until the environment or plugin changes).
+Environment detail shows a **Metadata** panel with key/label/value rows, a plugin badge and a
+Refresh button, and the environment list can filter and search by facts. MCP `envs` and `whoami`
+include cached facts namespaced by plugin slug (`{ "example-environment-info": { "version":
+"17.0" } }`). Changing `environment_facts` turns the plugin off until reviewed.
+
 ## Plugins: environment sources
 
 A plugin with the `environment_sources` permission can declare one or more `environment_sources` that

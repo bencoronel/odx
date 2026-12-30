@@ -226,6 +226,14 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       applyPluginHealthCheck(env.id, result);
       return result;
     }
+    if (kind === "fact") {
+      const { environment, key, value } = (payload ?? {}) as Record<string, unknown>;
+      const env = envByRef(environment);
+      if (!env) throw new Error("environment: the id or name of one of the plugin's environments");
+      if (typeof key !== "string" || !key.trim()) throw new Error("key is required");
+      if (typeof value !== "string") throw new Error("value must be text");
+      return ipc.reportPluginFact(plugin.id, env.id, key.trim(), value);
+    }
     if (kind === "environment_source") {
       allows("environment_sources");
       if (hidden) throw new Error("submitEnvironmentSource works from a visible plugin page");

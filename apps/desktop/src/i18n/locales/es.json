@@ -676,7 +676,7 @@
     "emptyTitle": "Sin entornos",
     "focusWhileCreating": "Termina o cancela el nuevo entorno para ver {{name}}.",
     "listLabel": "Lista de entornos",
-    "filterPlaceholder": "Filtrar o #etiqueta",
+    "filterPlaceholder": "Filtrar, #etiqueta o metadatos",
     "filterLabel": "Filtrar entornos",
     "checkAll": "Comprobar todos los entornos",
     "collapseAll": "Contraer todos los grupos",
@@ -753,6 +753,8 @@
     "tagFilter": "Filtrar por etiqueta",
     "resizeList": "Redimensionar lista de entornos",
     "filters": "Filtros",
+    "factFilter": "Filtrar por metadatos",
+    "removeFactFilter": "Quitar filtro de metadatos {{fact}}",
     "searchTags": "Buscar etiquetas",
     "noTagsYet": "Aún no hay etiquetas. Añádelas desde el detalle de un entorno.",
     "removeTagFilter": "Quitar filtro {{tag}}",
@@ -825,6 +827,10 @@
         "skipped": "Omitido",
         "cancelled": "Cancelado"
       }
+    },
+    "metadata": {
+      "title": "Metadatos",
+      "empty": "Aún no hay metadatos."
     },
     "sources": {
       "title": "Sincronizar desde {{plugin}} · {{source}}",
@@ -2081,6 +2087,7 @@
       "rulePacks": "paquetes de reglas",
       "healthChecks": "comprobaciones de salud",
       "environmentSources": "fuentes de entornos",
+      "environmentFacts": "datos del entorno",
       "mcpContext": "contexto para agentes"
     },
     "tools": "Herramientas (comandos del Terminal y para agentes)",
@@ -2093,7 +2100,7 @@
     "restored": "{{name}} restaurado.",
     "restoredOff": "{{name}} restaurado; queda desactivado hasta que lo revises.",
     "codeUpdates": "Aceptar cambios de código sin revisar (desarrollo)",
-    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas, comprobaciones de salud, fuentes de entornos, recursos, prompts ni entornos",
+    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas, comprobaciones de salud, fuentes de entornos, recursos, prompts, datos del entorno ni entornos",
     "hosts": "Dominios",
     "actions": "Acciones",
     "readsAndSends": "Este plugin lee Odoo y puede enviar lo que lee a {{hosts}}. Actívalo solo si confías en su código y en esos servicios.",
@@ -2111,6 +2118,7 @@
     "environmentSources": "Fuentes de entornos",
     "resources": "Recursos",
     "prompts": "Prompts",
+    "environmentFacts": "Datos del entorno",
     "credentialsSandbox": "Odx ejecuta los flujos de inicio de sesión declarados y guarda la credencial en el vault; la página del plugin nunca ve el valor capturado.",
     "persistentProfile": "perfil persistente",
     "persistentProfileHint": "Perfil persistente del navegador de inicio de sesión (recuerda cookies del proveedor entre ejecuciones):",

@@ -258,6 +258,10 @@ impl Core {
                 if !checks.is_empty() {
                     row["health_checks"] = json!(checks);
                 }
+                let facts = self.cached_facts_namespaced_in(v, &e.id);
+                if !facts.is_empty() {
+                    row["facts"] = Value::Object(facts);
+                }
                 row
             })
             .collect();

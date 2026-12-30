@@ -2882,6 +2882,26 @@
             "required": ["name", "template"],
             "additionalProperties": false
           }
+        },
+        "environment_facts": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Computed per-environment metadata: declarative server_version, exists, count or field reads (odoo:read on declared models, policed and cached for ttl_secs) or bridge facts reported via odx.reportFact({environment, key, value}). Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "description": "Stable key, unique within the plugin." },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Human label shown with the value." },
+              "ttl_secs": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "Cache lifetime in seconds (default 3600)." },
+              "kind": { "enum": ["server_version", "exists", "count", "field", "bridge"], "description": "How the fact is computed." },
+              "model": { "type": "string", "description": "Declared model for exists, count or field." },
+              "domain": { "type": "array", "description": "Declarative domain on the model." },
+              "field": { "type": "string", "description": "Single field whose scalar or many2one display value is read." },
+              "order": { "type": "string", "description": "Optional record order for field." }
+            },
+            "required": ["key", "label", "kind"],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

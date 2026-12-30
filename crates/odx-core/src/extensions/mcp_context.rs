@@ -770,6 +770,7 @@ mod tests {
             environment_sources: Vec::new(),
             resources,
             prompts,
+            environment_facts: Vec::new(),
         }
     }
 

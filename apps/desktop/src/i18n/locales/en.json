@@ -676,7 +676,7 @@
     "emptyTitle": "No environments",
     "focusWhileCreating": "Finish or cancel the new environment to show {{name}}.",
     "listLabel": "Environment list",
-    "filterPlaceholder": "Filter, or # for tags",
+    "filterPlaceholder": "Filter, # for tags, or metadata",
     "filterLabel": "Filter environments",
     "checkAll": "Check all environments",
     "collapseAll": "Collapse all groups",
@@ -753,6 +753,8 @@
     "tagFilter": "Filter by tag",
     "resizeList": "Resize environment list",
     "filters": "Filters",
+    "factFilter": "Filter by metadata",
+    "removeFactFilter": "Remove metadata filter {{fact}}",
     "searchTags": "Search tags",
     "noTagsYet": "No tags yet. Add them from an environment’s details.",
     "removeTagFilter": "Remove filter {{tag}}",
@@ -825,6 +827,10 @@
         "skipped": "Skipped",
         "cancelled": "Cancelled"
       }
+    },
+    "metadata": {
+      "title": "Metadata",
+      "empty": "No metadata yet."
     },
     "sources": {
       "title": "Sync from {{plugin}} · {{source}}",
@@ -2081,6 +2087,7 @@
       "rulePacks": "rule packs",
       "healthChecks": "health checks",
       "environmentSources": "environment sources",
+      "environmentFacts": "environment facts",
       "mcpContext": "agent context"
     },
     "tools": "Tools (Terminal commands and agent tools)",
@@ -2093,7 +2100,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2111,6 +2118,7 @@
     "environmentSources": "Environment sources",
     "resources": "Resources",
     "prompts": "Prompts",
+    "environmentFacts": "Environment facts",
     "credentialsSandbox": "Odx runs the declared sign-in flows itself and stores the credential in the vault; the plugin page never sees the captured value.",
     "persistentProfile": "persistent profile",
     "persistentProfileHint": "Persistent sign-in browser profile (remembers provider cookies between runs):",

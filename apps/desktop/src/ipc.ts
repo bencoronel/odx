@@ -98,6 +98,9 @@ import type { BatchSignInStatus } from "./bindings/BatchSignInStatus";
 import type { PluginRulePack } from "./bindings/PluginRulePack";
 import type { PluginRuleSpec } from "./bindings/PluginRuleSpec";
 import type { RulePackView } from "./bindings/RulePackView";
+import type { EnvironmentFactKind } from "./bindings/EnvironmentFactKind";
+import type { EnvironmentFactValue } from "./bindings/EnvironmentFactValue";
+import type { PluginEnvironmentFact } from "./bindings/PluginEnvironmentFact";
 import type { HealthCheckKind } from "./bindings/HealthCheckKind";
 import type { HealthCheckResult } from "./bindings/HealthCheckResult";
 import type { HealthCheckStatus } from "./bindings/HealthCheckStatus";
@@ -115,7 +118,7 @@ import type { SourceDiffRemoved } from "./bindings/SourceDiffRemoved";
 import type { SourceHeader } from "./bindings/SourceHeader";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline };
-export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, PluginResource, PluginPrompt, PluginPromptArgument, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, SourceDiffChanged, SourceDiffRemoved, SourceHeader };
+export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, PluginResource, PluginPrompt, PluginPromptArgument, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, EnvironmentFactKind, EnvironmentFactValue, PluginEnvironmentFact, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, SourceDiffChanged, SourceDiffRemoved, SourceHeader };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -181,6 +184,9 @@ export const ipc = {
   setPluginSecrets:(id:string,secrets:Record<string,string|null>)=>invoke<string[]>("plugin_secrets_set",{id,secrets}),
   clearPluginCredentialProfile:(id:string,flowId?:string)=>invoke<boolean>("plugin_clear_credential_profile",{id,flowId:flowId ?? null}),
   reportPluginHealthCheck:(id:string,environment:string,checkId:string,status:HealthCheckStatus,label?:string,detail?:string)=>invoke<HealthCheckResult>("plugin_report_health_check",{id,environment,checkId,status,label:label ?? null,detail:detail ?? null}),
+  reportPluginFact:(id:string,environment:string,key:string,value:string)=>invoke<EnvironmentFactValue>("plugin_report_fact",{id,environment,key,value}),
+  environmentFactsGet:(environmentId:string,refresh:boolean)=>invoke<EnvironmentFactValue[]>("environment_facts_get",{environmentId,refresh}),
+  environmentFactsCached:()=>invoke<Record<string,EnvironmentFactValue[]>>("environment_facts_cached"),
   fetchEnvironmentSource:(pluginId:string,sourceId:string)=>invoke<EnvironmentSourceDiff>("plugin_source_fetch",{pluginId,sourceId}),
   diffEnvironmentSource:(pluginId:string,sourceId:string,drafts:unknown[])=>invoke<EnvironmentSourceDiff>("plugin_source_diff",{pluginId,sourceId,drafts}),
   applyEnvironmentSource:(apply:EnvironmentSourceApply)=>invoke<EnvironmentSourceApplyReport>("plugin_source_apply",{apply}),

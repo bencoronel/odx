@@ -394,6 +394,39 @@ pub async fn plugin_report_health_check(
         .await
         .map_err(AppError::from)
 }
+/// A bridge environment fact reported by an active plugin page (`odx.reportFact`).
+#[tauri::command]
+pub async fn plugin_report_fact(
+    id: String,
+    environment: String,
+    key: String,
+    value: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EnvironmentFactValue, AppError> {
+    core.report_plugin_fact(&id, &environment, &key, &value)
+        .await
+        .map_err(AppError::from)
+}
+/// Compute (respecting TTL, or forcing with refresh) the computed environment facts of one environment.
+#[tauri::command]
+pub async fn environment_facts_get(
+    environment_id: String,
+    refresh: bool,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::EnvironmentFactValue>, AppError> {
+    core.environment_facts(&environment_id, refresh)
+        .await
+        .map_err(AppError::from)
+}
+/// Cached computed facts for every environment, keyed by environment id.
+#[tauri::command]
+pub async fn environment_facts_cached(
+    core: State<'_, Arc<Core>>,
+) -> Result<std::collections::BTreeMap<String, Vec<odx_core::EnvironmentFactValue>>, AppError> {
+    core.cached_environment_facts_all()
+        .await
+        .map_err(AppError::from)
+}
 /// Fetch a declarative HTTP environment source and return its diff against the vault.
 #[tauri::command]
 pub async fn plugin_source_fetch(

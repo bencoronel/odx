@@ -115,8 +115,17 @@ impl Core {
                     )
                     .await?;
                 let user = rows.get(0).cloned().unwrap_or(json!({}));
-                json!({"uid": user["id"], "login": user["login"], "name": user["name"],
-                       "company_id": user["company_id"], "company_ids": user["company_ids"]})
+                let mut who = json!({"uid": user["id"], "login": user["login"], "name": user["name"],
+                       "company_id": user["company_id"], "company_ids": user["company_ids"]});
+                let facts = self
+                    .environment_facts(&target.env.id, false)
+                    .await
+                    .unwrap_or_default();
+                let namespaced = crate::extensions::facts_namespaced(&facts);
+                if !namespaced.is_empty() {
+                    who["facts"] = Value::Object(namespaced);
+                }
+                who
             }
             ReadPlan::SearchRead {
                 model,

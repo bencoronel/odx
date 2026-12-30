@@ -216,7 +216,11 @@ pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
         || draft
             .environment_sources
             .iter()
-            .any(|source| matches!(source.source, EnvironmentSourceKind::Bridge));
+            .any(|source| matches!(source.source, EnvironmentSourceKind::Bridge))
+        || draft
+            .environment_facts
+            .iter()
+            .any(|fact| matches!(fact.fact, super::EnvironmentFactKind::Bridge));
     if has_bridge {
         return false;
     }
@@ -224,6 +228,7 @@ pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
         || !draft.rule_packs.is_empty()
         || !draft.health_checks.is_empty()
         || !draft.environment_sources.is_empty()
+        || !draft.environment_facts.is_empty()
         || !draft.resources.is_empty()
         || !draft.prompts.is_empty()
 }
@@ -306,6 +311,8 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     }
     let rule_packs = rules::clean_rule_packs(&draft.rule_packs)?;
     let health_checks = health::clean_health_checks(&draft.health_checks, &permissions, &models)?;
+    let environment_facts =
+        facts::clean_environment_facts(&draft.environment_facts, &permissions, &models)?;
     if has_env_sources == draft.environment_sources.is_empty() {
         return Err(invalid(
             "environment_sources permission needs environment_sources, and environment_sources need environment_sources permission",
@@ -358,6 +365,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         environment_sources,
         resources,
         prompts,
+        environment_facts,
         ..draft
     })
 }
@@ -566,6 +574,7 @@ mod tests {
             environment_sources: Vec::new(),
             resources: Vec::new(),
             prompts: Vec::new(),
+            environment_facts: Vec::new(),
         };
         let PluginDraft {
             name,

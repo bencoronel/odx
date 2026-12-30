@@ -470,6 +470,7 @@ impl Core {
         for id in ids {
             self.odoo.invalidate_environment(id).await;
             self.clear_environment_health_checks(id);
+            self.clear_environment_facts(id);
         }
     }
     /// Check reachability (`common.version`) and credentials (revision-cached login), without accessing business data.

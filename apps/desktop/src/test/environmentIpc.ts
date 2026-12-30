@@ -9,5 +9,6 @@ export const environmentIpc = (extra: Partial<typeof ipc> = {}) => ({ ipc: {
   environmentProxy: vi.fn().mockResolvedValue({ mode: "inherit", id: null }), proxies: vi.fn().mockResolvedValue({ proxies: [], default: null }),
   tagColors: vi.fn().mockResolvedValue({}), setTagColor: vi.fn().mockResolvedValue(undefined), rules: vi.fn().mockResolvedValue([]),
   signInEnvironment: vi.fn(),
+  environmentFactsGet: vi.fn().mockResolvedValue([]), environmentFactsCached: vi.fn().mockResolvedValue({}),
   ...extra,
 } satisfies Partial<typeof ipc> });

@@ -175,6 +175,7 @@ export default function App() {
   const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
   const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
   const sourcePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("environment_sources") && (plugin.environment_sources?.length ?? 0) > 0), [enabledPlugins]);
+  const factPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0), [enabledPlugins]);
   useEffect(() => setPendingApprovals(pending), [pending]);
   const enabledRef = useRef(enabledPlugins);
   enabledRef.current = enabledPlugins;
@@ -598,7 +599,7 @@ export default function App() {
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
-        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
+        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} factPlugins={factPlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}

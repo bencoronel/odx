@@ -112,6 +112,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     plugin.rule_packs?.length ? t("plugins.declarative.rulePacks") : null,
     plugin.health_checks?.length ? t("plugins.declarative.healthChecks") : null,
     plugin.environment_sources?.length ? t("plugins.declarative.environmentSources") : null,
+    plugin.environment_facts?.length ? t("plugins.declarative.environmentFacts") : null,
     plugin.resources?.length || plugin.prompts?.length ? t("plugins.declarative.mcpContext") : null,
   ].filter((item): item is string => !!item);
   const placements = <>
@@ -136,6 +137,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.environment_sources && plugin.environment_sources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentSources")}:</span>{plugin.environment_sources.map((src) => <code key={src.id} className={metaPill}>{src.label} ({src.kind})</code>)}</li>}
     {plugin.resources && plugin.resources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.resources")} ({plugin.resources.length}):</span>{plugin.resources.map((resource) => <code key={resource.slug} className={metaPill}>{resource.slug}</code>)}</li>}
     {plugin.prompts && plugin.prompts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.prompts")} ({plugin.prompts.length}):</span>{plugin.prompts.map((prompt) => <code key={prompt.name} className={metaPill}>{prompt.name}</code>)}</li>}
+    {plugin.environment_facts && plugin.environment_facts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentFacts")}:</span>{plugin.environment_facts.map((fact) => <code key={fact.key} className={metaPill}>{fact.label} ({fact.kind})</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;

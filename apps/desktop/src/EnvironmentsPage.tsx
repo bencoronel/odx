@@ -2,7 +2,7 @@ import PanelTitle, { chevron, panelToggle, useCollapsed } from "./PanelTitle";
 import SettingsTable from "./SettingsTable";
 import RulesPanel from "./RulesPanel";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ipc, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type Stage, type WriteMode } from "./ipc";
+import { ipc, type Environment, type EnvironmentDraft, type EnvironmentFactValue, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type Stage, type WriteMode } from "./ipc";
 import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
@@ -27,7 +27,7 @@ import EnvironmentFilters from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
 import { FloatingMenu, MenuItems, MoreMenu } from "./Menu";
 import { modalOpen } from "./modal";
-import { Banner, Button, IconButton, PanelHeader, Props, type Tone, chip, count as countPill, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
+import { Banner, Button, Chip, IconButton, PanelHeader, Props, type Tone, chip, count as countPill, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
 
 const GROUP_BY_KEY = "odx.environments.groupBy";
 const PINNED_KEY = "odx.environments.pinned";
@@ -45,8 +45,9 @@ function readPinned(): string[] {
 }
 
 const NO_PLUGINS: Plugin[] = [];
+const NO_FACTS: EnvironmentFactValue[] = [];
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -78,6 +79,8 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   credentialPlugins?: Plugin[];
   /** Turned-on plugins declaring environment sources. */
   sourcePlugins?: Plugin[];
+  /** Turned-on plugins declaring environment facts (computed metadata). */
+  factPlugins?: Plugin[];
   /** Trigger a declarative HTTP environment source sync and diff review. */
   onSyncSource?: (pluginId: string, sourceId: string) => void;
   /** Chain credential flows for a list of environment ids. */
@@ -102,6 +105,30 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   const [modeFilter, setModeFilter] = useWindowState<WriteMode[]>("environments.modes", []);
   const [stageFilter, setStageFilter] = useWindowState<Stage[]>("environments.stages", []);
   const [problemFilter, setProblemFilter] = useWindowState<boolean>("environments.problems", false);
+  const [factFilter, setFactFilter] = useWindowState<string[]>("environments.facts", []);
+  const [factsByEnv, setFactsByEnv] = useState<Record<string, EnvironmentFactValue[]>>({});
+  const setEnvFacts = useCallback((id: string, list: EnvironmentFactValue[]) => {
+    setFactsByEnv((current) => ({ ...current, [id]: list }));
+  }, []);
+  const declaredFactPlugins = useMemo(() => {
+    const seen = new Set<string>();
+    return [...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].filter((plugin) => {
+      if (seen.has(plugin.id) || plugin.enabled === false || !plugin.environment_facts?.length) return false;
+      seen.add(plugin.id);
+      return true;
+    });
+  }, [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins]);
+  const factsSignature = useMemo(
+    () => [...new Set([...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`))].join(","),
+    [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins],
+  );
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => ipc.environmentFactsCached()).then((map) => {
+      if (live && map && typeof map === "object") setFactsByEnv(map);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [factsSignature]);
   const healthVersion = useHealthChanges();
   // Recent activity only where the details keep their full width beside it, typically full screen.
   const detailRef = useRef<HTMLElement>(null);
@@ -129,13 +156,14 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       setTagFilter([]);
       setStageFilter([]);
       setProblemFilter(false);
+      setFactFilter([]);
       setModeFilter(["temporary", "permanent"]);
       setCreating(false);
       // With a single one, go straight to it.
       const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
       if (open.length === 1) setSelectedId(open[0].id);
     }
-  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setProblemFilter, setModeFilter, setCreating, setSelectedId, envs]);
+  }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setProblemFilter, setFactFilter, setModeFilter, setCreating, setSelectedId, envs]);
   // Tags differing only in case are one tag, shown with the first spelling.
   const allTags = useMemo(() => uniqueTags(envs.flatMap((env) => env.tags)).sort((a, b) => a.localeCompare(b)), [envs]);
   const allProjects = useMemo(() => uniqueTags(envs.map((env) => env.project?.trim() ?? "").filter(Boolean)).sort((a, b) => a.localeCompare(b)), [envs]);
@@ -158,13 +186,18 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       .filter((env) => !stageFilter.length || (!!env.stage && stageFilter.includes(env.stage)))
       .filter((env) => activeTags.every((tag) => env.tags.some((other) => sameTag(other, tag))))
       .filter((env) => !problemFilter || hasConnectionProblem(env))
-      .filter((env) => !q || [env.name, env.url, env.database, env.login, env.project ?? "", env.stage ?? "", ...env.tags].some((v) => v.toLowerCase().includes(q)))
+      .filter((env) => !factFilter.length || factFilter.every((token) => (factsByEnv[env.id] ?? []).some((fact) => `${fact.key}=${fact.value}` === token)))
+      .filter((env) => {
+        if (!q) return true;
+        const factText = (factsByEnv[env.id] ?? []).flatMap((fact) => [fact.key, fact.value, fact.label, fact.plugin_name]);
+        return [env.name, env.url, env.database, env.login, env.project ?? "", env.stage ?? "", ...env.tags, ...factText].some((v) => v.toLowerCase().includes(q));
+      })
       .sort((a, b) => a.name.localeCompare(b.name));
     // healthVersion: results arriving re-filter the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [envs, filter, modeFilter, stageFilter, activeTags, problemFilter, healthVersion]);
-  const filtered = (!!filter.trim() && !filter.startsWith("#")) || activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter;
-  function clearFilters() { setFilter(""); setTagFilter([]); setModeFilter([]); setStageFilter([]); setProblemFilter(false); }
+  }, [envs, filter, modeFilter, stageFilter, activeTags, problemFilter, factFilter, factsByEnv, healthVersion]);
+  const filtered = (!!filter.trim() && !filter.startsWith("#")) || activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter || factFilter.length > 0;
+  function clearFilters() { setFilter(""); setTagFilter([]); setModeFilter([]); setStageFilter([]); setProblemFilter(false); setFactFilter([]); }
   // Filtering never replaces the chosen environment, which would discard its unsaved edits.
   const selected = envs.find((env) => env.id === selectedId) ?? visible[0];
   useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId, setSelectedId]);
@@ -318,10 +351,10 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
         <div className="flex flex-wrap items-center gap-2">
           {/* Active filters are chips inside the field, so filtering never adds rows above the list. */}
           <SearchField className="grow basis-[120px] min-w-0" inputRef={search} value={filter} label={t("environments.filterLabel")} shortcut
-            placeholder={activeTags.length || modeFilter.length || stageFilter.length || problemFilter ? "" : t("environments.filterPlaceholder")}
+            placeholder={activeTags.length || modeFilter.length || stageFilter.length || problemFilter || factFilter.length ? "" : t("environments.filterPlaceholder")}
             filtered={filtered} onClear={clearFilters} clearLabel={t("environments.clearFilters")} onChange={(value) => { setFilter(value); setTagIndex(0); }}
             count={{ shown: visible.length, total: envs.length, text: t("environments.filterCount", { shown: visible.length, total: envs.length }) }}
-            chips={activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter ? <>
+            chips={activeTags.length > 0 || modeFilter.length > 0 || stageFilter.length > 0 || problemFilter || factFilter.length > 0 ? <>
               {problemFilter && <span className={chip({ token: true, tone: "danger" })}>{t("environments.connectionProblems")}
                 <button type="button" aria-label={t("environments.removeProblemFilter")} onClick={() => setProblemFilter(false)}><Icon name="x" /></button></span>}
               {activeTags.map((tag) => <span key={tag} className={chip({ token: true, tone: tagTone(tagColors, tag) })} style={tagChipStyle(tagColors, tag)}>{tag}
@@ -330,15 +363,18 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
                 <button type="button" aria-label={t("environments.removeStageFilter", { stage: stageShortLabel[stage] })} onClick={() => setStageFilter(stageFilter.filter((s) => s !== stage))}><Icon name="x" /></button></span>)}
               {modeFilter.map((mode) => <span key={mode} className={chip({ token: true, tone: modeTone[mode] })}><Icon name={modeIcons[mode]} />{t(modeShortLabels[mode] as "mode.readOnlyShort")}
                 <button type="button" aria-label={t("environments.removeModeFilter", { mode: t(modeLabels[mode] as "mode.readOnly") })} onClick={() => setModeFilter(modeFilter.filter((m) => m !== mode))}><Icon name="x" /></button></span>)}
+              {factFilter.map((token) => <span key={token} className={chip({ token: true, tone: "info" })}><span className="font-mono">{token}</span>
+                <button type="button" aria-label={t("environments.removeFactFilter", { fact: token })} onClick={() => setFactFilter(factFilter.filter((f) => f !== token))}><Icon name="x" /></button></span>)}
             </> : undefined}
             inputProps={{ "aria-keyshortcuts": "Control+F /", role: "combobox", "aria-expanded": tagMatches.length > 0, "aria-controls": "tag-suggestions", "aria-autocomplete": "list", onKeyDown: (e) => {
               if (tagMatches.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); setTagIndex((i) => (i + (e.key === "ArrowDown" ? 1 : tagMatches.length - 1)) % tagMatches.length); }
               else if (tagMatches.length && e.key === "Enter") { e.preventDefault(); addTagFilter(tagMatches[Math.min(tagIndex, tagMatches.length - 1)]); }
-              else if (e.key === "Backspace" && !filter && (modeFilter.length || stageFilter.length || activeTags.length)) { if (modeFilter.length) setModeFilter(modeFilter.slice(0, -1)); else if (stageFilter.length) setStageFilter(stageFilter.slice(0, -1)); else setTagFilter(activeTags.slice(0, -1)); }
+              else if (e.key === "Backspace" && !filter && (modeFilter.length || stageFilter.length || activeTags.length || factFilter.length)) { if (modeFilter.length) setModeFilter(modeFilter.slice(0, -1)); else if (stageFilter.length) setStageFilter(stageFilter.slice(0, -1)); else if (factFilter.length) setFactFilter(factFilter.slice(0, -1)); else setTagFilter(activeTags.slice(0, -1)); }
             } }} />
           <div className="flex items-center gap-2 flex-none ml-auto">
           <EnvironmentFilters envs={envs} tags={activeTags} setTags={setTagFilter} modes={modeFilter} setModes={setModeFilter} stages={stageFilter} setStages={setStageFilter}
-            problems={problemFilter} setProblems={setProblemFilter} problemCount={problemEnvs.length} />
+            problems={problemFilter} setProblems={setProblemFilter} problemCount={problemEnvs.length}
+            facts={factsByEnv} factFilter={factFilter} setFactFilter={setFactFilter} />
           {envs.length > 1 && <GroupByButton value={groupBy} onChange={changeGroupBy} />}
           {problemEnvs.length > 0 && <ProblemsButton envs={problemEnvs} select={select} retry={() => void Promise.all(problemEnvs.map((e) => checkHealth(e)))} />}
           {openWritesCount > 0 && <OpenWritesButton envs={openWriteEnvs} select={select} close={closeOpenWrites && !busy ? () => setConfirmCloseWrites(true) : undefined} />}
@@ -451,6 +487,9 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           plugins={plugins} openPlugin={openPlugin && ((id) => openPlugin(id, selected))}
           tabPlugins={renderPlugin ? tabPlugins : NO_PLUGINS} renderPlugin={renderPlugin && ((plugin) => renderPlugin(plugin, selected))}
           credentialPlugins={credentialPlugins}
+          factPlugins={declaredFactPlugins}
+          cachedFacts={factsByEnv[selected.id] ?? NO_FACTS}
+          onFactsChange={setEnvFacts}
           clone={async (name) => { setSelectedId((await clone(selected.id, name)).id); }}
           update={async (draft) => { await update(selected.id, draft); forgetHealth(selected.id); }}
           remove={() => remove(selected.id).then((ok) => { if (ok) forgetHealth(selected.id); return ok; })}
@@ -515,7 +554,7 @@ function draftFrom(env: Environment, changes: Partial<EnvironmentDraft>): Enviro
 
 type DetailTab = "general" | "contextHeaders" | "rules" | `plugin:${string}`;
 
-function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS }: {
+function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, cachedFacts = NO_FACTS, onFactsChange }: {
   env: Environment;
   pinned: boolean;
   togglePin: () => void;
@@ -536,6 +575,9 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   tabPlugins?: Plugin[];
   renderPlugin?: (plugin: Plugin) => ReactNode;
   credentialPlugins?: Plugin[];
+  factPlugins?: Plugin[];
+  cachedFacts?: EnvironmentFactValue[];
+  onFactsChange?: (envId: string, facts: EnvironmentFactValue[]) => void;
   update: (draft: EnvironmentDraft) => Promise<void>;
   remove: () => Promise<boolean>;
   changeMode: (mode: WriteMode) => void;
@@ -543,6 +585,33 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   const { t } = useTranslation();
   const [tab, setTab] = useState<DetailTab>("general");
   const [openedTabs, setOpenedTabs] = useState<string[]>([]);
+  const [facts, setFacts] = useState<EnvironmentFactValue[]>(cachedFacts);
+  const [factsLoading, setFactsLoading] = useState(false);
+  useEffect(() => { setFacts(cachedFacts); }, [cachedFacts]);
+  const declaredFactPlugins = useMemo(
+    () => factPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0 && (!plugin.environments?.length || plugin.environments.includes(env.id))),
+    [factPlugins, env.id],
+  );
+  useEffect(() => {
+    let live = true;
+    setFactsLoading(true);
+    void Promise.resolve().then(() => ipc.environmentFactsGet(env.id, false)).then((list) => {
+      if (!live || !Array.isArray(list)) return;
+      setFacts(list);
+      onFactsChange?.(env.id, list);
+    }, () => undefined).finally(() => { if (live) setFactsLoading(false); });
+    return () => { live = false; };
+  }, [env.id, onFactsChange]);
+  const refreshFacts = () => {
+    if (factsLoading) return;
+    setFactsLoading(true);
+    void Promise.resolve().then(() => ipc.environmentFactsGet(env.id, true)).then((list) => {
+      if (!Array.isArray(list)) return;
+      setFacts(list);
+      onFactsChange?.(env.id, list);
+    }, () => undefined).finally(() => setFactsLoading(false));
+  };
+  const showMetadata = facts.length > 0 || declaredFactPlugins.length > 0;
   useEffect(() => { if (tab.startsWith("plugin:")) setOpenedTabs((list) => list.includes(tab.slice(7)) ? list : [...list, tab.slice(7)]); }, [tab]);
   // A plugin turned off takes its tab with it.
   useEffect(() => { if (tab.startsWith("plugin:") && !tabPlugins.some((plugin) => `plugin:${plugin.id}` === tab)) setTab("general"); }, [tab, tabPlugins]);
@@ -685,6 +754,7 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
       </section>
       <OrganizationPanel env={env} allProjects={allProjects} refresh={refresh} busy={busy} update={update} renaming={renaming} />
       <ConnectionPanel env={env} busy={busy} pendingCount={pendingCount} update={update} credentialPlugins={credentialPlugins} signingIn={signingIn} onSignIn={() => void signIn()} />
+      {showMetadata && <MetadataPanel facts={facts} loading={factsLoading} onRefresh={refreshFacts} />}
     </div>
     <div className="grid gap-3" hidden={tab !== "contextHeaders"}>
       <SettingsTable kind="context" environmentId={env.id} pendingCount={pendingCount} onSaved={refresh} onCount={setContextCount} />
@@ -1001,6 +1071,29 @@ function ConnectionPanel({ env, busy, pendingCount, update, credentialPlugins = 
       {values && error && <div className={cx(panelBody, "border-t")}><Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
     </fieldset>}
   </form>;
+}
+
+function MetadataPanel({ facts, loading, onRefresh }: { facts: EnvironmentFactValue[]; loading: boolean; onRefresh: () => void }) {
+  const { t } = useTranslation();
+  return <section className={panel} aria-label={t("environments.metadata.title")}>
+    <PanelHeader>
+      <h3>{t("environments.metadata.title")}</h3>
+      <Button size="sm" disabled={loading} onClick={onRefresh}><Icon name="refresh" className={loading ? "animate-spin" : undefined} />{t("common.refresh")}</Button>
+    </PanelHeader>
+    <div className={panelBody}>
+      {facts.length === 0 ? <p className="text-fg-3 text-sm">{t("environments.metadata.empty")}</p>
+        : <ul className="grid gap-2 text-sm">
+          {facts.map((fact) => <li key={`${fact.plugin_id}:${fact.key}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+            <code className={cx(chip({ token: true }), "font-mono")}>{fact.key}</code>
+            <span className="text-fg-3">{fact.label}</span>
+            <span className="ml-auto flex items-center gap-1.5 min-w-0">
+              <strong className="font-mono font-medium truncate" title={fact.value}>{fact.value || "—"}</strong>
+              <Chip>{fact.plugin_name}</Chip>
+            </span>
+          </li>)}
+        </ul>}
+    </div>
+  </section>;
 }
 
 function BulkActionsPanel({ envs, pendingCount, allTags, credentialPlugins = NO_PLUGINS, onBatchSignIn, refresh, clear, cancel }: {
