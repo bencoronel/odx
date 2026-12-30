@@ -203,9 +203,41 @@ pub(super) fn clean_background(background: ThemeBackground) -> Result<ThemeBackg
     })
 }
 
+/// Whether a plugin only declares contributions that Odx runs itself, with no page, tool, action or
+/// bridge-driven contribution that requires running the plugin's own code.
+pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
+    if !draft.placements.is_empty() || !draft.tools.is_empty() || !draft.actions.is_empty() {
+        return false;
+    }
+    let has_bridge = draft
+        .health_checks
+        .iter()
+        .any(|check| matches!(check.check, HealthCheckKind::Bridge))
+        || draft
+            .environment_sources
+            .iter()
+            .any(|source| matches!(source.source, EnvironmentSourceKind::Bridge));
+    if has_bridge {
+        return false;
+    }
+    !draft.credential_flows.is_empty()
+        || !draft.rule_packs.is_empty()
+        || !draft.health_checks.is_empty()
+        || !draft.environment_sources.is_empty()
+        || !draft.resources.is_empty()
+        || !draft.prompts.is_empty()
+}
+
 /// The draft with every field checked and normalized.
 pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
-    if draft.html.trim().is_empty() || draft.html.len() > MAX_PLUGIN_HTML {
+    let declarative_only = is_declarative_only(&draft);
+    if declarative_only {
+        if draft.html.len() > MAX_PLUGIN_HTML {
+            return Err(invalid(format!(
+                "html must be up to {MAX_PLUGIN_HTML} bytes"
+            )));
+        }
+    } else if draft.html.trim().is_empty() || draft.html.len() > MAX_PLUGIN_HTML {
         return Err(invalid(format!(
             "html must be 1 to {MAX_PLUGIN_HTML} bytes"
         )));
@@ -243,7 +275,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     let mut placements = draft.placements.clone();
     placements.sort();
     placements.dedup();
-    if placements.is_empty() {
+    if placements.is_empty() && !declarative_only {
         placements = page_only();
     }
     let hosts = clean_hosts(&draft.hosts)?;
@@ -304,6 +336,11 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
+        html: if declarative_only && draft.html.trim().is_empty() {
+            String::new()
+        } else {
+            draft.html
+        },
         icon: if icon.is_empty() {
             "code".into()
         } else {
@@ -597,6 +634,243 @@ mod tests {
         let mut hosts_only = draft(vec![], &[]);
         hosts_only.hosts = vec!["api.example.com".into()];
         assert!(clean_plugin(hosts_only).is_err(), "hosts without net");
+    }
+
+    fn declarative_drafts() -> Vec<(&'static str, serde_json::Value)> {
+        vec![
+            (
+                "credential_flows",
+                serde_json::json!({
+                    "name": "Sign-in",
+                    "permissions": ["credentials"],
+                    "hosts": ["login.example.test"],
+                    "credential_flows": [{
+                        "id": "sign-in",
+                        "label": "Sign-in",
+                        "steps": [{
+                            "kind": "browser",
+                            "url": "https://login.example.test/login",
+                            "match_url": "https://{env.host}/cb*",
+                            "capture": { "from": "query", "name": "t" }
+                        }],
+                        "apply": { "target": "secret" }
+                    }]
+                }),
+            ),
+            (
+                "rule_packs",
+                serde_json::json!({
+                    "name": "Guard",
+                    "permissions": ["rules"],
+                    "rule_packs": [{
+                        "id": "block-deletes",
+                        "name": "Block deletes",
+                        "rules": [{
+                            "action": "block",
+                            "name": "No delete",
+                            "model_selector": { "kind": "exact", "value": "res.partner" },
+                            "operations": ["delete"],
+                            "method": "all",
+                            "kind": "method"
+                        }]
+                    }]
+                }),
+            ),
+            (
+                "health_checks",
+                serde_json::json!({
+                    "name": "Monitor",
+                    "permissions": ["odoo:read"],
+                    "models": ["res.partner"],
+                    "health_checks": [{
+                        "id": "partner-count",
+                        "label": "Partner count",
+                        "kind": "search_count",
+                        "model": "res.partner",
+                        "domain": []
+                    }]
+                }),
+            ),
+            (
+                "environment_sources",
+                serde_json::json!({
+                    "name": "Catalog",
+                    "permissions": ["environment_sources"],
+                    "hosts": ["catalog.example.test"],
+                    "environment_sources": [{
+                        "id": "catalog",
+                        "label": "Catalog",
+                        "kind": "http",
+                        "url": "https://catalog.example.test/instances",
+                        "mapping": {
+                            "external_key": "id",
+                            "name": "title",
+                            "url": "url",
+                            "database": "db",
+                            "login": "user"
+                        }
+                    }]
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn declarative_only_plugins_need_no_page_or_html() {
+        for (kind, base) in declarative_drafts() {
+            for html in [None, Some(""), Some("  \n ")] {
+                let mut value = base.clone();
+                if let Some(html) = html {
+                    value["html"] = serde_json::json!(html);
+                }
+                let draft: PluginDraft = serde_json::from_value(value).unwrap();
+                assert!(is_declarative_only(&draft), "{kind}");
+                let clean = clean_plugin(draft).unwrap();
+                assert!(clean.placements.is_empty(), "{kind}: no page");
+                assert_eq!(clean.html, "", "{kind}: empty html is normalized");
+                assert!(is_declarative_only(&clean), "{kind}");
+            }
+        }
+
+        let mut combined = serde_json::json!({
+            "name": "Everything declarative",
+            "permissions": ["credentials", "rules", "odoo:read", "environment_sources"],
+            "models": ["res.partner"],
+            "hosts": ["login.example.test", "catalog.example.test"],
+        });
+        let base = declarative_drafts();
+        for (key, value) in [
+            "credential_flows",
+            "rule_packs",
+            "health_checks",
+            "environment_sources",
+        ]
+        .into_iter()
+        .zip(base.into_iter().map(|(_, v)| v))
+        {
+            combined[key] = value[key].clone();
+        }
+        let draft: PluginDraft = serde_json::from_value(combined).unwrap();
+        let clean = clean_plugin(draft).unwrap();
+        assert!(clean.placements.is_empty());
+        assert_eq!(clean.html, "");
+    }
+
+    #[test]
+    fn plugins_with_code_require_html_and_keep_the_page_default() {
+        let credential = declarative_drafts().remove(0).1;
+        let require_html = |draft: PluginDraft, what: &str| {
+            assert!(!is_declarative_only(&draft), "{what}");
+            let err = clean_plugin(draft).unwrap_err();
+            let message = err.to_string();
+            assert!(message.contains("html"), "{what}: {message}");
+        };
+
+        // Empty placements with no declarative contribution keep the page default.
+        let plain: PluginDraft =
+            serde_json::from_value(serde_json::json!({ "name": "Plain", "html": "" })).unwrap();
+        assert!(!is_declarative_only(&plain));
+        assert!(clean_plugin(plain).is_err());
+        let plain: PluginDraft =
+            serde_json::from_value(serde_json::json!({ "name": "Plain", "html": "<p>hi</p>" }))
+                .unwrap();
+        assert_eq!(
+            clean_plugin(plain).unwrap().placements,
+            [PluginPlacement::Page]
+        );
+
+        // Placements, tools and actions need HTML even alongside a declarative contribution.
+        let mut page = credential.clone();
+        page["placements"] = serde_json::json!(["page"]);
+        require_html(serde_json::from_value(page.clone()).unwrap(), "page");
+        page["html"] = serde_json::json!("<p>page</p>");
+        assert_eq!(
+            clean_plugin(serde_json::from_value(page).unwrap())
+                .unwrap()
+                .placements,
+            [PluginPlacement::Page]
+        );
+
+        for (key, value) in [
+            ("tools", serde_json::json!([{ "name": "check" }])),
+            (
+                "actions",
+                serde_json::json!([{ "id": "run", "label": "Run" }]),
+            ),
+        ] {
+            let mut with_code = credential.clone();
+            with_code[key] = value;
+            require_html(serde_json::from_value(with_code.clone()).unwrap(), key);
+            with_code["html"] = serde_json::json!("<p>code</p>");
+            let clean = clean_plugin(serde_json::from_value(with_code).unwrap()).unwrap();
+            assert_eq!(clean.placements, [PluginPlacement::Page], "{key}");
+        }
+
+        // A bridge health check runs plugin code and requires HTML, even with declarative checks.
+        let mut bridge_check = credential.clone();
+        bridge_check["permissions"] = serde_json::json!(["credentials", "odoo:read"]);
+        bridge_check["models"] = serde_json::json!(["res.partner"]);
+        bridge_check["health_checks"] = serde_json::json!([{
+            "id": "custom",
+            "label": "Custom",
+            "kind": "bridge"
+        }]);
+        require_html(
+            serde_json::from_value(bridge_check.clone()).unwrap(),
+            "bridge health check",
+        );
+        bridge_check["health_checks"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "declarative",
+                "label": "Declarative",
+                "kind": "search_count",
+                "model": "res.partner",
+                "domain": []
+            }));
+        require_html(
+            serde_json::from_value(bridge_check).unwrap(),
+            "declarative + bridge health checks",
+        );
+
+        // A bridge environment source runs plugin code and requires HTML, even with an HTTP source.
+        let mut bridge_source = credential.clone();
+        bridge_source["environment_sources"] = serde_json::json!([{
+            "id": "custom",
+            "label": "Custom",
+            "kind": "bridge"
+        }]);
+        require_html(
+            serde_json::from_value(bridge_source.clone()).unwrap(),
+            "bridge environment source",
+        );
+        bridge_source["environment_sources"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": "catalog",
+                "label": "Catalog",
+                "kind": "http",
+                "url": "https://catalog.example.test/instances",
+                "mapping": {
+                    "external_key": "id",
+                    "name": "title",
+                    "url": "url",
+                    "database": "db",
+                    "login": "user"
+                }
+            }));
+        require_html(
+            serde_json::from_value(bridge_source).unwrap(),
+            "http + bridge environment sources",
+        );
+
+        // Whitespace-only HTML is still empty for a plugin that needs code.
+        let mut blank = credential;
+        blank["placements"] = serde_json::json!(["page"]);
+        blank["html"] = serde_json::json!("  \n ");
+        require_html(serde_json::from_value(blank).unwrap(), "whitespace html");
     }
 
     #[test]

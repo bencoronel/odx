@@ -1191,10 +1191,9 @@ async fn plugin_rule_packs_precedence_scoping_and_disable_cleanup() {
         .unwrap();
     let client = flow::client(&f.core).await;
 
-    // Plugin declaring both an auto-approval pack and a blocking pack.
+    // Declarative-only plugin (no page, no HTML) declaring an auto-approval pack and a blocking pack.
     let draft: odx_core::PluginDraft = serde_json::from_value(json!({
         "name": "Safety Guard",
-        "html": "<p>Rule pack plugin</p>",
         "permissions": ["rules"],
         "rule_packs": [
             {
@@ -1229,6 +1228,8 @@ async fn plugin_rule_packs_precedence_scoping_and_disable_cleanup() {
     }))
     .unwrap();
     let plugin = f.core.save_plugin(draft.clone()).await.unwrap();
+    assert!(plugin.placements.is_empty());
+    assert_eq!(plugin.html, "");
     // Disabled plugin exposes no rule packs and cannot be activated.
     assert!(f.core.rule_packs(None).await.unwrap().is_empty());
     assert!(

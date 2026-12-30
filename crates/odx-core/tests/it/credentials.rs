@@ -694,6 +694,137 @@ async fn changing_credential_flows_disables_plugin_and_resets_code_updates() {
 }
 
 #[tokio::test]
+async fn declarative_only_plugin_saves_without_html_and_page_transitions_turn_it_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let flow = |placements: serde_json::Value, html: Option<&str>| {
+        let mut value = json!({
+            "name": "Sign-in Only",
+            "permissions": ["credentials"],
+            "hosts": ["login.example.test"],
+            "placements": placements,
+            "credential_flows": [{
+                "id": "sign-in",
+                "label": "Sign-in",
+                "steps": [{
+                    "kind": "browser",
+                    "url": "https://login.example.test/login",
+                    "match_url": "https://{env.host}/cb*",
+                    "capture": { "from": "query", "name": "t" }
+                }],
+                "apply": { "target": "secret" }
+            }]
+        });
+        if let Some(html) = html {
+            value["html"] = json!(html);
+        }
+        serde_json::from_value(value).unwrap()
+    };
+
+    // Declarative-only: no html and no placements, and it round-trips through the vault unchanged.
+    let plugin = core.save_plugin(flow(json!([]), None)).await.unwrap();
+    assert!(plugin.placements.is_empty());
+    assert_eq!(plugin.html, "");
+    let stored = core
+        .plugins()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == plugin.id)
+        .unwrap();
+    assert!(stored.placements.is_empty());
+    assert_eq!(stored.html, "");
+    assert_eq!(stored.credential_flows.len(), 1);
+
+    // With a page, the plugin still works and html is required.
+    let mut with_page = flow(json!(["page"]), Some("<p>page</p>"));
+    with_page.id = Some(plugin.id.clone());
+    let paged = core.save_plugin(with_page).await.unwrap();
+    assert_eq!(paged.placements, [odx_core::PluginPlacement::Page]);
+    let mut missing_html = flow(json!(["page"]), Some(""));
+    missing_html.id = Some(plugin.id.clone());
+    assert!(core.save_plugin(missing_html).await.is_err());
+
+    // Switching between page and declarative-only changes its reach: off and no code updates.
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    core.set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+    let mut back_to_declarative = flow(json!([]), None);
+    back_to_declarative.id = Some(plugin.id.clone());
+    let disabled = core.save_plugin(back_to_declarative).await.unwrap();
+    assert!(disabled.placements.is_empty());
+    assert_eq!(disabled.html, "");
+    assert!(!disabled.enabled);
+    assert!(!disabled.code_updates);
+
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    core.set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+    let mut back_to_page = flow(json!(["page"]), Some("<p>again</p>"));
+    back_to_page.id = Some(plugin.id.clone());
+    let paged_again = core.save_plugin(back_to_page).await.unwrap();
+    assert_eq!(paged_again.placements, [odx_core::PluginPlacement::Page]);
+    assert!(!paged_again.enabled);
+    assert!(!paged_again.code_updates);
+
+    // MCP plugin_save accepts a declarative-only plugin without html or placements.
+    let client = crate::flow::client(&core).await;
+    let saved = core
+        .run_tool(
+            &client,
+            "plugin_save",
+            json!({
+                "name": "MCP Sign-in",
+                "permissions": ["credentials"],
+                "hosts": ["login.example.test"],
+                "credential_flows": [{
+                    "id": "sign-in",
+                    "label": "Sign-in",
+                    "steps": [{
+                        "kind": "browser",
+                        "url": "https://login.example.test/login",
+                        "match_url": "https://{env.host}/cb*",
+                        "capture": { "from": "query", "name": "t" }
+                    }],
+                    "apply": { "target": "secret" }
+                }]
+            }),
+        )
+        .await
+        .unwrap();
+    let id = saved.data["id"].as_str().unwrap().to_owned();
+    let listed = core
+        .run_tool(&client, "plugins", json!({"id": id}))
+        .await
+        .unwrap();
+    assert_eq!(listed.data["placements"], json!([]));
+    assert_eq!(listed.data["html"], "");
+    let list = core.run_tool(&client, "plugins", json!({})).await.unwrap();
+    let entry = list
+        .data
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(entry["html_bytes"], 0);
+    assert_eq!(entry["placements"], json!([]));
+
+    // A plugin with a page still requires html through MCP too.
+    let err = core
+        .run_tool(
+            &client,
+            "plugin_save",
+            json!({"name": "Page only", "placements": ["page"]}),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("html"), "{}", err.message);
+}
+
+#[tokio::test]
 async fn vault_lock_cancels_in_flight_browser_flow() {
     let tmp = tempfile::tempdir().unwrap();
     let core = support::unlocked_core(&tmp).await;

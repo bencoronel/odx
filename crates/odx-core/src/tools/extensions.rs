@@ -356,7 +356,7 @@ impl Core {
             name: args.str("name")?,
             description: args.text("description")?.unwrap_or_default(),
             icon: args.text("icon")?.unwrap_or_default(),
-            html: args.str("html")?,
+            html: args.text("html")?.unwrap_or_default(),
             permissions: parse(&mut args, "permissions")?,
             models: parse(&mut args, "models")?,
             placements: parse(&mut args, "placements")?,

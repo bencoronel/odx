@@ -10,9 +10,14 @@ import type { PluginResource } from "./PluginResource";
 import type { PluginRulePack } from "./PluginRulePack";
 import type { PluginTool } from "./PluginTool";
 
-export type PluginDraft = { id?: string | null, name: string, description: string, icon: string, html: string, permissions: Array<PluginPermission>, models: Array<string>, 
+export type PluginDraft = { id?: string | null, name: string, description: string, icon: string, 
 /**
- * Empty means a page.
+ * Required unless the plugin is declarative-only (no placements, tools, actions or bridge-driven
+ * contributions): a page, tool, action or bridge check/source needs its HTML.
+ */
+html: string, permissions: Array<PluginPermission>, models: Array<string>, 
+/**
+ * Empty means no page for a declarative-only plugin, or a page otherwise.
  */
 placements: Array<PluginPlacement>, actions: Array<PluginAction>, hosts: Array<string>, tools?: Array<PluginTool>, 
 /**

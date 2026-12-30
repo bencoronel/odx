@@ -333,3 +333,47 @@ async fn plugin_health_checks_enforce_policy_cache_interval_separate_level_and_e
     assert!(!updated.enabled);
     assert!(!updated.code_updates);
 }
+
+#[tokio::test]
+async fn declarative_only_health_check_plugin_runs_without_page_or_html() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let sim = support::simulator().await;
+    let core = support::unlocked_core(&tmp).await;
+    let env = core
+        .save_environment(support::draft_with_secret(
+            "Prod",
+            &sim.url,
+            "fixture-secret",
+        ))
+        .await
+        .unwrap();
+    let plugin = core
+        .save_plugin(
+            serde_json::from_value(json!({
+                "name": "Declarative Monitor",
+                "permissions": ["odoo:read"],
+                "models": ["res.partner"],
+                "health_checks": [{
+                    "id": "partner-count",
+                    "label": "Partner count",
+                    "kind": "search_count",
+                    "model": "res.partner",
+                    "domain": []
+                }]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(plugin.placements.is_empty());
+    assert_eq!(plugin.html, "");
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+
+    let report = core.check_environment(&env.id).await.unwrap();
+    assert_eq!(report.status, "ok");
+    assert_eq!(report.checks.len(), 1);
+    assert_eq!(report.checks[0].check_id, "partner-count");
+    assert_eq!(report.checks[0].plugin_id, plugin.id);
+}

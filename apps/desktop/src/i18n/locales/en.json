@@ -2075,6 +2075,14 @@
       "approval": "a panel on approvals",
       "status": "the status bar (runs hidden while Odx is unlocked)"
     },
+    "noPage": "No page: only provides {{items}}",
+    "declarative": {
+      "credentialFlows": "credential flows",
+      "rulePacks": "rule packs",
+      "healthChecks": "health checks",
+      "environmentSources": "environment sources",
+      "mcpContext": "agent context"
+    },
     "tools": "Tools (Terminal commands and agent tools)",
     "environments": "Environments",
     "allEnvironments": "all",

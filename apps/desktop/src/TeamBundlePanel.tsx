@@ -316,10 +316,18 @@ function parseThemes(raw: unknown): BundleTheme[] {
   }));
 }
 
+/** Identity of a plugin's code and declarative manifest: empty HTML needs more than `html` to avoid collisions. */
+const pluginKey = (plugin: Omit<PluginDraft, "id">) => plugin.html.trim() || JSON.stringify({
+  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, actions: plugin.actions, hosts: plugin.hosts,
+  tools: plugin.tools ?? [], credential_flows: plugin.credential_flows ?? [], rule_packs: plugin.rule_packs ?? [],
+  health_checks: plugin.health_checks ?? [], environment_sources: plugin.environment_sources ?? [],
+});
+
 export function parsePlugins(raw: unknown): BundlePlugin[] {
   const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context"];
   const placements = ["page", "environment", "environment_tab", "widget", "approval", "status"];
-  return objects(raw).filter((p) => asText(p.name).trim() && asText(p.html).trim()).map((p) => ({
+  const cleanPlacements = (p: Record<string, unknown>) => strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"];
+  return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || cleanPlacements(p).length === 0)).map((p) => ({
     ref: asText(p.ref),
     name: asText(p.name).trim(),
     description: asText(p.description),
@@ -327,7 +335,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     html: asText(p.html),
     permissions: strings(p.permissions).filter((x) => permissions.includes(x)) as BundlePlugin["permissions"],
     models: strings(p.models),
-    placements: strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"],
+    placements: cleanPlacements(p),
     actions: objects(p.actions).filter((a) => asText(a.id) && asText(a.label))
       .map((a) => ({ id: asText(a.id), label: asText(a.label), ...(asText(a.model) ? { model: asText(a.model) } : {}) })),
     hosts: strings(p.hosts),
@@ -716,8 +724,8 @@ export default function TeamBundlePanel({
     ]);
     const themeNames = new Set((existingThemes ?? []).map((th) => th.name.toLowerCase()));
     const newThemesCount = (parsed.themes ?? []).filter((th) => !themeNames.has(th.name.toLowerCase())).length;
-    const pluginCode = new Set((existingPlugins ?? []).map((p) => p.html));
-    const newPluginsCount = (parsed.plugins ?? []).filter((p) => !pluginCode.has(p.html)).length;
+    const pluginCode = new Set((existingPlugins ?? []).map(pluginKey));
+    const newPluginsCount = (parsed.plugins ?? []).filter((p) => !pluginCode.has(pluginKey(p))).length;
     const existingEnvKeys = new Set(existingEnvs.map((e) => envKey(e)));
     const newEnvs = parsed.environments.filter((e) => !existingEnvKeys.has(envKey(e)));
     const existingProxyNames = new Set((existingProxyView?.proxies ?? []).map((p) => p.name.toLowerCase()));
@@ -883,15 +891,16 @@ export default function TeamBundlePanel({
       const pluginIds = new Map<string, string>();
       if (preview.plugins?.length) {
         const existing = await Promise.resolve().then(() => ipc.plugins()).catch(() => [] as Plugin[]);
-        const byHtml = new Map(existing.map((p) => [p.html, p.id]));
+        const byKey = new Map(existing.map((p) => [pluginKey(p), p.id]));
         const names = new Set(existing.map((p) => p.name.toLowerCase()));
         for (const { ref, ...draft } of preview.plugins) {
-          let id = byHtml.get(draft.html);
+          const key = pluginKey(draft);
+          let id = byKey.get(key);
           if (!id && pickPlugins) {
             let name = draft.name;
             for (let n = 2; names.has(name.toLowerCase()); n++) name = `${draft.name} (${n})`;
             id = (await ipc.savePlugin({ ...draft, name, id: null })).id;
-            byHtml.set(draft.html, id);
+            byKey.set(key, id);
             names.add(name.toLowerCase());
             pluginsAdded++;
           }

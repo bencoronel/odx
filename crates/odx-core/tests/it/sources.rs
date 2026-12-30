@@ -364,3 +364,58 @@ async fn declarative_and_bridge_environment_sources_diff_idempotently_and_reject
     assert!(!updated.enabled);
     assert!(!updated.code_updates);
 }
+
+#[tokio::test]
+async fn declarative_only_http_source_works_without_page_or_html() {
+    let catalog = FakeCatalog::start(
+        json!([{
+            "id": "env-alpha",
+            "title": "Alpha Prod",
+            "url": "https://alpha.example.test",
+            "db": "alpha_db",
+            "user": "alice@example.test"
+        }])
+        .to_string(),
+    )
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let host_port = format!("catalog.example.test:{}", catalog.port);
+    let draft: PluginDraft = serde_json::from_value(json!({
+        "name": "Catalog Only",
+        "permissions": ["environment_sources", "net"],
+        "hosts": [host_port],
+        "environment_sources": [{
+            "id": "catalog",
+            "label": "Catalog",
+            "kind": "http",
+            "url": format!("https://catalog.example.test:{}/instances", catalog.port),
+            "headers": { "Authorization": "Bearer {{secret:CATALOG_TOKEN}}" },
+            "mapping": {
+                "external_key": "id",
+                "name": "title",
+                "url": "url",
+                "database": "db",
+                "login": "user"
+            }
+        }]
+    }))
+    .unwrap();
+    let plugin = core.save_plugin(draft).await.unwrap();
+    assert!(plugin.placements.is_empty());
+    assert_eq!(plugin.html, "");
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    core.set_plugin_secrets(
+        &plugin.id,
+        BTreeMap::from([("CATALOG_TOKEN".into(), Some("cat-secret-123".into()))]),
+    )
+    .await
+    .unwrap();
+
+    let diff = core
+        .fetch_environment_source_with_client(&plugin.id, "catalog", catalog.client.clone())
+        .await
+        .unwrap();
+    assert_eq!(diff.added.len(), 1);
+    assert!(core.environments().await.unwrap().is_empty());
+}

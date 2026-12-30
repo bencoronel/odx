@@ -475,12 +475,15 @@ pub struct PluginDraft {
     pub description: String,
     #[serde(default)]
     pub icon: String,
+    /// Required unless the plugin is declarative-only (no placements, tools, actions or bridge-driven
+    /// contributions): a page, tool, action or bridge check/source needs its HTML.
+    #[serde(default)]
     pub html: String,
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
     #[serde(default)]
     pub models: Vec<String>,
-    /// Empty means a page.
+    /// Empty means no page for a declarative-only plugin, or a page otherwise.
     #[serde(default)]
     pub placements: Vec<PluginPlacement>,
     #[serde(default)]

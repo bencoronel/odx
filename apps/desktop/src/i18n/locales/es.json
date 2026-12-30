@@ -2075,6 +2075,14 @@
       "approval": "un panel en las aprobaciones",
       "status": "la barra de estado (se ejecuta oculto mientras Odx está desbloqueado)"
     },
+    "noPage": "Sin página: solo aporta {{items}}",
+    "declarative": {
+      "credentialFlows": "flujos de credenciales",
+      "rulePacks": "paquetes de reglas",
+      "healthChecks": "comprobaciones de salud",
+      "environmentSources": "fuentes de entornos",
+      "mcpContext": "contexto para agentes"
+    },
     "tools": "Herramientas (comandos del Terminal y para agentes)",
     "environments": "Entornos",
     "allEnvironments": "todos",

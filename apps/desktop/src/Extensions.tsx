@@ -107,7 +107,19 @@ const metaPill = "inline-flex items-center px-1.5 py-px rounded-sm border border
 function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: Record<string, string> }) {
   const { t } = useTranslation();
   const scope = <p className="text-fg-3 text-sm">{t("plugins.environments")}: <span className="text-fg-2">{plugin.environments?.length ? plugin.environments.map((id) => envNames[id] ?? id).join(", ") : t("plugins.allEnvironments")}</span></p>;
-  const placements = <><p className="text-fg-3 text-sm">{t("plugins.shows")}: <span className="text-fg-2">{plugin.placements.map((place) => t(`plugins.placement.${place}`)).join(", ")}</span></p>{scope}</>;
+  const declarative = [
+    plugin.credential_flows?.length ? t("plugins.declarative.credentialFlows") : null,
+    plugin.rule_packs?.length ? t("plugins.declarative.rulePacks") : null,
+    plugin.health_checks?.length ? t("plugins.declarative.healthChecks") : null,
+    plugin.environment_sources?.length ? t("plugins.declarative.environmentSources") : null,
+    plugin.resources?.length || plugin.prompts?.length ? t("plugins.declarative.mcpContext") : null,
+  ].filter((item): item is string => !!item);
+  const placements = <>
+    {plugin.placements.length > 0
+      ? <p className="text-fg-3 text-sm">{t("plugins.shows")}: <span className="text-fg-2">{plugin.placements.map((place) => t(`plugins.placement.${place}`)).join(", ")}</span></p>
+      : <p className="text-fg-3 text-sm">{t("plugins.noPage", { items: declarative.join(", ") })}</p>}
+    {scope}
+  </>;
   // Run hidden on request: by a Terminal command, or by an agent through plugin_run.
   const tools = plugin.tools?.length ? <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tools")}:</span>{plugin.tools.map((tool) => <code key={tool.name} className={metaPill}>{tool.name}</code>)}</li> : null;
   if (!plugin.permissions.length) return <>{placements}<p className="text-fg-3 text-sm">{t("plugins.noPermissions")}</p>{tools && <ul className="grid gap-1.5 text-sm">{tools}</ul>}</>;

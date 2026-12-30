@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import TeamBundlePanel, { bundlePlugin, relinkPluginWidgets } from "./TeamBundlePanel";
+import TeamBundlePanel, { bundlePlugin, parsePlugins, relinkPluginWidgets } from "./TeamBundlePanel";
 import { ipc } from "./ipc";
 import { readPendingBundleRelinksRaw } from "./prefs";
 import { envFixture } from "./test/fixtures";
@@ -292,4 +292,12 @@ it("points imported widgets at the local copy of the plugins they name", () => {
     spec: { kind: "artifact" as const, datasets: [], html: "", height: 300, ...(plugin ? { plugin } : {}) } });
   const out = relinkPluginWidgets([widget("a", "p-there"), widget("b", "p-unknown"), widget("c")], new Map([["p-there", "p-here"]]));
   expect(out.map((w) => w.spec.kind === "artifact" ? w.spec.plugin : null)).toEqual(["p-here", "p-unknown", undefined]);
+});
+
+it("round-trips declarative-only plugins with empty placements and html", () => {
+  const plugin = { id: "p-only", name: "Guard", description: "", icon: "shield", html: "", permissions: ["rules" as const], models: [], placements: [], actions: [], hosts: [], tools: [], rule_packs: [{ id: "pack", name: "Pack", description: "", rules: [] }], enabled: true, code_updates: false, author: "me", updated_at: "" };
+  const exported = bundlePlugin(plugin);
+  expect(exported).toMatchObject({ ref: "p-only", html: "", placements: [] });
+  const [parsed] = parsePlugins([exported]);
+  expect(parsed).toMatchObject({ name: "Guard", html: "", placements: [], rule_packs: plugin.rule_packs });
 });
