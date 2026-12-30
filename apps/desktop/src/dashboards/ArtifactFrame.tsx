@@ -5,7 +5,7 @@ import { readThemeTokens, tokensCss, useTheme, useThemeKey, type Theme } from ".
 import { formatAppError, normalizeAppError } from "../appError";
 import { dialogContent, dialogOverlay } from "../ConfirmDialog";
 import { Icon } from "../Icon";
-import { Banner, IconButton, selectOption } from "../ui";
+import { Banner, IconButton, cx, selectOption } from "../ui";
 import { changeZoom, isZoomKey } from "../zoom";
 
 // An artifact cannot prove a user click, so record opens are rate-limited instead.
@@ -621,6 +621,10 @@ export function ArtifactFrame({
   // Built once per html: theme switches arrive as messages, so the artifact keeps its state.
   const srcDoc = useMemo(() => buildDocument({ html, theme: latest.current.theme, tokens: readThemeTokens() }), [html]);
   const [src, setSrc] = useState<string | null>(null);
+  // The document that said it is ready. Until then WebKit paints a frame opaque white, whatever its CSS, so it stays unseen.
+  const [shown, setShown] = useState<string | null>(null);
+  const current = useRef<string | null>(null);
+  current.current = loadDocument ? src : srcDoc;
   const [loadError, setLoadError] = useState("");
   const loadRef = useRef(loadDocument);
   loadRef.current = loadDocument;
@@ -686,6 +690,7 @@ export function ArtifactFrame({
       const h = handlers.current;
       if (msg.type === "odx:ready") {
         readyRef.current = true;
+        setShown(current.current);
         sentEvents.current = {};
         send("theme");
         send("data");
@@ -798,7 +803,7 @@ export function ArtifactFrame({
         title={title || "Odx Artifact"}
         sandbox="allow-scripts"
         {...(loadDocument ? { src: src ?? "about:blank" } : { srcDoc })}
-        className={fill ? "w-full h-full border-0 rounded-sm bg-transparent" : "w-full border-0 rounded-sm bg-transparent"}
+        className={cx("w-full border-0 rounded-sm bg-transparent", fill && "h-full", (shown === null || shown !== current.current) && "opacity-0")}
         style={fill ? undefined : { height: frameHeight }}
         data-testid="dashboard-artifact-frame"
       />
