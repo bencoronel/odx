@@ -178,14 +178,30 @@ pub(crate) fn prepare_read(
     Ok(out)
 }
 pub fn effective_context(global: &Value, environment: &Value, call: &Value) -> Value {
-    let mut out = serde_json::Map::new();
-    for source in [global, environment, call] {
+    effective_context_with_rules(global, environment, &[], &Map::new(), call)
+}
+
+pub(crate) fn effective_context_with_rules(
+    global: &Value,
+    environment: &Value,
+    rules: &[&crate::extensions::PluginContextRule],
+    disabled: &Map<String, Value>,
+    call: &Value,
+) -> Value {
+    let mut out = Map::new();
+    fn merge_into(out: &mut Map<String, Value>, source: &Value) {
         if let Some(m) = source.as_object() {
             for (k, v) in m {
                 out.insert(k.clone(), v.clone());
             }
         }
     }
+    merge_into(&mut out, global);
+    merge_into(&mut out, environment);
+    for rule in rules {
+        rule.apply(&mut out, disabled);
+    }
+    merge_into(&mut out, call);
     Value::Object(out)
 }
 

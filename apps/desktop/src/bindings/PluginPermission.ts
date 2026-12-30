@@ -3,4 +3,4 @@
 /**
  * What a plugin's bridge may do beyond the always-available UI calls (copy, open a record or link).
  */
-export type PluginPermission = "odoo:read" | "odoo:write" | "storage" | "net" | "credentials" | "rules" | "environment_sources" | "mcp_context";
+export type PluginPermission = "odoo:read" | "odoo:write" | "storage" | "net" | "credentials" | "rules" | "environment_sources" | "mcp_context" | "context_rules";

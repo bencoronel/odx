@@ -231,6 +231,7 @@ pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
         || !draft.environment_facts.is_empty()
         || !draft.resources.is_empty()
         || !draft.prompts.is_empty()
+        || !draft.context_rules.is_empty()
 }
 
 /// The draft with every field checked and normalized.
@@ -340,6 +341,13 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
             mcp_context::MAX_PLUGIN_TOTAL_CONTEXT_BYTES
         )));
     }
+    let has_context_rules = permissions.contains(&PluginPermission::ContextRules);
+    if has_context_rules == draft.context_rules.is_empty() {
+        return Err(invalid(
+            "context_rules permission needs context_rules, and context_rules need context_rules permission",
+        ));
+    }
+    let context_rules = context_rules::clean_context_rules(&draft.context_rules)?;
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -366,6 +374,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         resources,
         prompts,
         environment_facts,
+        context_rules,
         ..draft
     })
 }
@@ -575,6 +584,7 @@ mod tests {
             resources: Vec::new(),
             prompts: Vec::new(),
             environment_facts: Vec::new(),
+            context_rules: Vec::new(),
         };
         let PluginDraft {
             name,
@@ -896,6 +906,38 @@ mod tests {
             assert!(clean_tools(&[tool(bad)]).is_err(), "{bad}");
         }
         assert!(clean_tools(&[tool("same"), tool("same")]).is_err());
+    }
+
+    #[test]
+    fn context_rules_require_permission_and_match_plugin_scope() {
+        use serde_json::json;
+        let draft = |permissions: &[&str], rules: Value, environments: &[&str]| -> PluginDraft {
+            serde_json::from_value(json!({
+                "name": "Context Rules",
+                "html": "<p>rules</p>",
+                "permissions": permissions,
+                "environments": environments,
+                "context_rules": rules
+            }))
+            .unwrap()
+        };
+        let rules = json!([{"id": "defaults", "set": {"lang": "es_ES"}}]);
+        assert!(clean_plugin(draft(&["context_rules"], rules.clone(), &[])).is_ok());
+        assert!(clean_plugin(draft(&[], rules.clone(), &[])).is_err());
+        assert!(clean_plugin(draft(&["context_rules"], json!([]), &[])).is_err());
+        assert!(clean_plugin(draft(&["context_rules"], rules, &["Prod"])).is_ok());
+        let with_env = json!([{
+            "id": "defaults",
+            "environments": ["Prod"],
+            "set": {"lang": "es_ES"}
+        }]);
+        assert!(clean_plugin(draft(&["context_rules"], with_env, &["Prod"])).is_ok());
+        let bad_env = json!([{
+            "id": "defaults",
+            "environments": [""],
+            "set": {"lang": "es_ES"}
+        }]);
+        assert!(clean_plugin(draft(&["context_rules"], bad_env, &["Prod"])).is_err());
     }
 
     #[test]

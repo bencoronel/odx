@@ -11,7 +11,6 @@ use crate::{
         args::{Args, common, ids, kw, model, valid_method, with_id},
         files::OutputKind,
         mutations,
-        query::effective_context,
     },
 };
 use serde_json::{Map, Value, json};
@@ -155,14 +154,16 @@ impl Core {
         if dry_run {
             // Match rules against the call the real run sends: its kwargs carry the effective context.
             let mut effective_kwargs = call.kwargs.clone();
-            effective_kwargs.insert(
-                "context".into(),
-                effective_context(
+            let context = self
+                .effective_context(
+                    &target.env,
                     &target.global,
-                    &target.env.context,
                     &Value::Object(call.call_context.clone()),
-                ),
-            );
+                    &call.model,
+                    &call.method,
+                )
+                .await?;
+            effective_kwargs.insert("context".into(), context);
             let effective = policy::EffectiveCall {
                 environment_id: &target.env.id,
                 model: &call.model,
@@ -610,14 +611,16 @@ impl Core {
             mut kwargs,
             call_context,
         } = call;
-        kwargs.insert(
-            "context".into(),
-            effective_context(
+        let context = self
+            .effective_context(
+                &target.env,
                 &target.global,
-                &target.env.context,
-                &Value::Object(call_context),
-            ),
-        );
+                &Value::Object(call_context.clone()),
+                &model,
+                &method,
+            )
+            .await?;
+        kwargs.insert("context".into(), context);
         self.submit(
             client,
             target,

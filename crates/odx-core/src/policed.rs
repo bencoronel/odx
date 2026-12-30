@@ -11,7 +11,7 @@ use crate::{
     execution::{AuditedCall, Core, Upstream},
     output::{Outcome, ToolError},
     policy,
-    tools::{query::effective_context, registry::Target},
+    tools::registry::Target,
 };
 use serde_json::{Map, Value, json};
 
@@ -140,10 +140,10 @@ impl Core {
             via,
         } = spec;
         let mut env = target.env.clone();
-        kwargs.insert(
-            "context".into(),
-            effective_context(&target.global, &env.context, call_context),
-        );
+        let context = self
+            .effective_context(&env, &target.global, call_context, model, method)
+            .await?;
+        kwargs.insert("context".into(), context);
         self.reject_credential_call(
             actor,
             &env,

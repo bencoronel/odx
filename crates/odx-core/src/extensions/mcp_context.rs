@@ -771,6 +771,7 @@ mod tests {
             resources,
             prompts,
             environment_facts: Vec::new(),
+            context_rules: Vec::new(),
         }
     }
 

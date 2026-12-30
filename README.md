@@ -497,6 +497,41 @@ plugin hides its resources and prompts immediately. When a resource names a `mod
 `fields` tool adds `plugin_context` hints and `models` adds `plugin_context_models` for that model
 on environments it covers. Changing `resources` or `prompts` turns the plugin off until reviewed.
 
+## Plugins: context rules
+
+A plugin with the `context_rules` permission can declare `context_rules` that transform the Odoo
+context before calls matching their optional environment, model and method filters. Each rule has a
+unique `id`, optional `environments` (subset of the plugin's scope; empty means all its environments),
+optional exact `model` and `method`, `set` keys to add or override and `unset` keys to remove. At least
+one of `set` or `unset` must be present (up to 20 rules, 32 keys per rule and 64 KiB of JSON per rule).
+Any change to `context_rules` (or its permission) turns the plugin off until you review and re-enable
+it.
+
+```json
+{
+  "name": "Example Context Defaults",
+  "html": "<p>Sets regional context defaults.</p>",
+  "permissions": ["context_rules"],
+  "environments": ["Staging"],
+  "context_rules": [
+    {
+      "id": "regional-defaults",
+      "model": "res.partner",
+      "method": "search_read",
+      "set": { "lang": "es_ES", "tz": "Europe/Madrid" },
+      "unset": ["active_id"]
+    }
+  ]
+}
+```
+
+Rules apply in the order `global -> environment -> plugin -> explicit call`, so an explicit call
+context always wins over a plugin `set` or `unset`. A key the user explicitly disabled on an
+environment is never re-injected by a plugin rule. Security- and access-altering keys such as
+`active_test`, `uid`, `sudo`, `superuser`, `disable_access_rules`, `install_mode`, `force_company` and
+`allowed_company_ids` are rejected case-insensitively in both `set` and `unset`, and skipped again at
+runtime. The final transformed context is what reaches Odoo, policy rules and Activity.
+
 ## MCP tools
 
 | Group | Tools |

@@ -2061,7 +2061,8 @@
       "credentials": "declares sign-in flows that Odx runs to provide credentials for its environments",
       "rules": "declares policy rule packs you can activate globally or per environment",
       "environmentSources": "proposes environment drafts from external catalogs for you to review and import (never secrets)",
-      "mcpContext": "declares static MCP resources and prompts that agents can list and read without running the plugin"
+      "mcpContext": "declares static MCP resources and prompts that agents can list and read without running the plugin",
+      "contextRules": "adds or removes default Odoo context keys for matching calls (never security keys; explicit calls always win)"
     },
     "writeTitle": "{{name}} wants to write",
     "writeDescription": "Write modes and rules apply as to any write you make. Confirm only if you expected it.",
@@ -2088,7 +2089,8 @@
       "healthChecks": "health checks",
       "environmentSources": "environment sources",
       "environmentFacts": "environment facts",
-      "mcpContext": "agent context"
+      "mcpContext": "agent context",
+      "contextRules": "context rules"
     },
     "tools": "Tools (Terminal commands and agent tools)",
     "environments": "Environments",
@@ -2100,7 +2102,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts, context rules and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2119,6 +2121,7 @@
     "resources": "Resources",
     "prompts": "Prompts",
     "environmentFacts": "Environment facts",
+    "contextRules": "Context rules",
     "credentialsSandbox": "Odx runs the declared sign-in flows itself and stores the credential in the vault; the plugin page never sees the captured value.",
     "persistentProfile": "persistent profile",
     "persistentProfileHint": "Persistent sign-in browser profile (remembers provider cookies between runs):",

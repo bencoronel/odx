@@ -2615,11 +2615,12 @@
               "credentials",
               "rules",
               "environment_sources",
-              "mcp_context"
+              "mcp_context",
+              "context_rules"
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets); mcp_context: declare static resources and prompts that MCP agents can list and read without running the plugin. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets); mcp_context: declare static resources and prompts that MCP agents can list and read without running the plugin; context_rules: declare context_rules that add or remove default Odoo context keys for matching calls (never security keys; explicit call context always wins). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2900,6 +2901,24 @@
               "order": { "type": "string", "description": "Optional record order for field." }
             },
             "required": ["key", "label", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "context_rules": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "With context_rules permission: declarative pre-call context transformations. Each rule matches its environments (within the plugin's scope; empty means all), optional exact model and method, then unsets and sets Odoo context keys. Security-sensitive keys are rejected. Precedence is global -> environment -> plugin -> explicit call. Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "environments": { "type": "array", "items": { "type": "string" } },
+              "model": { "type": "string" },
+              "method": { "type": "string" },
+              "set": { "type": "object" },
+              "unset": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["id"],
             "additionalProperties": false
           }
         }

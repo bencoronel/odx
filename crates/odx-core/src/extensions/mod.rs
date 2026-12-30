@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use uuid::Uuid;
 
 mod bridge;
+mod context_rules;
 mod credentials;
 mod facts;
 mod fetch;
@@ -33,6 +34,7 @@ mod rules;
 mod sources;
 mod validate;
 
+pub use context_rules::*;
 pub use credentials::*;
 pub use facts::*;
 pub use health::*;
@@ -299,6 +301,9 @@ pub enum PluginPermission {
     /// Odx serves the declared text directly; reading it never executes the plugin.
     #[serde(rename = "mcp_context")]
     McpContext,
+    /// Add or remove Odoo context keys (`context_rules`) for calls matching their filters.
+    #[serde(rename = "context_rules")]
+    ContextRules,
 }
 
 /// Where a plugin shows up.
@@ -455,6 +460,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentFact>>", optional))]
     pub environment_facts: Vec<PluginEnvironmentFact>,
+    /// Context transformation rules applied before calls when it holds the `context_rules` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginContextRule>>", optional))]
+    pub context_rules: Vec<PluginContextRule>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -531,6 +540,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentFact>>", optional))]
     pub environment_facts: Vec<PluginEnvironmentFact>,
+    /// Context transformation rules applied when the plugin declares the `context_rules` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginContextRule>>", optional))]
+    pub context_rules: Vec<PluginContextRule>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -738,6 +751,7 @@ impl Core {
         let environments = scope_ids(v, &draft.environments)?;
         draft.resources = mcp_context::resolve_resources(v, draft.resources, &environments)?;
         draft.prompts = mcp_context::resolve_prompts(v, draft.prompts, &environments)?;
+        resolve_context_rule_environments(v, &mut draft.context_rules, &environments)?;
         let previous = existing.iter().find(|p| p.id == id);
         let same_reach = |p: &Plugin| {
             p.permissions == draft.permissions
@@ -753,6 +767,7 @@ impl Core {
                 && p.resources == draft.resources
                 && p.prompts == draft.prompts
                 && p.environment_facts == draft.environment_facts
+                && p.context_rules == draft.context_rules
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -788,6 +803,7 @@ impl Core {
             resources: draft.resources,
             prompts: draft.prompts,
             environment_facts: draft.environment_facts,
+            context_rules: draft.context_rules,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -904,6 +920,7 @@ impl Core {
                 resources: old.resources,
                 prompts: old.prompts,
                 environment_facts: old.environment_facts,
+                context_rules: old.context_rules,
             },
             author,
         )

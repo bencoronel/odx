@@ -297,6 +297,7 @@ export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ...(plugin.resources?.length ? { resources: plugin.resources } : {}),
   ...(plugin.prompts?.length ? { prompts: plugin.prompts } : {}),
   ...(plugin.environment_facts?.length ? { environment_facts: plugin.environment_facts } : {}),
+  ...(plugin.context_rules?.length ? { context_rules: plugin.context_rules } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -325,7 +326,7 @@ const pluginKey = (plugin: Omit<PluginDraft, "id">) => plugin.html.trim() || JSO
 });
 
 export function parsePlugins(raw: unknown): BundlePlugin[] {
-  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context"];
+  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context", "context_rules"];
   const placements = ["page", "environment", "environment_tab", "widget", "approval", "status"];
   const cleanPlacements = (p: Record<string, unknown>) => strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"];
   return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || cleanPlacements(p).length === 0)).map((p) => ({
@@ -348,6 +349,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     ...(Array.isArray(p.resources) ? { resources: p.resources as BundlePlugin["resources"] } : {}),
     ...(Array.isArray(p.prompts) ? { prompts: p.prompts as BundlePlugin["prompts"] } : {}),
     ...(Array.isArray(p.environment_facts) ? { environment_facts: p.environment_facts as BundlePlugin["environment_facts"] } : {}),
+    ...(Array.isArray(p.context_rules) ? { context_rules: p.context_rules as BundlePlugin["context_rules"] } : {}),
   }));
 }
 

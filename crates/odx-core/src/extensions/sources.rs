@@ -1327,6 +1327,7 @@ mod tests {
             resources: Vec::new(),
             prompts: Vec::new(),
             environment_facts: Vec::new(),
+            context_rules: Vec::new(),
             enabled: true,
             code_updates: false,
             author: "user".into(),
