@@ -925,9 +925,9 @@ mod tests {
         let data = json!({ "version": 1, "activeId": "t2", "tabs": [
             { "id": "t1", "name": "", "defaultName": true, "envId": "A", "envName": "Prod", "session": { "entries": [
                 { "id": 1, "kind": "info", "text": "Odx Terminal" },
-                { "id": 2, "kind": "input", "prompt": "ben>", "text": "count res.partner", "command": true },
+                { "id": 2, "kind": "input", "prompt": "user>", "text": "count res.partner", "command": true },
                 { "id": 3, "kind": "text", "text": "42" },
-                { "id": 4, "kind": "input", "prompt": "ben>", "text": "read res.partner 9", "command": true, "agent": "Claude" },
+                { "id": 4, "kind": "input", "prompt": "user>", "text": "read res.partner 9", "command": true, "agent": "Claude" },
                 { "id": 5, "kind": "error", "text": "", "appError": { "code": "upstream.remote", "detail": "Record does not exist" } },
                 { "id": 6, "kind": "table", "expanded": false, "table": { "columns": ["id"], "rows": [[1]], "model": "res.partner" } },
             ] } },
@@ -961,23 +961,23 @@ mod tests {
     #[test]
     fn normalizes_custom_table_rows_from_arrays_and_objects() {
         let (cols, rows) = normalize_table_input(
-            Some(json!(["id_prestashop", "trabajo", "detalle"])),
-            json!([[872, 72070, "Duplicado"], [901, 72071]]),
+            Some(json!(["external_id", "batch", "detail"])),
+            json!([[872, 20, "Duplicate"], [901, 21]]),
         )
         .unwrap();
-        assert_eq!(cols, ["id_prestashop", "trabajo", "detalle"]);
-        assert_eq!(rows[0], vec![json!(872), json!(72070), json!("Duplicado")]);
-        assert_eq!(rows[1], vec![json!(901), json!(72071), Value::Null]);
+        assert_eq!(cols, ["external_id", "batch", "detail"]);
+        assert_eq!(rows[0], vec![json!(872), json!(20), json!("Duplicate")]);
+        assert_eq!(rows[1], vec![json!(901), json!(21), Value::Null]);
 
         let (cols2, rows2) = normalize_table_input(
             None,
             json!([
-                {"id_prestashop": 872, "trabajo": 72070, "detalle": "Choca con plantilla A"},
-                {"id_prestashop": 901, "trabajo": 72071}
+                {"external_id": 872, "batch": 20, "detail": "Already exists"},
+                {"external_id": 901, "batch": 21}
             ]),
         )
         .unwrap();
-        assert!(cols2.contains(&"id_prestashop".to_string()));
+        assert!(cols2.contains(&"external_id".to_string()));
         assert_eq!(rows2.len(), 2);
         assert!(normalize_table_input(None, json!([])).is_err());
     }
@@ -991,11 +991,11 @@ mod tests {
         assert_eq!(sanitize_csv_filename("report.csv").unwrap(), "report.csv");
         assert!(sanitize_csv_filename("../escape.csv").is_err());
         let csv = encode_csv(
-            &["id_prestashop".into(), "detalle".into()],
-            &[vec![json!(872), json!("=SUM(A1); duplicado")]],
+            &["external_id".into(), "detail".into()],
+            &[vec![json!(872), json!("=SUM(A1); duplicate")]],
             ';',
         );
         assert!(csv.starts_with('\u{FEFF}'));
-        assert!(csv.contains("id_prestashop;detalle\r\n872;\"'=SUM(A1); duplicado\""));
+        assert!(csv.contains("external_id;detail\r\n872;\"'=SUM(A1); duplicate\""));
     }
 }

@@ -704,7 +704,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 104,
-          "description": "Plain file name without path (e.g. errores-prestashop.csv). Saved to the user's Downloads folder without overwriting."
+          "description": "Plain file name without path (e.g. partners.csv). Saved to the user's Downloads folder without overwriting."
         },
         "columns": {
           "type": "array",

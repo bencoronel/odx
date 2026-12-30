@@ -122,7 +122,7 @@ it("lets users enter credentials per pending environment, save some now, and kee
 
   // Open Quick fill and apply one corporate email to all empty pending rows.
   fireEvent.click(screen.getByRole("button", { name: "Quick fill" }));
-  fireEvent.change(screen.getByLabelText("Your email for all empty rows…"), { target: { value: "ben@acme.es" } });
+  fireEvent.change(screen.getByLabelText("Your email for all empty rows…"), { target: { value: "user@acme.es" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply to empty" }));
 
   // Fill API key only for Beta Test and leave Gamma Pro for later.
@@ -134,7 +134,7 @@ it("lets users enter credentials per pending environment, save some now, and kee
     name: "Beta Test",
     url: "https://beta.example.com",
     database: "beta_db",
-    login: "ben@acme.es",
+    login: "user@acme.es",
     secret: "super-secret-key",
     protocol: "auto",
     context: {},
@@ -150,7 +150,7 @@ it("lets users enter credentials per pending environment, save some now, and kee
   expect(storedRaw).toContain("Gamma Pro");
   expect(storedRaw).not.toContain("Beta Test");
   expect(storedRaw).not.toContain("super-secret-key");
-  expect(storedRaw).not.toContain("ben@acme.es");
+  expect(storedRaw).not.toContain("user@acme.es");
 
   // Remounting later still shows Gamma Pro waiting to be configured.
   unmount();
@@ -229,7 +229,7 @@ it("deduplicates global rules, auto-relinks dashboards by url|database, and test
   expect(await screen.findByText("Beta Test")).toBeTruthy();
   const proxySelect = await screen.findByLabelText("Beta Test — Proxy");
   fireEvent.change(proxySelect, { target: { value: "profile:px-1" } });
-  fireEvent.change(screen.getByLabelText("Beta Test — Email or username"), { target: { value: "ben@acme.es" } });
+  fireEvent.change(screen.getByLabelText("Beta Test — Email or username"), { target: { value: "user@acme.es" } });
   fireEvent.change(screen.getByLabelText("Beta Test — API key or password"), { target: { value: "key-123" } });
   fireEvent.click(screen.getByRole("button", { name: "Test" }));
   expect(await screen.findByText(/Odoo 18\.0 · 42ms/)).toBeTruthy();
@@ -258,7 +258,7 @@ it("keeps pending relinks whose dashboard was not found when an environment is c
   // Only "Found" exists when Beta Test is configured.
   vi.mocked(ipc.dashboards).mockResolvedValue([{ ...dash("Found"), id: "d1", params: [], widgets: [widget], schedule: null, created_at: "", updated_at: "" } as never]);
   vi.mocked(ipc.saveDashboard).mockClear();
-  fireEvent.change(await screen.findByLabelText("Beta Test — Email or username"), { target: { value: "ben@acme.es" } });
+  fireEvent.change(await screen.findByLabelText("Beta Test — Email or username"), { target: { value: "user@acme.es" } });
   fireEvent.change(screen.getByLabelText("Beta Test — API key or password"), { target: { value: "key-123" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(ipc.saveDashboard).toHaveBeenCalledOnce());

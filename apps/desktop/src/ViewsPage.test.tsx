@@ -431,12 +431,12 @@ describe("ViewsPage (Dashboards)", () => {
           id: "people", title: "People", description: "", col_span: 12, environment_ids: ["env-1"], page: "team",
           action: { kind: "set_param", param: "who", field: "user_id", page: "person" },
           spec: {
-            kind: "table", model: "project.task", domain: [], fields: ["name", "user_id"], limit: 10,
+            kind: "table", model: "sale.order", domain: [], fields: ["name", "user_id"], limit: 10,
             columns: [{ name: "pct", label: "Done", expr: "50", format: "progress", tone: "'warn'" }],
           },
         },
         {
-          id: "tasks", title: "Tasks of person", description: "", col_span: 12, environment_ids: ["env-1"], page: "person",
+          id: "orders", title: "Orders of person", description: "", col_span: 12, environment_ids: ["env-1"], page: "person",
           spec: { kind: "text", template: "", datasets: [] },
         },
       ],
@@ -457,14 +457,14 @@ describe("ViewsPage (Dashboards)", () => {
     await waitFor(() => expect(screen.getByText("Planning")).toBeTruthy());
     fireEvent.click(screen.getByText("Planning"));
     await waitFor(() => expect(screen.getByText("T1")).toBeTruthy());
-    expect(screen.queryByTestId("widget-card-tasks")).toBeNull();
+    expect(screen.queryByTestId("widget-card-orders")).toBeNull();
     // The page on screen runs first; the other page's widgets run behind it.
     expect(mocks.runDashboardWidget.mock.calls[0]).toEqual(["dash-native", "people", {}]);
     expect(screen.getByText("50%")).toBeTruthy();
 
     fireEvent.click(screen.getByText("T1"));
     await waitFor(() => expect(screen.getByText("Status summary")).toBeTruthy());
-    expect(mocks.runDashboardWidget).toHaveBeenCalledWith("dash-native", "tasks", { who: 7 });
+    expect(mocks.runDashboardWidget).toHaveBeenCalledWith("dash-native", "orders", { who: 7 });
     expect(screen.getByRole("tab", { name: "Person" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByLabelText("Person").textContent).toContain("User A");
   });
@@ -480,7 +480,7 @@ describe("ViewsPage (Dashboards)", () => {
         {
           id: "w-a1", title: "Team", description: "", col_span: 12, environment_ids: ["env-1"], page: "p1",
           action: { kind: "set_param", param: "who", field: "user_id", page: "p2" },
-          spec: { kind: "table", model: "project.task", domain: [], fields: ["name", "user_id"], limit: 10 },
+          spec: { kind: "table", model: "sale.order", domain: [], fields: ["name", "user_id"], limit: 10 },
         },
         {
           id: "w-a2", title: "Detail A", description: "", col_span: 12, environment_ids: ["env-1"], page: "p2",
@@ -498,7 +498,7 @@ describe("ViewsPage (Dashboards)", () => {
         {
           id: "w-b1", title: "Team B", description: "", col_span: 12, environment_ids: ["env-1"],
           action: { kind: "set_param", param: "who", field: "user_id" },
-          spec: { kind: "table", model: "project.task", domain: [], fields: ["name", "user_id"], limit: 10 },
+          spec: { kind: "table", model: "sale.order", domain: [], fields: ["name", "user_id"], limit: 10 },
         },
       ],
     };

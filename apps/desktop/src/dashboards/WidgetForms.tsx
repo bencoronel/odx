@@ -957,7 +957,7 @@ export function ArtifactFields({ value: a, onChange, ...datasets }: DatasetProps
             <input
               className="mono text-xs"
               value={a.allowedModels}
-              placeholder="project.task, account.analytic.line"
+              placeholder="res.partner, sale.order"
               onChange={(e) => onChange({ allowedModels: e.target.value })}
             />
           </label>

@@ -133,8 +133,8 @@ it("hands a tool's answer to the runner and shows a status bar item", async () =
   function Status() { return <output data-testid="status">{usePluginStatuses().p1?.text ?? "none"}</output>; }
   render(<Status />);
   await expect(frame.onRequest!("status", { text: "x".repeat(61), tone: "ok" })).rejects.toThrow("60 characters");
-  await act(() => frame.onRequest!("status", { text: "Shopify ok", tone: "ok" }));
-  expect(screen.getByTestId("status").textContent).toBe("Shopify ok");
+  await act(() => frame.onRequest!("status", { text: "Sync ok", tone: "ok" }));
+  expect(screen.getByTestId("status").textContent).toBe("Sync ok");
   await act(() => frame.onRequest!("status", { text: null, tone: "neutral" }));
   expect(screen.getByTestId("status").textContent).toBe("none");
 });

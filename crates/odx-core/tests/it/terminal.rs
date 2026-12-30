@@ -30,9 +30,9 @@ async fn agents_see_terminals_of_their_environments_and_run_commands_through_the
     core.shell_sessions_save(
         &json!({ "version": 1, "activeId": "t1", "tabs": [
             { "id": "t1", "name": "", "defaultName": true, "envId": prod, "envName": "Prod", "session": { "entries": [
-                { "id": 1, "kind": "input", "prompt": "ben>", "text": "count res.partner", "command": true },
+                { "id": 1, "kind": "input", "prompt": "user>", "text": "count res.partner", "command": true },
                 { "id": 2, "kind": "text", "text": "5" },
-                { "id": 3, "kind": "input", "prompt": "ben>", "text": "count res.users", "command": true },
+                { "id": 3, "kind": "input", "prompt": "user>", "text": "count res.users", "command": true },
                 { "id": 4, "kind": "text", "text": "3" },
             ] } },
             { "id": "t2", "name": "", "defaultName": true, "envId": other, "envName": "Other", "session": { "entries": [] } },
