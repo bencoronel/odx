@@ -35,7 +35,9 @@ pub use clients::{
     AgentProcess, Capability, ClientIdentity, ClientScope, ClientView, ConnectionGuard,
     IssuedToken, McpConnectionInfo,
 };
-pub use config::{Environment, EnvironmentDraft, Protocol, Settings, Stage, WriteMode};
+pub use config::{
+    CredentialProvider, Environment, EnvironmentDraft, Protocol, Settings, Stage, WriteMode,
+};
 pub use dashboards::{
     ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
     ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardRevision,
@@ -46,8 +48,13 @@ pub use dashboards::{
 pub use environments::{EnvironmentView, HealthReport};
 pub use execution::{Core, SettingsView};
 pub use extensions::{
-    Plugin, PluginAction, PluginDraft, PluginFetch, PluginPermission, PluginPlacement, PluginTool,
-    Theme, ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft, decode_plugin_file,
+    BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, BrowserCapture,
+    BrowserFlowDriver, BrowserProfile, BrowserStepOutcome, BrowserStepRequest, CredentialApply,
+    CredentialFlow, CredentialFlowOutcome, CredentialStep, HttpCapture, Plugin, PluginAction,
+    PluginDraft, PluginFetch, PluginPermission, PluginPlacement, PluginTool, Theme, ThemeAnimation,
+    ThemeBackground, ThemeBase, ThemeDraft, browser_capture_url_allowed, capture_from_cookies,
+    capture_from_fragment, capture_from_query, decode_plugin_file, extract_expires_in_from_url,
+    url_matches_pattern,
 };
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};

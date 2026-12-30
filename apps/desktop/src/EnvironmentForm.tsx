@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { ipc, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type ProxiesView, type Stage } from "./ipc";
+import { ipc, type CredentialFlow, type CredentialProvider, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
 import { i18n } from "./i18n";
 import HeaderInput from "./HeaderInput";
 import TagEditor from "./TagEditor";
@@ -11,7 +11,40 @@ import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { Banner, Button, PanelHeader, cx, detail, detailHeader, field, panel, panelBody, tile } from "./ui";
 
 export type Protocol = EnvironmentDraft["protocol"];
-export type ConnectionValues = { name: string; url: string; database: string; login: string; secret: string; protocol: Protocol };
+export type ConnectionValues = { name: string; url: string; database: string; login: string; secret: string; protocol: Protocol; credential_provider?: CredentialProvider | null };
+
+export function encodeCredentialProvider(provider: CredentialProvider | null | undefined): string {
+  return provider ? `flow:${provider.plugin_id}:${provider.flow_id}` : "";
+}
+
+export function decodeCredentialProvider(value: string): CredentialProvider | null {
+  if (!value.startsWith("flow:")) return null;
+  const rest = value.slice(5);
+  const sep = rest.indexOf(":");
+  if (sep <= 0 || sep === rest.length - 1) return null;
+  return { plugin_id: rest.slice(0, sep), flow_id: rest.slice(sep + 1) };
+}
+
+export function credentialFlowOptions(plugins: Plugin[], envId?: string): { value: string; label: string }[] {
+  const flows: { value: string; label: string }[] = [
+    { value: "", label: i18n.t("environmentForm.authPassword") },
+  ];
+  for (const plugin of plugins) {
+    if (!plugin.enabled || !plugin.permissions.includes("credentials")) continue;
+    if (envId && plugin.environments?.length && !plugin.environments.includes(envId)) continue;
+    for (const flow of plugin.credential_flows ?? []) {
+      flows.push({ value: encodeCredentialProvider({ plugin_id: plugin.id, flow_id: flow.id }), label: `${plugin.name} · ${flow.label}` });
+    }
+  }
+  return flows;
+}
+
+export function resolveCredentialFlow(plugins: Plugin[], provider: CredentialProvider | null | undefined): { plugin: Plugin; flow: CredentialFlow } | null {
+  if (!provider) return null;
+  const plugin = plugins.find((p) => p.id === provider.plugin_id && p.enabled && p.permissions.includes("credentials"));
+  const flow = plugin?.credential_flows?.find((f) => f.id === provider.flow_id);
+  return plugin && flow ? { plugin, flow } : null;
+}
 
 /** Stable URL validation error, or null if valid. */
 export function urlError(url: string): ErrorState | null {
@@ -28,7 +61,7 @@ export function suggestedName(values: Pick<ConnectionValues, "url" | "database">
 }
 
 export function connectionComplete(values: ConnectionValues, secretRequired: boolean) {
-  return !!(values.name.trim() && values.url.trim() && values.database.trim() && values.login.trim() && (!secretRequired || values.secret));
+  return !!(values.name.trim() && values.url.trim() && values.database.trim() && values.login.trim() && (!secretRequired || values.credential_provider || values.secret));
 }
 
 const protocolLabelKeys = { auto: "environmentForm.protocols.auto", legacy_jsonrpc: "environmentForm.protocols.legacy_jsonrpc", xmlrpc: "environmentForm.protocols.xmlrpc", json2: "environmentForm.protocols.json2" } as const;
@@ -41,7 +74,7 @@ export function ProtocolSelect({ id, className, value, onChange }: { id?: string
   return <Select id={id} className={className} label={t("environmentForm.protocol")} value={value} options={protocolOptions.map((option) => ({ ...option, label: t(option.label) }))} onChange={onChange} />;
 }
 
-function ConnectionFields({ idPrefix, values, change, autoFocus, databases, loadingDatabases, loadDatabases, advancedOpen, setAdvancedOpen, advancedSummary, proxyControl, advancedExtra, children }: {
+function ConnectionFields({ idPrefix, values, change, autoFocus, databases, loadingDatabases, loadDatabases, advancedOpen, setAdvancedOpen, advancedSummary, proxyControl, advancedExtra, authOptions, children }: {
   idPrefix: string;
   values: ConnectionValues;
   change: (values: ConnectionValues) => void;
@@ -55,6 +88,7 @@ function ConnectionFields({ idPrefix, values, change, autoFocus, databases, load
   advancedSummary: string;
   proxyControl: ReactNode;
   advancedExtra?: ReactNode;
+  authOptions?: { value: string; label: string }[];
   /** Extra fields inside the Identity section (Project, Stage). */
   children?: ReactNode;
 }) {
@@ -64,6 +98,7 @@ function ConnectionFields({ idPrefix, values, change, autoFocus, databases, load
     <PanelHeader><h3>{title}</h3></PanelHeader>
     <div className={cx(panelBody, "grid grid-cols-2 gap-x-3.5 gap-y-3 max-sm:grid-cols-1 pt-3.5 pb-3.5")}>{body}</div>
   </section>;
+  const hasFlows = (authOptions?.length ?? 0) > 1;
   // Connection first: the name is proposed from it and used while left blank.
   return <>
     {section(t("environmentForm.connection"), <>
@@ -81,8 +116,17 @@ function ConnectionFields({ idPrefix, values, change, autoFocus, databases, load
           </Button>
         </span>
       </div>
+      {hasFlows && authOptions && <div className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.authentication")}</span>
+        <Select id={`${idPrefix}-auth`} label={t("environmentForm.authentication")} value={encodeCredentialProvider(values.credential_provider)} options={authOptions}
+          onChange={(next) => {
+            const provider = decodeCredentialProvider(next);
+            change({ ...values, credential_provider: provider, ...(provider ? { secret: "" } : {}) });
+          }} />
+      </div>}
       <label className={field}><span>{t("environmentForm.user")}</span><input id={`${idPrefix}-login`} required autoComplete="off" value={values.login} onChange={set("login")} /></label>
-      <label className={field}><span>{t("environmentForm.apiKey")}</span><input id={`${idPrefix}-secret`} type="password" required autoComplete="new-password" value={values.secret} onChange={set("secret")} /></label>
+      {values.credential_provider
+        ? <div className={field}><span>{t("environmentForm.credential")}</span><span className="text-xs text-fg-3 py-1.5">{t("environmentForm.signInAfterCreate")}</span></div>
+        : <label className={field}><span>{t("environmentForm.apiKey")}</span><input id={`${idPrefix}-secret`} type="password" required autoComplete="new-password" value={values.secret} onChange={set("secret")} /></label>}
     </>)}
     {section(t("environmentForm.identityTitle"), <>
       <label className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environmentForm.name")}</span><input id={`${idPrefix}-name`} maxLength={200} value={values.name} placeholder={suggestedName(values) || t("environmentForm.namePlaceholder")} onChange={set("name")} /></label>
@@ -135,17 +179,18 @@ export function proxyOptions(list: ProxiesView) {
 export type EnvironmentOrganization = { project: string | null; stage: Stage | null };
 export type FormDraft = { values: ConnectionValues; tags: string[]; proxy?: string; project?: string; stage?: Stage | null };
 
-export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, projectSuggestions = [], draftRef }: {
+export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, projectSuggestions = [], credentialPlugins = [], draftRef }: {
   busy: boolean;
   save: (draft: EnvironmentDraft, tags: string[], proxy: EnvironmentProxyInput, org?: EnvironmentOrganization) => Promise<void>;
   cancel: () => void;
   tagSuggestions: string[];
   projectSuggestions?: string[];
+  credentialPlugins?: Plugin[];
   /** Keeps what was typed while the form is unmounted, e.g. when switching pages. */
   draftRef?: { current: FormDraft | null };
 }) {
   const { t } = useTranslation();
-  const [values, setValues] = useState<ConnectionValues>(() => draftRef?.current?.values ?? { name: "", url: "", secret: "", protocol: "auto", ...loadEnvironmentDefaults() });
+  const [values, setValues] = useState<ConnectionValues>(() => draftRef?.current?.values ?? { name: "", url: "", secret: "", protocol: "auto", credential_provider: null, ...loadEnvironmentDefaults() });
   const [tags, setTags] = useState<string[]>(() => draftRef?.current?.tags ?? []);
   const [proxy, setProxy] = useState(() => draftRef?.current?.proxy ?? "inherit");
   const [project, setProject] = useState(() => draftRef?.current?.project ?? "");
@@ -161,7 +206,17 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const latestUrl = useRef("");
   latestUrl.current = values.url.trim();
-  const draft = (): EnvironmentDraft => ({ name: values.name.trim() || suggestedName(values), url: values.url.trim(), database: values.database.trim(), login: values.login.trim(), secret: values.secret, protocol: values.protocol, context: {} });
+  const draft = (): EnvironmentDraft => ({
+    name: values.name.trim() || suggestedName(values),
+    url: values.url.trim(),
+    database: values.database.trim(),
+    login: values.login.trim(),
+    secret: values.credential_provider ? "" : values.secret,
+    protocol: values.protocol,
+    context: {},
+    ...(values.credential_provider ? { credential_provider: values.credential_provider } : {}),
+  });
+  const authOptions = credentialFlowOptions(credentialPlugins);
   const change = (next: ConnectionValues) => {
     setValues(next);
     setTest(null);
@@ -181,7 +236,8 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
       if (latestUrl.current === url) setLoadingDatabases(false);
     });
   }
-  const canTest = !!(values.url.trim() && values.database.trim() && values.login.trim() && values.secret);
+  const canCreate = !!(values.url.trim() && values.database.trim() && values.login.trim() && (values.credential_provider || values.secret));
+  const canTest = !!(values.url.trim() && values.database.trim() && values.login.trim() && !values.credential_provider && values.secret);
   // What a test result is about: one that ends after an edit describes values no longer in the form and is dropped.
   const tested = JSON.stringify([{ ...draft(), name: "" }, proxyChoice(proxy)]);
   const latestTested = useRef(tested);
@@ -226,7 +282,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
     </header>
     <fieldset disabled={busy} className="grid gap-3 min-w-0 m-0 p-0 border-0">
       <ConnectionFields idPrefix="environment" values={values} change={change} autoFocus databases={databases} loadingDatabases={loadingDatabases} loadDatabases={loadDatabases}
-        advancedOpen={advancedOpen} setAdvancedOpen={setAdvancedOpen} advancedSummary={advancedSummary}
+        advancedOpen={advancedOpen} setAdvancedOpen={setAdvancedOpen} advancedSummary={advancedSummary} authOptions={authOptions}
         proxyControl={<div className={field}><span id="environment-proxy-label">{t("proxy.title")}</span>
           {proxies ? <Select label={t("environments.environmentProxy")} value={proxy} options={proxyList} onChange={(next) => { setProxy(next); setTest(null); }} /> : <span>…</span>}</div>}
         advancedExtra={<div className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environments.tags")}</span><TagEditor tags={tags} suggestions={tagSuggestions} disabled={busy} onChange={setTags} /></div>}>
@@ -243,7 +299,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
       <Button disabled={busy || testing || !canTest} onClick={() => void testConnection()} data-tip={canTest ? undefined : t("environmentForm.testNeeds")}>{testing ? <Icon name="refresh" className="animate-spin" /> : <Icon name="plug" />}{t("environmentForm.testConnection")}</Button>
       <span className="grow" />
       <Button disabled={busy} onClick={cancel}>{t("common.cancel")}</Button>
-      <Button type="submit" variant="primary" disabled={busy || !canTest} data-tip={canTest ? undefined : t("environmentForm.createNeeds")}>{busy ? t("common.saving") : t("environmentForm.createAction")}</Button>
+      <Button type="submit" variant="primary" disabled={busy || !canCreate} data-tip={canCreate ? undefined : t("environmentForm.createNeeds")}>{busy ? t("common.saving") : t("environmentForm.createAction")}</Button>
     </footer>
   </form>;
 }

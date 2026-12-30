@@ -37,6 +37,7 @@ async fn fixture_with_sim(
             protocol,
             context: json!({"lang": "es_ES"}),
             secret: secret.into(),
+            credential_provider: None,
         })
         .await
         .unwrap()
@@ -235,6 +236,7 @@ async fn every_protocol_and_detection_send_default_or_configured_user_agent() {
             secret: "fixture-secret".into(),
             protocol,
             context: json!({}),
+            credential_provider: None,
         };
         let env = core.save_environment(draft.clone()).await.unwrap();
         assert_eq!(
@@ -471,6 +473,7 @@ async fn concurrent_automatic_checks_share_detection_and_stop_after_lock() {
                 protocol: Protocol::Auto,
                 context: json!({}),
                 secret: "".into(),
+                credential_provider: None,
             },
         )
         .await
@@ -953,6 +956,7 @@ async fn changing_secret_or_protocol_drops_the_cached_identity() {
         protocol,
         context: json!({"lang": "es_ES"}),
         secret: secret.into(),
+        credential_provider: None,
     };
     assert_eq!(calls(&f.run("whoami", json!({})).await.unwrap()), 2);
     // Switching XML-RPC→JSON-2 resolves identity through context_get without login.
@@ -995,6 +999,7 @@ async fn untrusted_tls_certificates_are_rejected_before_sending() {
                 protocol,
                 context: json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

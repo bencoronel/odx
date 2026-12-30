@@ -242,7 +242,7 @@ impl Core {
         let data = envs
             .iter()
             .map(|e| {
-                json!({
+                let mut row = json!({
                     "name": e.name,
                     "project": e.project,
                     "stage": e.stage,
@@ -250,7 +250,11 @@ impl Core {
                     "write_mode": e.effective_write_mode(now),
                     "context": e.context,
                     "tags": e.tags,
-                })
+                });
+                if e.needs_sign_in {
+                    row["needs_sign_in"] = json!(true);
+                }
+                row
             })
             .collect();
         Ok(ToolOutput {

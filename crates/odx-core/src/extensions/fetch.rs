@@ -239,7 +239,10 @@ pub(super) fn public_ip(ip: std::net::IpAddr) -> bool {
 }
 
 /// Resolves plugin hosts and keeps only public addresses, so a name cannot point a fetch inward.
-struct PublicResolver;
+pub(super) struct PublicResolver;
+pub(super) fn public_resolver() -> std::sync::Arc<PublicResolver> {
+    std::sync::Arc::new(PublicResolver)
+}
 impl reqwest::dns::Resolve for PublicResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();

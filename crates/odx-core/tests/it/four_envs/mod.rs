@@ -63,6 +63,7 @@ pub async fn fixture_with(protocol: Protocol) -> Fixture {
                 protocol,
                 context: json!({"lang": "es_ES"}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

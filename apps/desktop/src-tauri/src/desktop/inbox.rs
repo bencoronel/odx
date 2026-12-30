@@ -244,6 +244,10 @@ pub fn serve_agents(
                     let _ = app.emit("extensions-changed", ());
                     continue;
                 }
+                odx_core::DesktopRequest::EnvironmentsChanged => {
+                    let _ = app.emit("environments-changed", ());
+                    continue;
+                }
                 odx_core::DesktopRequest::ApplyTheme { id } => {
                     let _ = app.emit("theme-apply", id);
                     continue;

@@ -12,16 +12,17 @@ const FRESH_MS = 60_000;
 const statusKeys = { ok: "health.connected", unreachable: "health.offline", auth_failed: "health.credentialRejected" } as const;
 const networkKeys = { timeout: "health.network.timeoutLabel", dns: "health.network.dnsLabel", tls: "health.network.tlsLabel", refused: "health.network.refusedLabel", unreachable: "health.network.unreachableLabel", reset: "health.network.resetLabel", network: "health.network.networkLabel" } as const;
 const networkHelpKeys = { timeout: "health.network.timeout", dns: "health.network.dns", tls: "health.network.tls", refused: "health.network.refused", unreachable: "health.network.unreachable", reset: "health.network.reset", network: "health.network.network" } as const;
-type HealthKey = typeof statusKeys[keyof typeof statusKeys] | "health.checking" | "health.notChecked" | "health.httpStatus" | typeof networkKeys[keyof typeof networkKeys] | typeof networkHelpKeys[keyof typeof networkHelpKeys] | "health.offline";
+type HealthKey = typeof statusKeys[keyof typeof statusKeys] | "health.checking" | "health.notChecked" | "health.needsSignIn" | "health.httpStatus" | typeof networkKeys[keyof typeof networkKeys] | typeof networkHelpKeys[keyof typeof networkHelpKeys] | "health.offline";
 
 /** Share health results between list and detail by environment and connection. */
 const cache = new Map<string, Entry>();
 const listeners = new Set<() => void>();
-const keyOf = (env: Environment) => `${env.id}|${env.url}|${env.database}|${env.login}|${env.protocol}`;
+const keyOf = (env: Environment) => `${env.id}|${env.url}|${env.database}|${env.login}|${env.protocol}|${env.needs_sign_in ? "1" : "0"}|${env.credential_expires_at ?? ""}`;
 const notify = () => listeners.forEach((l) => l());
 
 /** The last check failed: Odoo unreachable, credential rejected or the check itself errored. Unchecked is not a problem. */
 export function hasConnectionProblem(env: Environment): boolean {
+  if (env.needs_sign_in) return true;
   const entry = cache.get(keyOf(env));
   return !!entry && !entry.checking && (entry.report ? entry.report.status !== "ok" : !!entry.error);
 }
@@ -69,7 +70,7 @@ export function useHealth(env: Environment, auto: boolean) {
     return () => { listeners.delete(update); };
   }, [key]);
   useEffect(() => {
-    if (!auto) return;
+    if (!auto || env.needs_sign_in) return;
     const cached = cache.get(key);
     if (!cached || (!cached.checking && Date.now() - cached.at > FRESH_MS)) void checkHealth(env);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,14 +122,24 @@ export function HealthDot({ env }: { env: Environment }) {
     return () => observer.disconnect();
   }, [seen]);
   const entry = useHealth(env, seen);
-  const { tone, title, label, detail } = describe(entry, t);
+  const described = describe(entry, t);
+  const tone = env.needs_sign_in ? "warn" : described.tone;
+  const title = env.needs_sign_in ? t("health.needsSignIn") : described.title;
+  const label = env.needs_sign_in ? t("health.needsSignIn") : described.label;
+  const detail = env.needs_sign_in ? "" : described.detail;
   return <span ref={ref} className={`size-[7px] ml-auto flex-none rounded-full tone-${tone} ${tone === "neutral" ? "bg-line-strong" : "bg-tone"}${entry?.checking ? " pulse animate-pulse" : ""}`} data-tip={[title, [label !== title ? label : "", detail].filter(Boolean).join(" · "), errorText(entry)].filter(Boolean).join("\n")} aria-label={t("health.connectionLabel", { title, label })} />;
 }
 
 export function HealthChip({ env }: { env: Environment }) {
   const { t } = useTranslation();
   const entry = useHealth(env, true);
-  const { report, tone, title, label, detail, help } = describe(entry, t);
+  const described = describe(entry, t);
+  const report = described.report;
+  const tone = env.needs_sign_in ? "warn" : described.tone;
+  const title = env.needs_sign_in ? t("health.needsSignIn") : described.title;
+  const label = env.needs_sign_in ? t("health.needsSignIn") : described.label;
+  const detail = env.needs_sign_in ? "" : described.detail;
+  const help = env.needs_sign_in ? "" : described.help;
   const checking = !!entry?.checking;
   const error = errorText(entry);
   const when = entry?.at ? formatDateTime(new Date(entry.at), { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";

@@ -25,6 +25,7 @@ async fn fixture(context: Value) -> Fixture {
             protocol: Protocol::LegacyJsonrpc,
             context,
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap();
@@ -628,6 +629,7 @@ async fn changing_only_the_protocol_revokes_unsent_approvals() {
             protocol: Protocol::Xmlrpc,
             context: json!({}),
             secret: String::new(),
+            credential_provider: None,
         },
     )
     .await

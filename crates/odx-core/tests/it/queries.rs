@@ -610,6 +610,7 @@ async fn two_simulated_environments_are_isolated_and_locked_core_sends_nothing()
             protocol: Protocol::LegacyJsonrpc,
             context: json!({"lang":lang}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap();
@@ -662,6 +663,7 @@ async fn two_simulated_environments_are_isolated_and_locked_core_sends_nothing()
             protocol: Protocol::LegacyJsonrpc,
             context: json!({"lang":"es_ES","company_id":1}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         },
     )
     .await
@@ -708,6 +710,7 @@ async fn deleting_environment_revokes_access_without_upstream_calls() {
             protocol: Protocol::LegacyJsonrpc,
             context: json!({}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .is_err()

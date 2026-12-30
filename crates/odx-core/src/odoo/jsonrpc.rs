@@ -29,8 +29,8 @@ struct RpcRequest<'a, A> {
     id: u32,
 }
 
-/// Cache uid by environment, revision and protocol. Share concurrent logins; leave failures uncached for the next attempt.
-type AuthCache = HashMap<(String, u64, Protocol), Arc<OnceCell<i64>>>;
+/// Cache uid by environment, config revision, credential revision and protocol. Share concurrent logins; leave failures uncached for the next attempt.
+type AuthCache = HashMap<(String, u64, u64, Protocol), Arc<OnceCell<i64>>>;
 type ProtocolCache = HashMap<(String, u64), Arc<OnceCell<Protocol>>>;
 
 /// One pooled HTTP client per effective proxy; `None` is direct. A Digest proxy's client goes through its own relay.
@@ -373,9 +373,17 @@ impl OdooClient {
     ) -> Result<(i64, Option<usize>)> {
         let cell = {
             let mut cache = self.auth.lock().await;
-            let key = (env.id.clone(), env.revision, env.protocol);
+            let key = (
+                env.id.clone(),
+                env.revision,
+                env.credential_revision,
+                env.protocol,
+            );
             if !cache.contains_key(&key) {
-                cache.retain(|(id, revision, _), _| id != &env.id || *revision == env.revision);
+                cache.retain(|(id, revision, cred_rev, _), _| {
+                    id != &env.id
+                        || (*revision == env.revision && *cred_rev == env.credential_revision)
+                });
             }
             cache.entry(key).or_default().clone()
         };
@@ -547,11 +555,15 @@ impl OdooClient {
         Ok(*detected)
     }
 
-    pub async fn invalidate_environment(&self, id: &str) {
+    pub async fn invalidate_auth(&self, id: &str) {
         self.auth
             .lock()
             .await
-            .retain(|(env_id, _, _), _| env_id != id);
+            .retain(|(env_id, _, _, _), _| env_id != id);
+    }
+
+    pub async fn invalidate_environment(&self, id: &str) {
+        self.invalidate_auth(id).await;
         self.detected
             .lock()
             .await
@@ -639,7 +651,7 @@ pub(crate) fn sent_error(error: OdxError) -> OdxError {
         | OdxError::Validation { .. }
         | OdxError::Json(_) => error,
         // JSON-2 rejects invalid keys with HTTP 401 before execution.
-        OdxError::AuthenticationRejected => error,
+        OdxError::AuthenticationRejected | OdxError::SignInRequired => error,
         // Proxy connection failure or HTTP 407 means the request never reached Odoo; so do
         // failures that happen before a connection exists.
         OdxError::Network {

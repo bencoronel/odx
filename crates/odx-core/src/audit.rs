@@ -443,6 +443,10 @@ fn sensitive_key(key: &str) -> bool {
         "cookie",
         "private_key",
         "session_id",
+        "credential",
+        "bearer",
+        "passphrase",
+        "auth_code",
     ]
     .iter()
     .any(|part| key.contains(part))

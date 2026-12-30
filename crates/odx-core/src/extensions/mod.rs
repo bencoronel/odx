@@ -24,9 +24,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use uuid::Uuid;
 
 mod bridge;
+mod credentials;
 mod fetch;
 mod validate;
 
+pub use credentials::*;
 pub(crate) use validate::clean_css;
 use validate::*;
 
@@ -273,6 +275,10 @@ pub enum PluginPermission {
     /// the secrets the user stored for the plugin; the page does not get them (responses are masked).
     #[serde(rename = "net")]
     Net,
+    /// Declare credential flows (`credential_flows`) that Odx runs to sign into environments in its scope.
+    /// The plugin page never sees the captured credential.
+    #[serde(rename = "credentials")]
+    Credentials,
 }
 
 /// Where a plugin shows up.
@@ -401,6 +407,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub environments: Vec<String>,
+    /// Declarative credential flows offered by this plugin when it holds the `credentials` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<CredentialFlow>>", optional))]
+    pub credential_flows: Vec<CredentialFlow>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -446,6 +456,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub environments: Vec<String>,
+    /// Declarative credential flows offered when the plugin declares the `credentials` permission.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<CredentialFlow>>", optional))]
+    pub credential_flows: Vec<CredentialFlow>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -659,6 +673,7 @@ impl Core {
                 && p.hosts == draft.hosts
                 && p.tools == draft.tools
                 && p.environments == environments
+                && p.credential_flows == draft.credential_flows
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -686,6 +701,7 @@ impl Core {
             hosts: draft.hosts,
             tools: draft.tools,
             environments,
+            credential_flows: draft.credential_flows,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -705,7 +721,9 @@ impl Core {
         if !delete(s.vault()?, PLUGIN, id)? {
             return Err(invalid(format!("plugin {id} not found")));
         }
+        drop(s);
         self.forget_plugin_logs(id);
+        let _ = self.clear_credential_profile(id, None);
         Ok(())
     }
 
@@ -772,6 +790,7 @@ impl Core {
                 hosts: old.hosts,
                 tools: old.tools,
                 environments: old.environments,
+                credential_flows: old.credential_flows,
             },
             author,
         )

@@ -234,7 +234,7 @@ it("confirms an unlink approval and closes the dialog at once", async () => {
 
 
 it("asks before approving a write on a production environment", async () => {
-  vi.mocked(ipc.environments).mockResolvedValue([{ id: "e", name: "A", url: "https://a.test", database: "a", login: "u", protocol: "auto", context: {}, write_mode: "approval", write_until: null, has_secret: true, tags: [], stage: "pro" }]);
+  vi.mocked(ipc.environments).mockResolvedValue([{ id: "e", name: "A", url: "https://a.test", database: "a", login: "u", protocol: "auto", context: {}, write_mode: "approval", write_until: null, has_secret: true, needs_sign_in: false, tags: [], stage: "pro" }]);
   vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import EnvironmentForm from "./EnvironmentForm";
 import EnvironmentsPage from "./EnvironmentsPage";
-import { ipc, type Health } from "./ipc";
+import { ipc, type Health, type Plugin } from "./ipc";
 import { i18n } from "./i18n";
 import { envFixture } from "./test/fixtures";
 vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ databases: vi.fn().mockResolvedValue(["prod", "staging"]), checkDraft: vi.fn() }));
@@ -163,4 +163,68 @@ it("creates and tests the environment through the proxy chosen in the form", asy
   await vi.waitFor(() => expect(ipc.checkDraft).toHaveBeenLastCalledWith(expect.objectContaining({ url: "https://odoo.example.test" }), { mode: "profile", id: "vpn" }));
   fireEvent.click(screen.getByRole("button", { name: "Create environment" }));
   await vi.waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ name: "Dev" }), [], { mode: "profile", id: "vpn" }));
+});
+
+const credPlugin: Plugin = {
+  id: "auth-plugin",
+  name: "Example Provider",
+  description: "Sign-in",
+  icon: "key",
+  html: "<p>Sign-in</p>",
+  permissions: ["credentials"],
+  models: [],
+  placements: ["page"],
+  actions: [],
+  hosts: ["login.example.test"],
+  credential_flows: [{
+    id: "sign-in",
+    label: "Sign-in",
+    steps: [{ kind: "browser", url: "https://login.example.test/auth", match_url: "https://{env.host}/cb*", capture: { from: "query", name: "token" }, cancel_navigation: false }],
+    apply: { target: "secret" },
+    browser_profile: "ephemeral",
+  }],
+  enabled: true,
+  code_updates: false,
+  author: "user",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+
+it("creates an environment linked to a plugin credential flow without a password", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<EnvironmentForm busy={false} tagSuggestions={[]} credentialPlugins={[credPlugin]} save={save} cancel={vi.fn()} />);
+  for (const [label, value] of [[/^Name/, "Linked Env"], [/^Odoo URL/, "https://odoo.example.test"], [/^Database/, "db"], [/^User/, "alice@example.test"]] as const) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  const auth = screen.getByRole("combobox", { name: "Authentication" });
+  fireEvent.click(auth);
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Example Provider · Sign-in" }));
+  expect(screen.queryByLabelText(/^API key or password/)).toBeNull();
+  const create = screen.getByRole("button", { name: "Create environment" }) as HTMLButtonElement;
+  expect(create.disabled).toBe(false);
+  fireEvent.click(create);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({
+    name: "Linked Env",
+    secret: "",
+    credential_provider: { plugin_id: "auth-plugin", flow_id: "sign-in" },
+  });
+});
+
+it("shows the needs-sign-in banner and invokes signInEnvironment for linked environments", async () => {
+  localStorage.setItem("odx.collapsed.connection", "0");
+  const env = envFixture({
+    id: "linked-1",
+    name: "Linked",
+    has_secret: false,
+    needs_sign_in: true,
+    credential_provider: { plugin_id: "auth-plugin", flow_id: "sign-in" },
+  });
+  vi.mocked(ipc.signInEnvironment).mockResolvedValueOnce({ environment: { ...env, has_secret: true, needs_sign_in: false } });
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  render(<EnvironmentsPage refresh={refresh} envs={[env]} credentialPlugins={[credPlugin]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} />);
+  expect(screen.getByText(/needs sign-in/i)).toBeTruthy();
+  const buttons = screen.getAllByRole("button", { name: "Sign in again" });
+  fireEvent.click(buttons[0]);
+  await vi.waitFor(() => expect(ipc.signInEnvironment).toHaveBeenCalledWith("linked-1"));
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
 });

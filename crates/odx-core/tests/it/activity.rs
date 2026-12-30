@@ -275,6 +275,7 @@ async fn environment_filter_and_text_search_return_only_matching_rows() {
                 protocol: Protocol::LegacyJsonrpc,
                 context: json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

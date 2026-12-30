@@ -56,6 +56,17 @@ pub enum Stage {
     Pro,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct CredentialProvider {
+    pub plugin_id: String,
+    pub flow_id: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Environment {
     #[serde(default)]
@@ -81,6 +92,15 @@ pub struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
     pub revision: u64,
+    /// Separate from `revision` so credential renewal invalidates cached Odoo logins without revoking pending approvals.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub credential_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_provider: Option<CredentialProvider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_sign_in: bool,
     pub(crate) secret: crate::security::Secret,
     #[serde(default)]
     pub(crate) proxy: crate::proxy::EnvironmentProxy,
@@ -99,6 +119,10 @@ impl std::fmt::Debug for Environment {
             .field("write_until", &self.write_until)
             .field("tags", &self.tags)
             .field("revision", &self.revision)
+            .field("credential_revision", &self.credential_revision)
+            .field("credential_provider", &self.credential_provider)
+            .field("credential_expires_at", &self.credential_expires_at)
+            .field("needs_sign_in", &self.needs_sign_in)
             .field("secret", &"[redacted]")
             .field("proxy", &self.proxy)
             .finish()
@@ -132,7 +156,11 @@ pub struct EnvironmentDraft {
     #[serde(default = "empty_object")]
     #[cfg_attr(test, ts(type = "Record<string, unknown>"))]
     pub context: Value,
+    #[serde(default)]
     pub secret: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub credential_provider: Option<CredentialProvider>,
 }
 impl std::fmt::Debug for EnvironmentDraft {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -143,6 +171,7 @@ impl std::fmt::Debug for EnvironmentDraft {
             .field("login", &self.login)
             .field("protocol", &self.protocol)
             .field("context", &self.context)
+            .field("credential_provider", &self.credential_provider)
             .field("secret", &"[redacted]")
             .finish()
     }
@@ -152,16 +181,29 @@ fn empty_object() -> Value {
     Value::Object(Default::default())
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 impl EnvironmentDraft {
     pub fn validate(&self) -> Result<()> {
+        let missing_secret = self.credential_provider.is_none() && self.secret.is_empty();
         if self.name.trim().is_empty()
             || self.database.trim().is_empty()
             || self.login.trim().is_empty()
-            || self.secret.is_empty()
+            || missing_secret
         {
             return Err(OdxError::validation(
                 "validation.environment.required_fields",
                 "name, database, login and secret are required",
+            ));
+        }
+        if let Some(provider) = &self.credential_provider
+            && (provider.plugin_id.trim().is_empty() || provider.flow_id.trim().is_empty())
+        {
+            return Err(OdxError::validation(
+                "validation.environment.credential_provider_invalid",
+                "credential provider plugin_id and flow_id are required",
             ));
         }
         if self.context.is_null() || !self.context.is_object() {
@@ -183,6 +225,14 @@ impl EnvironmentDraft {
         self.validate()?;
         let plain = zeroize::Zeroizing::new(std::mem::take(&mut self.secret));
         let secret = crate::security::Secret::new(&plain)?;
+        let credential_provider = self
+            .credential_provider
+            .as_ref()
+            .map(|p| CredentialProvider {
+                plugin_id: p.plugin_id.trim().to_owned(),
+                flow_id: p.flow_id.trim().to_owned(),
+            });
+        let needs_sign_in = credential_provider.is_some() && secret.is_empty();
         Ok(Environment {
             disabled_context: Default::default(),
             headers: Vec::new(),
@@ -200,6 +250,10 @@ impl EnvironmentDraft {
             project: None,
             stage: None,
             revision: 1,
+            credential_revision: 1,
+            credential_provider,
+            credential_expires_at: None,
+            needs_sign_in,
             secret,
             proxy: Default::default(),
         })
@@ -561,6 +615,10 @@ impl Default for Environment {
             project: None,
             stage: None,
             revision: 0,
+            credential_revision: 0,
+            credential_provider: None,
+            credential_expires_at: None,
+            needs_sign_in: false,
             secret: Default::default(),
             proxy: Default::default(),
         }
@@ -743,6 +801,7 @@ mod tests {
             protocol: Protocol::LegacyJsonrpc,
             context: empty_object(),
             secret: "fixture-key".into(),
+            credential_provider: None,
         }
     }
     #[test]

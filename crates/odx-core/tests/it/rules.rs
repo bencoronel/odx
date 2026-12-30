@@ -438,6 +438,7 @@ async fn fixture(mode: WriteMode) -> Fixture {
             protocol: Protocol::LegacyJsonrpc,
             context: json!({"lang":"es_ES"}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap()
@@ -1069,6 +1070,7 @@ async fn changing_the_connection_target_requires_a_key_and_drops_its_rules_but_a
         protocol: Protocol::LegacyJsonrpc,
         context: json!({}),
         secret: secret.into(),
+        credential_provider: None,
     };
     f.core
         .update_environment(&f.env, draft("base-a", "fixture-secret"))

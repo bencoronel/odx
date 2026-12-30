@@ -587,6 +587,11 @@ fn from_error(error: OdxError) -> ToolError {
             "Odoo rejected the environment credential",
             outcome,
         ),
+        OdxError::SignInRequired => ToolError::new(
+            ErrorCode::UpstreamAuth,
+            "Odoo rejected the environment credential; the user must sign in again in Odx",
+            outcome,
+        ),
         OdxError::Network {
             kind: "timeout",
             message,

@@ -141,9 +141,12 @@ pub struct Core {
     pub(crate) field_cache: crate::tools::nested::FieldCache,
     pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
     pub(crate) plugin_logs: crate::extensions::PluginLogs,
+    /// Broadcasts vault session changes (e.g. lock) so active credential browser flows cancel immediately.
+    pub(crate) session_watch: tokio::sync::watch::Sender<u64>,
 }
 impl Core {
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>> {
+        let (session_watch, _) = tokio::sync::watch::channel(0);
         Ok(Arc::new(Self {
             path: path.as_ref().to_owned(),
             notices: tokio::sync::broadcast::channel(32).0,
@@ -164,6 +167,7 @@ impl Core {
             field_cache: Default::default(),
             dashboard_rpc_cache: Default::default(),
             plugin_logs: Default::default(),
+            session_watch,
         }))
     }
     /// Managed `download`/`to_file` directory beside the vault.
@@ -212,6 +216,8 @@ impl Core {
         let mut s = self.inner.lock().await;
         superseded(&s, session)?;
         let settings = s.install(vault);
+        // send_replace: send() drops the value while no flow is subscribed.
+        self.session_watch.send_replace(s.session);
         self.apply_settings(settings, s.audit.as_deref());
         Ok(())
     }
@@ -227,7 +233,10 @@ impl Core {
         }
         // Supersede an unlock still running its KDF on the old files.
         s.session = s.session.wrapping_add(1);
+        // send_replace: send() drops the value while no flow is subscribed.
+        self.session_watch.send_replace(s.session);
         let path = self.path.clone();
+        self.clear_all_credential_profiles();
         tokio::task::spawn_blocking(move || Vault::reset(&path))
             .await
             .map_err(|_| OdxError::Persistence)?
@@ -247,6 +256,8 @@ impl Core {
         let mut s = self.inner.lock().await;
         superseded(&s, session)?;
         let settings = s.install(vault);
+        // send_replace: send() drops the value while no flow is subscribed.
+        self.session_watch.send_replace(s.session);
         self.apply_settings(settings, s.audit.as_deref());
         // Vault::unlock pruned with the 30-day ceiling; apply the user's own retention too.
         if let Some(audit) = s.audit.clone() {
@@ -315,6 +326,8 @@ impl Core {
         s.audit = None;
         s.vault = None;
         s.session = s.session.wrapping_add(1);
+        // send_replace: send() drops the value while no flow is subscribed.
+        self.session_watch.send_replace(s.session);
         drop(s);
         self.record(ended).await;
     }
@@ -422,6 +435,13 @@ impl Core {
         {
             return not_sent(audit, error).await;
         }
+        if env.credential_provider.is_some() && env.needs_sign_in {
+            let error = OdxError::SignInRequired;
+            audit.finish_odx_error(env, &error);
+            self.log_outcome_as(audit, actor, &env.id, operation, AuditOutcome::Failed)
+                .await?;
+            return Err(error);
+        }
         let login_started = Instant::now();
         let login = self.odoo.authenticate_measured(env).await;
         up.odoo += login_started.elapsed();
@@ -435,6 +455,7 @@ impl Core {
                 uid
             }
             Err(error) => {
+                let error = self.handle_auth_rejection(&env.id, error).await;
                 audit.finish_odx_error(env, &error);
                 self.log_outcome_as(audit, actor, &env.id, operation, AuditOutcome::Failed)
                     .await?;
@@ -463,6 +484,10 @@ impl Core {
             )
             .await;
         up.odoo += sent.elapsed();
+        let result = match result {
+            Ok(ok) => Ok(ok),
+            Err(error) => Err(self.handle_auth_rejection(&env.id, error).await),
+        };
         if call.write {
             // Every Odoo write (approved, free or Terminal) passes here: cached dashboard reads may be stale.
             self.dashboard_rpc_cache.clear();
@@ -556,6 +581,7 @@ mod mode_tests {
                 protocol: Protocol::LegacyJsonrpc,
                 context: json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();
@@ -682,6 +708,7 @@ mod approval_end_tests {
                 protocol: Protocol::LegacyJsonrpc,
                 context: json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap()
@@ -997,6 +1024,7 @@ mod reset_tests {
                 protocol: crate::Protocol::Auto,
                 context: serde_json::json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

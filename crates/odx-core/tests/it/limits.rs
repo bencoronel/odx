@@ -131,6 +131,7 @@ async fn fixture_at(count: usize, url: Option<String>) -> Fixture {
                 protocol: Protocol::LegacyJsonrpc,
                 context: json!({}),
                 secret: "fixture-secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

@@ -97,8 +97,8 @@ function pluginFromFile(data: unknown): PluginDraft | null {
   return { ...draft, id: null };
 }
 
-const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe" } as const;
-const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net" } as const;
+const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key" } as const;
+const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials" } as const;
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
 
@@ -118,6 +118,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     </li>)}
     {plugin.models.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.models")}:</span>{plugin.models.map((model) => <code key={model} className={metaPill}>{model}</code>)}</li>}
     {plugin.hosts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.hosts")}:</span>{plugin.hosts.map((host) => <code key={host} className={metaPill}>{host}</code>)}</li>}
+    {plugin.credential_flows && plugin.credential_flows.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.credentialFlows")}:</span>{plugin.credential_flows.map((flow) => <code key={flow.id} className={metaPill}>{flow.label} ({flow.steps.map((step) => step.kind).join(" → ")}{flow.browser_profile === "persistent" ? ` · ${t("plugins.persistentProfile")}` : ""})</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;
@@ -176,7 +177,14 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
           {t("plugins.codeUpdates")}
         </label>
         {history === plugin.id && <PluginHistory plugin={plugin} onRestored={(restored) => { reload(); setMessage({ text: t(restored.enabled ? "plugins.restored" : "plugins.restoredOff", { name: restored.name }) }); }} onError={fail} />}
-        {plugin.permissions.includes("net") && <PluginSecrets plugin={plugin} />}
+        {plugin.credential_flows?.some((flow) => flow.browser_profile === "persistent") && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-fg-3">{t("plugins.persistentProfileHint")}</span>
+          {plugin.credential_flows.filter((flow) => flow.browser_profile === "persistent").map((flow) => <Button key={flow.id} size="sm"
+            onClick={() => void ipc.clearPluginCredentialProfile(plugin.id, flow.id).then((removed) => setMessage({ text: t(removed ? "plugins.profileCleared" : "plugins.profileEmpty", { flow: flow.label }) }), fail)}>
+            <Icon name="trash" />{t("plugins.clearProfile", { flow: flow.label })}
+          </Button>)}
+        </div>}
+        {(plugin.permissions.includes("net") || plugin.permissions.includes("credentials")) && <PluginSecrets plugin={plugin} />}
       </li>)}
     </ul>
     <ConfirmDialog open={enabling !== null} busy={false} tone={enabling && (enabling.permissions.includes("odoo:write") || readsAndSends(enabling)) ? "danger" : "warn"} wide
@@ -189,6 +197,8 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
         {enabling.description && <p className="text-sm">{enabling.description}</p>}
         <PermissionList plugin={enabling} envNames={envNames} />
         {readsAndSends(enabling) && <Banner tone="danger" compact><Icon name="alert" />{t("plugins.readsAndSends", { hosts: enabling.hosts.join(", ") })}</Banner>}
+        {enabling.permissions.includes("credentials") && <Banner tone="info" compact><Icon name="key" />{t("plugins.credentialsSandbox")}</Banner>}
+        {enabling.credential_flows?.some((flow) => flow.browser_profile === "persistent") && <Banner tone="warn" compact><Icon name="alert" />{t("plugins.persistentProfileWarning")}</Banner>}
         <Banner tone="info" compact><Icon name="shield" />{t(enabling.permissions.includes("net") ? "plugins.sandboxNet" : "plugins.sandbox")}</Banner>
       </>}
     </ConfirmDialog>

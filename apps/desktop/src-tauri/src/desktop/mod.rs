@@ -9,12 +9,14 @@ use tauri::{AppHandle, Emitter, Manager};
 use zeroize::Zeroizing;
 
 /// Deadline for draining sent operations on exit.
+mod credentials;
 mod inbox;
 mod linux;
 mod notify;
 mod power;
 mod tray;
 mod window;
+pub use credentials::*;
 pub use inbox::*;
 pub use linux::*;
 pub use notify::*;
@@ -84,6 +86,10 @@ pub struct Desktop {
     flush: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// One lock at a time: sleep and screen lock fire together, and a second flush request would cut the first short.
     locking: tokio::sync::Mutex<()>,
+    /// Environment IDs with an active sign-in flow window.
+    credential_flows: Mutex<std::collections::HashSet<String>>,
+    /// Cancel signal for an active batch sign-in run, if any.
+    batch_sign_in: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
 }
 
 #[derive(Default, Clone, PartialEq, Eq)]

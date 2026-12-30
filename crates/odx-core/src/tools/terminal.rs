@@ -63,6 +63,8 @@ pub enum DesktopRequest {
     ViewsChanged,
     /// Themes or plugins changed (e.g. after `theme_save`).
     ExtensionsChanged,
+    /// Environments changed (e.g. credential sign-in completed or auth rejection marked needs_sign_in).
+    EnvironmentsChanged,
     /// Switch the window to theme `id` (a builtin or a saved one).
     ApplyTheme { id: String },
     /// Run tool `tool` of turned-on plugin `plugin` in a hidden frame and reply with what its `odx.onTool` returns.

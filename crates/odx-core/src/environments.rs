@@ -36,6 +36,14 @@ pub struct EnvironmentView {
     pub write_mode: WriteMode,
     pub write_until: Option<chrono::DateTime<Utc>>,
     pub has_secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub credential_provider: Option<crate::config::CredentialProvider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub credential_expires_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default)]
+    pub needs_sign_in: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +69,9 @@ impl EnvironmentView {
             write_mode: e.effective_write_mode(now),
             write_until: e.write_until,
             has_secret: !e.secret.is_empty(),
+            credential_provider: e.credential_provider.clone(),
+            credential_expires_at: e.credential_expires_at,
+            needs_sign_in: e.needs_sign_in,
             tags: e.tags.clone(),
             project: e.project.clone(),
             stage: e.stage,
@@ -141,6 +152,9 @@ impl Core {
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
         draft.validate()?;
+        if let Some(provider) = &draft.credential_provider {
+            Self::validate_credential_provider_in(v, provider, None)?;
+        }
         v.data().check_environment_name(&draft.name, None)?;
         let env = draft.into_environment()?;
         let view = EnvironmentView::new(&env, v.now());
@@ -158,8 +172,37 @@ impl Core {
         let mut s = self.inner.lock().await;
         let v = s.vault_mut()?;
         let old = v.data().environment(id)?.clone();
+        let next_provider =
+            draft
+                .credential_provider
+                .as_ref()
+                .map(|p| crate::config::CredentialProvider {
+                    plugin_id: p.plugin_id.trim().to_owned(),
+                    flow_id: p.flow_id.trim().to_owned(),
+                });
+        let provider_changed = next_provider != old.credential_provider;
+        if let Some(provider) = &next_provider
+            && provider_changed
+        {
+            Self::validate_credential_provider_in(v, provider, Some(id))?;
+        }
+        let retarget = (&old.url, &old.database, &old.login)
+            != (
+                &draft.url.trim_end_matches('/').to_owned(),
+                &draft.database,
+                &draft.login,
+            );
         let keep_secret = draft.secret.is_empty();
-        if keep_secret {
+        // Never send the old key to a different server, database or user.
+        if next_provider.is_none() && keep_secret {
+            if retarget || old.secret.is_empty() {
+                return Err(OdxError::validation(
+                    "validation.environment.secret_required",
+                    "a new connection target requires its API key",
+                ));
+            }
+            draft.secret = old.secret.as_str().to_owned();
+        } else if next_provider.is_some() && keep_secret && !retarget && !provider_changed {
             draft.secret = old.secret.as_str().to_owned();
         }
         draft.validate()?;
@@ -174,18 +217,16 @@ impl Core {
         updated.protocol = fresh.protocol;
         updated.secret = fresh.secret;
         updated.detected_protocol = fresh.detected_protocol;
+        updated.credential_provider = fresh.credential_provider;
+        if updated.credential_provider.is_none() {
+            updated.needs_sign_in = false;
+            updated.credential_expires_at = None;
+        } else if retarget || provider_changed {
+            updated.needs_sign_in = updated.secret.is_empty();
+            updated.credential_expires_at = None;
+        }
         updated.revision = old.revision + 1;
         let view = EnvironmentView::new(&updated, v.now());
-        // Do not transfer rules to a different server, database or user.
-        let retarget = (&old.url, &old.database, &old.login)
-            != (&updated.url, &updated.database, &updated.login);
-        // Never send the old key to a different server, database or user.
-        if retarget && keep_secret {
-            return Err(OdxError::validation(
-                "validation.environment.secret_required",
-                "a new connection target requires its API key",
-            ));
-        }
         v.update(|data| {
             let env = data.environment_mut(id)?;
             *env = updated;
@@ -522,15 +563,34 @@ impl Core {
             error_params: error.as_ref().map(OdxError::ui_params),
         };
         match resolved {
-            Err(error @ OdxError::AuthenticationRejected) => {
+            Err(error @ (OdxError::AuthenticationRejected | OdxError::SignInRequired)) => {
+                let error = self.handle_auth_rejection(&env.id, error).await;
                 report("auth_failed", None, Some(error))
             }
             Err(error) => report("unreachable", None, Some(error)),
             Ok(_) => match version {
                 Err(error) => report("unreachable", None, Some(error)),
                 Ok(server_version) => match auth {
-                    Ok(_) => report("ok", server_version, None),
-                    Err(error) => report("auth_failed", server_version, Some(error)),
+                    Ok(_) => {
+                        if env.needs_sign_in {
+                            let mut s = self.inner.lock().await;
+                            if let Ok(v) = s.vault_mut() {
+                                let _ = v.update(|data| {
+                                    if let Ok(stored) = data.environment_mut(&env.id) {
+                                        stored.needs_sign_in = false;
+                                    }
+                                    Ok(())
+                                });
+                            }
+                            drop(s);
+                            let _ = self.send_desktop(crate::DesktopRequest::EnvironmentsChanged);
+                        }
+                        report("ok", server_version, None)
+                    }
+                    Err(error) => {
+                        let error = self.handle_auth_rejection(&env.id, error).await;
+                        report("auth_failed", server_version, Some(error))
+                    }
                 },
             },
         }
@@ -545,12 +605,16 @@ impl Core {
             return Ok(env);
         }
         let _permit = self.limits.acquire(&env.id).await?;
-        let protocol = self
+        let protocol = match self
             .odoo
             .detect_protocol(&env, || {
                 self.assert_environment_current(&env.id, env.revision, session)
             })
-            .await?;
+            .await
+        {
+            Ok(protocol) => protocol,
+            Err(error) => return Err(self.handle_auth_rejection(&env.id, error).await),
+        };
         self.assert_environment_current(&env.id, env.revision, session)
             .await?;
         let mut state = self.inner.lock().await;

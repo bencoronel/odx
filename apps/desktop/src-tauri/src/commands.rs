@@ -271,6 +271,16 @@ pub async fn plugin_secrets_set(
         .await
         .map_err(AppError::from)
 }
+/// Delete the persistent browser profile stored for a plugin's credential flow (or all flows of that plugin).
+#[tauri::command]
+pub async fn plugin_clear_credential_profile(
+    id: String,
+    flow_id: Option<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<bool, AppError> {
+    core.clear_credential_profile(&id, flow_id.as_deref())
+        .map_err(AppError::from)
+}
 /// A plugin record action clicked in a table window: the main window opens the plugin with those rows.
 /// Only a turned-on plugin's action for that model, so a table window can do nothing else through it.
 #[tauri::command]
@@ -494,6 +504,46 @@ pub async fn environment_check(
     core: State<'_, Arc<Core>>,
 ) -> Result<odx_core::HealthReport, AppError> {
     core.check_environment(&id).await.map_err(AppError::from)
+}
+/// Run the plugin credential flow linked to environment `id` and store the credential in the vault.
+#[tauri::command]
+pub async fn environment_sign_in(
+    id: String,
+    app: tauri::AppHandle,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::CredentialFlowOutcome, AppError> {
+    use tauri::Manager;
+    let desktop = app.state::<Arc<crate::desktop::Desktop>>().inner().clone();
+    let _guard = crate::desktop::ActiveFlowGuard::acquire(desktop, &id).map_err(AppError::from)?;
+    let driver = crate::desktop::TauriBrowserDriver::new(app);
+    core.run_credential_flow(&id, Some(&driver))
+        .await
+        .map_err(AppError::from)
+}
+/// Chain plugin credential flows sequentially across `ids`, emitting live progress events.
+#[tauri::command]
+pub async fn environments_sign_in_batch(
+    ids: Vec<String>,
+    app: tauri::AppHandle,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::BatchSignInReport, AppError> {
+    use tauri::{Emitter, Manager};
+    let desktop = app.state::<Arc<crate::desktop::Desktop>>().inner().clone();
+    let (_guard, cancel_rx) =
+        crate::desktop::BatchSignInGuard::acquire(desktop).map_err(AppError::from)?;
+    let driver = crate::desktop::TauriBrowserDriver::new(app.clone());
+    core.run_credential_batch(&ids, Some(&driver), cancel_rx, move |progress| {
+        let _ = app.emit("credential-batch-progress", &progress);
+    })
+    .await
+    .map_err(AppError::from)
+}
+/// Cancel an active batch sign-in run (closes any open sign-in window and skips remaining environments).
+#[tauri::command]
+pub fn environments_sign_in_batch_cancel(app: tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    let desktop = app.state::<Arc<crate::desktop::Desktop>>();
+    crate::desktop::cancel_batch_sign_in(&desktop)
 }
 #[tauri::command]
 pub async fn environment_check_draft(

@@ -290,6 +290,7 @@ export const bundleTheme = (theme: Theme): BundleTheme => ({ name: theme.name, b
 export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ref: plugin.id, name: plugin.name, description: plugin.description, icon: plugin.icon, html: plugin.html,
   permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, actions: plugin.actions, hosts: plugin.hosts, tools: plugin.tools ?? [],
+  ...(plugin.credential_flows?.length ? { credential_flows: plugin.credential_flows } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -311,7 +312,7 @@ function parseThemes(raw: unknown): BundleTheme[] {
 }
 
 export function parsePlugins(raw: unknown): BundlePlugin[] {
-  const permissions = ["odoo:read", "odoo:write", "storage", "net"];
+  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials"];
   const placements = ["page", "environment", "environment_tab", "widget", "approval", "status"];
   return objects(raw).filter((p) => asText(p.name).trim() && asText(p.html).trim()).map((p) => ({
     ref: asText(p.ref),
@@ -326,6 +327,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
       .map((a) => ({ id: asText(a.id), label: asText(a.label), ...(asText(a.model) ? { model: asText(a.model) } : {}) })),
     hosts: strings(p.hosts),
     tools: objects(p.tools).filter((tool) => asText(tool.name)).map((tool) => ({ name: asText(tool.name), description: asText(tool.description) })),
+    ...(Array.isArray(p.credential_flows) ? { credential_flows: p.credential_flows as BundlePlugin["credential_flows"] } : {}),
   }));
 }
 

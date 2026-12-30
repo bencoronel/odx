@@ -219,6 +219,73 @@ for confirmation. Other commands include `whoami`, `cam` (access rights), `uhg` 
 reordered, and result tables can open in their own window. Agents can list tabs, read their output and run commands in them (`terminals`,
 `terminal_read`, `terminal_run`, `show`).
 
+### Plugins: credential flows
+
+Plugins with the `credentials` permission can declare one or more `credential_flows` in their manifest
+so Odx can sign in to an environment and renew its credential without ever exposing the captured value
+to the plugin page.
+
+Each flow lists ordered `browser` and/or `http` steps and an `apply` destination (`secret` to store the
+value as the environment's password/API key across XML-RPC, JSON-RPC and JSON-2, or `header` to set a
+sensitive HTTP header with a `{{value}}` template). `browser` steps open an isolated, ephemeral web
+window (no shared cookies, no Tauri API or plugin bridge) and capture from a query parameter, fragment
+or environment cookie when a URL matches `match_url`; `http` steps make direct HTTPS requests without
+redirects to hosts declared in `hosts`, using plugin secrets (`{{secret:NAME}}`) or values captured by
+earlier steps (`{{capture}}`, `{{capture:NAME}}`).
+
+```json
+{
+  "name": "Example sign-in",
+  "html": "<p>Declarative sign-in provider.</p>",
+  "permissions": ["credentials"],
+  "hosts": ["login.example.test"],
+  "credential_flows": [
+    {
+      "id": "sign-in",
+      "label": "Example sign-in",
+      "steps": [
+        {
+          "kind": "browser",
+          "url": "https://login.example.test/authorize?target={env.url}&db={env.database}&login={env.login}",
+          "match_url": "https://{env.host}/auth/callback*",
+          "capture": { "from": "query", "name": "code" },
+          "finish_url": "https://{env.host}/web*",
+          "save_as": "auth_code"
+        },
+        {
+          "kind": "http",
+          "url": "https://login.example.test/token",
+          "method": "POST",
+          "headers": {
+            "Authorization": "Basic {{secret:CLIENT_BASIC}}",
+            "Content-Type": "application/x-www-form-urlencoded"
+          },
+          "body": "code={{capture:auth_code}}",
+          "capture": { "from": "json", "pointer": "/access_token" },
+          "expires_in_pointer": "/expires_in"
+        }
+      ],
+      "apply": { "target": "secret" },
+      "timeout_secs": 180
+    }
+  ]
+}
+```
+
+Any change to a plugin's permissions, hosts or `credential_flows` (including switching `browser_profile`)
+turns it off until you review and re-enable it. By default, browser steps use an `ephemeral` profile
+that discards cookies and storage after each run; setting `"browser_profile": "persistent"` stores
+session cookies in a dedicated per-plugin, per-flow directory beside the vault so the provider
+can remember the session between sign-ins (less isolation between runs in exchange for less sign-in
+friction). You can clear a flow's browser profile from **Settings → Plugins**, and Odx deletes it
+automatically when you delete the plugin or reset the vault. Once an environment is linked to a flow in **Environments**, click **Sign in** to run it;
+if Odoo later rejects the credential, Odx marks the environment as needing sign-in (and informs MCP
+agents that you must sign in again in Odx) without opening windows automatically or revoking pending
+approvals when you renew. To sign in across multiple environments at once, use **Sign in to all** from
+the Environments list menu, the multi-select bulk panel, or the command palette (`Ctrl+K`): Odx runs
+each flow sequentially, lets you cancel at any point, skips failures without stopping the rest, and
+writes one Activity record summarizing the batch.
+
 ## MCP tools
 
 | Group | Tools |

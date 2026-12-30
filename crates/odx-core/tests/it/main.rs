@@ -12,6 +12,7 @@ mod compare;
 mod composite;
 mod context;
 mod contracts;
+mod credentials;
 mod favicon;
 mod files;
 mod headers;

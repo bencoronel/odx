@@ -62,6 +62,7 @@ pub fn draft(name: &str, url: &str) -> odx_core::EnvironmentDraft {
         protocol: odx_core::Protocol::LegacyJsonrpc,
         context: json!({}),
         secret: "fixture-secret".into(),
+        credential_provider: None,
     }
 }
 

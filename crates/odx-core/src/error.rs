@@ -36,6 +36,8 @@ pub enum OdxError {
     Upstream(String),
     #[error("Odoo rejected the environment credentials")]
     AuthenticationRejected,
+    #[error("Odoo rejected the environment credential; the user must sign in again in Odx")]
+    SignInRequired,
     /// HTTP error from Odoo or an upstream proxy.
     #[error("Odoo returned HTTP {status}")]
     HttpStatus { status: u16, detail: Option<String> },
@@ -96,6 +98,7 @@ impl OdxError {
             Self::Persistence | Self::Io(_) | Self::Json(_) => "app.persistence",
             Self::Upstream(_) => "upstream.failure",
             Self::AuthenticationRejected => "upstream.auth_rejected",
+            Self::SignInRequired => "upstream.sign_in_required",
             Self::HttpStatus { .. } => "upstream.http_status",
             Self::Network { .. } => "upstream.network",
             Self::Remote(_) => "upstream.remote",
@@ -111,6 +114,7 @@ impl OdxError {
             Self::Uncertain(_) => Outcome::Uncertain,
             Self::Upstream(_)
             | Self::AuthenticationRejected
+            | Self::SignInRequired
             | Self::HttpStatus { .. }
             | Self::Network { .. }
             | Self::Remote(_)
@@ -202,6 +206,7 @@ impl OdxError {
             OdxError::Persistence | OdxError::Io(_) | OdxError::Json(_) => OdxError::Persistence,
             OdxError::Upstream(m) => OdxError::Upstream(m.clone()),
             OdxError::AuthenticationRejected => OdxError::AuthenticationRejected,
+            OdxError::SignInRequired => OdxError::SignInRequired,
             OdxError::HttpStatus { status, detail } => OdxError::HttpStatus {
                 status: *status,
                 detail: detail.clone(),

@@ -247,11 +247,22 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         placements = page_only();
     }
     let hosts = clean_hosts(&draft.hosts)?;
-    if permissions.contains(&PluginPermission::Net) == hosts.is_empty() {
+    let has_net = permissions.contains(&PluginPermission::Net);
+    let has_credentials = permissions.contains(&PluginPermission::Credentials);
+    if has_net && hosts.is_empty() {
         return Err(invalid(
             "net needs the hosts the plugin may call, and hosts need net",
         ));
     }
+    if !has_net && !has_credentials && !hosts.is_empty() {
+        return Err(invalid("hosts need the net or credentials permission"));
+    }
+    if has_credentials == draft.credential_flows.is_empty() {
+        return Err(invalid(
+            "credentials permission needs credential_flows, and credential_flows need credentials",
+        ));
+    }
+    let credential_flows = credentials::clean_credential_flows(&draft.credential_flows, &hosts)?;
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -266,6 +277,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         models,
         placements,
         hosts,
+        credential_flows,
         ..draft
     })
 }
@@ -468,6 +480,7 @@ mod tests {
             hosts: Vec::new(),
             tools: Vec::new(),
             environments: Vec::new(),
+            credential_flows: Vec::new(),
         };
         let PluginDraft {
             name,

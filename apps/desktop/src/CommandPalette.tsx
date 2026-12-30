@@ -21,7 +21,7 @@ const FIRST_ROWS = 40;
 const ROWS_STEP = 100;
 
 /** Ctrl+K anywhere while unlocked; the Terminal binds no Ctrl+K, so it wins there too. Confirmation dialogs keep the keyboard. */
-export default function CommandPalette({ open, setOpen, envs, dashboards, onOpenDashboard, plugins = [], openPlugin, pluginCommands = [], setPage, showEnvironment, openShell, lock, newEnvironment, toggleTheme, themeIsDark }: {
+export default function CommandPalette({ open, setOpen, envs, dashboards, onOpenDashboard, plugins = [], openPlugin, pluginCommands = [], setPage, showEnvironment, openShell, lock, newEnvironment, signInAll, toggleTheme, themeIsDark }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   envs: Environment[];
@@ -36,6 +36,7 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
   openShell: (env: Environment) => void;
   lock: () => void;
   newEnvironment?: () => void;
+  signInAll?: { count: number; needsOnly: boolean; run: () => void };
   toggleTheme?: () => void;
   themeIsDark?: boolean;
 }) {
@@ -66,6 +67,7 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
       keywords: `${d.description} ${d.tags.join(" ")}`, run: () => onOpenDashboard(d.id),
     })) : []),
     ...pluginCommands.map((command): Action => ({ ...command, id: `plugin-command-${command.id}`, group: "actions", keywords: `${command.keywords} plugin` })),
+    ...(signInAll ? [{ id: "sign-in-all", group: "actions" as const, label: t(signInAll.needsOnly ? "environments.signInAllNeeds" : "environments.signInAll", { count: signInAll.count }), keywords: "sign in login credentials batch", icon: "key" as const, run: signInAll.run }] : []),
     ...(newEnvironment ? [{ id: "new-env", group: "actions" as const, label: t("environments.newEnvironment"), icon: "plus" as const, hint: "Ctrl+N", run: newEnvironment }] : []),
     ...(toggleTheme ? [{ id: "theme", group: "actions" as const, label: t(themeIsDark ? "app.theme.useLight" : "app.theme.useDark"), icon: (themeIsDark ? "sun" : "moon") as IconName, run: toggleTheme }] : []),
     { id: "lock", group: "actions", label: t("palette.lock"), icon: "lock", run: lock },

@@ -260,7 +260,10 @@
     "databasesFound_one": "El servidor tiene 1 base de datos; puedes elegirla o escribir otra.",
     "databasesFound_other": "El servidor tiene {{count}} bases de datos; elige una o escribe otra.",
     "identityTitle": "Nombre y organización",
-    "createNeeds": "Rellena URL, base de datos, usuario y clave API para crear."
+    "createNeeds": "Rellena URL, base de datos, usuario y clave API para crear.",
+    "authentication": "Autenticación",
+    "authPassword": "Contraseña / API key",
+    "signInAfterCreate": "Inicia sesión después de crear el entorno."
   },
   "settingsPage": {
     "environmentDefaults": "Valores para entornos nuevos",
@@ -799,7 +802,30 @@
     "listActions": "Acciones de la lista",
     "selectMultiple": "Seleccionar varios",
     "exitSelection": "Dejar de seleccionar",
-    "hiddenByFilters": "{{name}} está oculto por los filtros actuales."
+    "hiddenByFilters": "{{name}} está oculto por los filtros actuales.",
+    "signIn": "Iniciar sesión",
+    "signInAgain": "Volver a iniciar sesión",
+    "needsSignInBanner": "Este entorno necesita iniciar sesión antes de poder enviar peticiones a Odoo.",
+    "credentialExpiredBanner": "La credencial ha caducado. Vuelve a iniciar sesión para renovarla.",
+    "credentialExpiringSoonBanner": "La credencial caduca en {{remaining}}.",
+    "credentialExpiresAt": "Caduca {{time}}",
+    "credentialProviderUnavailable": "Plugin no disponible",
+    "signInAll": "Iniciar sesión en todos ({{count}})",
+    "signInAllNeeds": "Iniciar sesión en pendientes ({{count}})",
+    "batchSignIn": {
+      "title": "Iniciar sesión en entornos",
+      "progress": "Iniciando sesión {{current}} de {{total}}: {{name}}",
+      "cancelling": "Cancelando…",
+      "summary": "{{succeeded}} correctos · {{failed}} fallidos · {{skipped}} omitidos",
+      "cancelledNotice": "El inicio de sesión en lote se canceló antes de terminar.",
+      "bulkHint": "Inicia sesión uno a uno en los {{count}} entornos seleccionados con sus flujos de credenciales.",
+      "statuses": {
+        "succeeded": "Conectado",
+        "failed": "Falló",
+        "skipped": "Omitido",
+        "cancelled": "Cancelado"
+      }
+    }
   },
   "headerInput": {
     "suggestionsFor": "Sugerencias para {{field}}",
@@ -1298,7 +1324,10 @@
       "extensionInvalid": "El tema o el plugin no es válido.",
       "extensionChanged": "El plugin ha cambiado mientras lo revisabas. Revísalo de nuevo antes de activarlo.",
       "dashboardConflict": "Este dashboard ha cambiado en otro sitio (un agente u otra ventana). Se ha recargado; revísalo y vuelve a guardar.",
-      "dashboardTagTooLong": "Cada etiqueta del dashboard puede tener como máximo 40 caracteres."
+      "dashboardTagTooLong": "Cada etiqueta del dashboard puede tener como máximo 40 caracteres.",
+      "environmentCredentialProviderInvalid": "El plugin del flujo de credenciales seleccionado no está disponible o no cubre este entorno.",
+      "environmentCredentialProviderMissing": "Este entorno no usa un flujo de credenciales de plugin.",
+      "environmentBatchSignInEmpty": "No hay entornos en los que iniciar sesión."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",
@@ -1324,7 +1353,14 @@
       "notFound": "No se encontró el elemento solicitado.",
       "mcpSocketFailed": "No se pudo abrir el socket del conector MCP local.",
       "agentInstallFailed": "No se pudo añadir Odx al agente.",
-      "codeModeFailed": "No se pudo cambiar Code Mode en los ajustes de Claude Code."
+      "codeModeFailed": "No se pudo cambiar Code Mode en los ajustes de Claude Code.",
+      "signInRequired": "Odoo ha rechazado la credencial del entorno; vuelve a iniciar sesión en Odx.",
+      "credentialCaptureFailed": "Odx no pudo capturar la credencial del flujo de inicio de sesión.",
+      "credentialFlowTimeout": "El flujo de inicio de sesión agotó el tiempo máximo antes de completarse.",
+      "credentialFlowCancelled": "Se canceló el inicio de sesión.",
+      "credentialFlowInProgress": "Ya hay un inicio de sesión abierto para este entorno.",
+      "batchSignInInProgress": "Ya hay un inicio de sesión en lote en curso.",
+      "credentialBrowserUnavailable": "El inicio de sesión en navegador requiere la ventana de escritorio de Odx."
     }
   },
   "health": {
@@ -1353,7 +1389,8 @@
     "connectionLabel": "Conexión: {{title}}, {{label}}",
     "stateLabel": "Estado de conexión: {{title}}, {{label}}{{detail}}. {{retry}}",
     "retry": "Volver a comprobar",
-    "checkedAt": "Comprobado a las {{time}}"
+    "checkedAt": "Comprobado a las {{time}}",
+    "needsSignIn": "Requiere iniciar sesión"
   },
   "desktop": {
     "trayUnavailable": "La bandeja del sistema no está disponible. Al cerrar la ventana se bloquea el almacén y se detiene Odx.",
@@ -1988,7 +2025,8 @@
       "read": "lee estos modelos en cualquier entorno, bajo tus reglas",
       "write": "pide escrituras en estos modelos; confirmas cada una",
       "storage": "guarda hasta 256 KiB de datos propios en el vault",
-      "net": "llama a estos dominios por HTTPS a través de Odx, con registro en Actividad"
+      "net": "llama a estos dominios por HTTPS a través de Odx, con registro en Actividad",
+      "credentials": "declara flujos de inicio de sesión que Odx ejecuta para proveer credenciales a sus entornos"
     },
     "writeTitle": "{{name}} quiere escribir",
     "writeDescription": "Se aplican los modos de escritura y las reglas como a cualquier escritura tuya. Confirma solo si lo esperabas.",
@@ -2018,7 +2056,7 @@
     "restored": "{{name}} restaurado.",
     "restoredOff": "{{name}} restaurado; queda desactivado hasta que lo revises.",
     "codeUpdates": "Aceptar cambios de código sin revisar (desarrollo)",
-    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas ni entornos",
+    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales ni entornos",
     "hosts": "Dominios",
     "actions": "Acciones",
     "readsAndSends": "Este plugin lee Odoo y puede enviar lo que lee a {{hosts}}. Actívalo solo si confías en su código y en esos servicios.",
@@ -2029,6 +2067,14 @@
     "secretName": "Nombre del secreto",
     "secretValue": "Valor",
     "saveSecret": "Guardar secreto",
-    "secretsHint": "Se guarda en el vault. Odx lo pone en las cabeceras que lo nombran como {{example}}; el plugin nunca ve el valor."
+    "secretsHint": "Se guarda en el vault. Odx lo pone en las cabeceras que lo nombran como {{example}}; el plugin nunca ve el valor.",
+    "credentialFlows": "Flujos de credenciales",
+    "credentialsSandbox": "Odx ejecuta los flujos de inicio de sesión declarados y guarda la credencial en el vault; la página del plugin nunca ve el valor capturado.",
+    "persistentProfile": "perfil persistente",
+    "persistentProfileHint": "Perfil persistente del navegador de inicio de sesión (recuerda cookies del proveedor entre ejecuciones):",
+    "clearProfile": "Borrar perfil de {{flow}}",
+    "profileCleared": "Se ha borrado el perfil del navegador guardado para {{flow}}.",
+    "profileEmpty": "No había ningún perfil de navegador guardado para {{flow}}.",
+    "persistentProfileWarning": "Un flujo usa un perfil de navegador persistente: las cookies de sesión se guardan en un directorio dedicado por flujo entre inicios de sesión (menos aislamiento a cambio de menos fricción). Puedes borrarlo en cualquier momento en Ajustes > Plugins."
   }
 }

@@ -36,6 +36,7 @@ async fn shell_requires_confirmation_and_respects_read_only() {
             protocol: Protocol::LegacyJsonrpc,
             context: json!({"lang": "es_ES"}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap();
@@ -345,6 +346,7 @@ async fn a_shell_write_rejected_before_sending_is_failed_not_uncertain() {
             protocol: Protocol::Xmlrpc,
             context: json!({}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap();

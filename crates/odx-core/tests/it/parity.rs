@@ -120,6 +120,7 @@ async fn fixture(mode: WriteMode, rule: &str) -> Fixture {
             protocol: Protocol::LegacyJsonrpc,
             context: json!({"lang":"es_ES"}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         })
         .await
         .unwrap()

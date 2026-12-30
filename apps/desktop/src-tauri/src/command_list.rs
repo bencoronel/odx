@@ -57,6 +57,9 @@ macro_rules! for_each_command {
             environment_delete,
             environment_write_mode,
             environment_check,
+            environment_sign_in,
+            environments_sign_in_batch,
+            environments_sign_in_batch_cancel,
             environment_check_draft,
             environment_databases,
             environment_tags_set,
@@ -103,6 +106,7 @@ macro_rules! for_each_command {
             plugin_fetch,
             plugin_secret_names,
             plugin_secrets_set,
+            plugin_clear_credential_profile,
             plugin_log,
             plugin_fields,
             plugin_notify,
@@ -171,6 +175,10 @@ mod tests {
             "environment_clone",
             "environment_delete",
             "environment_write_mode",
+            "environment_sign_in",
+            "environments_sign_in_batch",
+            "environments_sign_in_batch_cancel",
+            "plugin_clear_credential_profile",
             "environment_tags_set",
             "environment_organization_set",
             "environment_proxy_set",
@@ -207,6 +215,27 @@ mod tests {
             assert!(
                 !table.iter().any(|c| c == command),
                 "table.json grants {command}"
+            );
+        }
+    }
+    /// Credential flow login windows (`cred-flow-*`) must match no capability file and get zero Tauri IPC access.
+    #[test]
+    fn credential_flow_windows_have_no_capabilities() {
+        for raw in [
+            include_str!("../capabilities/main.json"),
+            include_str!("../capabilities/table.json"),
+        ] {
+            let json: serde_json::Value = serde_json::from_str(raw).unwrap();
+            let windows = json["windows"].as_array().unwrap();
+            for pattern in windows.iter().filter_map(|w| w.as_str()) {
+                assert!(
+                    pattern != "*" && !pattern.starts_with("cred-flow"),
+                    "capability grants access to credential flow windows: {pattern}"
+                );
+            }
+            assert!(
+                json.get("remote").is_none(),
+                "no capability should grant IPC to remote origins"
             );
         }
     }

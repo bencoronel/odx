@@ -260,7 +260,10 @@
     "databasesFound_one": "The server has 1 database; pick it or type another.",
     "databasesFound_other": "The server has {{count}} databases; pick one or type another.",
     "identityTitle": "Name and organization",
-    "createNeeds": "Fill in URL, database, user and API key to create."
+    "createNeeds": "Fill in URL, database, user and API key to create.",
+    "authentication": "Authentication",
+    "authPassword": "Password / API key",
+    "signInAfterCreate": "Sign in after creating the environment."
   },
   "settingsPage": {
     "environmentDefaults": "New environment defaults",
@@ -799,7 +802,30 @@
     "listActions": "List actions",
     "selectMultiple": "Select multiple",
     "exitSelection": "Stop selecting",
-    "hiddenByFilters": "{{name}} is hidden by the current filters."
+    "hiddenByFilters": "{{name}} is hidden by the current filters.",
+    "signIn": "Sign in",
+    "signInAgain": "Sign in again",
+    "needsSignInBanner": "This environment needs sign-in before Odoo requests can succeed.",
+    "credentialExpiredBanner": "The signed-in credential has expired. Sign in again to renew it.",
+    "credentialExpiringSoonBanner": "The signed-in credential expires in {{remaining}}.",
+    "credentialExpiresAt": "Expires {{time}}",
+    "credentialProviderUnavailable": "Plugin unavailable",
+    "signInAll": "Sign in to all ({{count}})",
+    "signInAllNeeds": "Sign in to all needing sign-in ({{count}})",
+    "batchSignIn": {
+      "title": "Sign in to environments",
+      "progress": "Signing in {{current}} of {{total}}: {{name}}",
+      "cancelling": "Cancelling…",
+      "summary": "{{succeeded}} succeeded · {{failed}} failed · {{skipped}} skipped",
+      "cancelledNotice": "Batch sign-in was cancelled before finishing.",
+      "bulkHint": "Sign in sequentially to {{count}} selected environments using their linked credential flows.",
+      "statuses": {
+        "succeeded": "Signed in",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "cancelled": "Cancelled"
+      }
+    }
   },
   "headerInput": {
     "suggestionsFor": "Suggestions for {{field}}",
@@ -1298,7 +1324,10 @@
       "extensionInvalid": "The theme or plugin is not valid.",
       "extensionChanged": "The plugin changed while you reviewed it. Review it again before turning it on.",
       "dashboardConflict": "This dashboard changed elsewhere (an agent or another window). It has been reloaded; check it and save again.",
-      "dashboardTagTooLong": "Each dashboard tag can be at most 40 characters."
+      "dashboardTagTooLong": "Each dashboard tag can be at most 40 characters.",
+      "environmentCredentialProviderInvalid": "The selected credential flow plugin is unavailable or does not cover this environment.",
+      "environmentCredentialProviderMissing": "This environment does not use a plugin credential flow.",
+      "environmentBatchSignInEmpty": "There are no environments to sign in to."
     },
     "codes": {
       "locked": "The vault is locked.",
@@ -1324,7 +1353,14 @@
       "notFound": "The requested item could not be found.",
       "mcpSocketFailed": "The local MCP connector socket could not be opened.",
       "agentInstallFailed": "Odx could not be added to the agent.",
-      "codeModeFailed": "Code Mode could not be changed in the Claude Code settings."
+      "codeModeFailed": "Code Mode could not be changed in the Claude Code settings.",
+      "signInRequired": "Odoo rejected the environment credential; sign in again in Odx.",
+      "credentialCaptureFailed": "Odx could not capture the credential from the sign-in flow.",
+      "credentialFlowTimeout": "The sign-in flow timed out before completing.",
+      "credentialFlowCancelled": "Sign-in was cancelled.",
+      "credentialFlowInProgress": "A sign-in flow is already open for this environment.",
+      "batchSignInInProgress": "A batch sign-in is already running.",
+      "credentialBrowserUnavailable": "Browser sign-in requires the Odx desktop window."
     }
   },
   "health": {
@@ -1353,7 +1389,8 @@
     "connectionLabel": "Connection: {{title}}, {{label}}",
     "stateLabel": "Connection status: {{title}}, {{label}}{{detail}}. {{retry}}",
     "retry": "Check again",
-    "checkedAt": "Checked at {{time}}"
+    "checkedAt": "Checked at {{time}}",
+    "needsSignIn": "Needs sign-in"
   },
   "desktop": {
     "trayUnavailable": "System tray unavailable. Closing the window locks the vault and stops Odx.",
@@ -1988,7 +2025,8 @@
       "read": "reads these models on any environment, under your rules",
       "write": "asks for writes on these models; you confirm each one",
       "storage": "keeps up to 256 KiB of its own data in the vault",
-      "net": "calls these hosts over HTTPS through Odx, recorded in Activity"
+      "net": "calls these hosts over HTTPS through Odx, recorded in Activity",
+      "credentials": "declares sign-in flows that Odx runs to provide credentials for its environments"
     },
     "writeTitle": "{{name}} wants to write",
     "writeDescription": "Write modes and rules apply as to any write you make. Confirm only if you expected it.",
@@ -2018,7 +2056,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2029,6 +2067,14 @@
     "secretName": "Secret name",
     "secretValue": "Value",
     "saveSecret": "Save secret",
-    "secretsHint": "Kept in the vault. Odx puts each one in the headers that name it as {{example}}; the plugin never sees the value."
+    "secretsHint": "Kept in the vault. Odx puts each one in the headers that name it as {{example}}; the plugin never sees the value.",
+    "credentialFlows": "Credential flows",
+    "credentialsSandbox": "Odx runs the declared sign-in flows itself and stores the credential in the vault; the plugin page never sees the captured value.",
+    "persistentProfile": "persistent profile",
+    "persistentProfileHint": "Persistent sign-in browser profile (remembers provider cookies between runs):",
+    "clearProfile": "Clear {{flow}} profile",
+    "profileCleared": "Cleared the saved browser profile for {{flow}}.",
+    "profileEmpty": "No saved browser profile was stored for {{flow}}.",
+    "persistentProfileWarning": "A flow uses a persistent browser profile: session cookies stay in a dedicated per-flow directory between sign-ins (less isolation in exchange for less friction). You can clear it anytime in Settings > Plugins."
   }
 }

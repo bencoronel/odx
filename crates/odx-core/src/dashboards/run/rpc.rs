@@ -397,6 +397,7 @@ mod tests {
                 protocol: crate::Protocol::LegacyJsonrpc,
                 context: json!({}),
                 secret: "secret".into(),
+                credential_provider: None,
             })
             .await
             .unwrap();

@@ -1,9 +1,11 @@
-import { forgetHealth } from "./HealthChip";
+import { checkHealth, forgetHealth } from "./HealthChip";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type Client, type Dashboard, type Environment, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
+import { resolveCredentialFlow } from "./EnvironmentForm";
 import { applyTheme, resolveTheme, type SavedTheme } from "./themes";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { flushShellSessions } from "./shellFlush";
@@ -170,6 +172,7 @@ export default function App() {
   const tabPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment_tab")), [enabledPlugins]);
   const approvalPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("approval")), [enabledPlugins]);
   const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
+  const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
   useEffect(() => setPendingApprovals(pending), [pending]);
   const enabledRef = useRef(enabledPlugins);
   enabledRef.current = enabledPlugins;
@@ -274,8 +277,43 @@ export default function App() {
   useEffect(() => { if (!creatingEnvironment) environmentDraft.current = null; }, [creatingEnvironment]);
   const [modeDecision, setModeDecision] = useState<{ environment: Environment; mode: "temporary" | "permanent" } | null>(null);
   const [minutes, setMinutes] = useState("60");
+  const [batchSignIn, setBatchSignIn] = useState<BatchSignInState | null>(null);
+  useEffect(() => {
+    if (status !== "unlocked") { setBatchSignIn(null); return; }
+    const stop = listen<BatchSignInProgress>("credential-batch-progress", ({ payload }) => {
+      setBatchSignIn((cur) => cur && cur.running ? { ...cur, progress: payload } : cur);
+    });
+    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
+  }, [status]);
+  const startBatchSignIn = useStable((ids: string[]) => {
+    if (!ids.length) return;
+    setBatchSignIn({ running: true, cancelling: false, progress: null, report: null, error: "" });
+    void ipc.signInEnvironmentsBatch(ids).then(
+      async (report) => {
+        for (const item of report.items) {
+          if (item.status === "succeeded") forgetHealth(item.environment_id);
+        }
+        await refresh().catch(() => undefined);
+        const latestEnvs = envsRef.current;
+        for (const item of report.items) {
+          if (item.status === "succeeded") {
+            const env = latestEnvs.find((e) => e.id === item.environment_id);
+            if (env) void checkHealth(env);
+          }
+        }
+        setBatchSignIn({ running: false, cancelling: false, progress: null, report, error: "" });
+      },
+      (reason) => {
+        setBatchSignIn({ running: false, cancelling: false, progress: null, report: null, error: normalizeAppError(reason) });
+      },
+    );
+  });
+  const cancelBatchSignIn = useStable(() => {
+    setBatchSignIn((cur) => cur && cur.running ? { ...cur, cancelling: true } : cur);
+    void ipc.cancelBatchSignIn().catch(() => undefined);
+  });
   useWindowLifecycle((error) => setError(normalizeAppError(error)));
-  usePreventUnload(status === "loading" || busy || deciding.size > 0 || creatingEnvironment || decision !== null || modeDecision !== null);
+  usePreventUnload(status === "loading" || busy || deciding.size > 0 || creatingEnvironment || decision !== null || modeDecision !== null || !!batchSignIn?.running);
 
   // Before paint, so the first frame already uses the stored theme. Built-in themes are constants; saved ones change with rev.
   // active is rebuilt each render: its id, rev and base say when it really changed.
@@ -549,7 +587,7 @@ export default function App() {
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
-        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin}
+        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} onBatchSignIn={startBatchSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
@@ -576,8 +614,16 @@ export default function App() {
       showEnvironment={(env) => { setEnvironmentFocus(env.id); setPage("environments"); }}
       openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
       newEnvironment={() => { setPage("environments"); setCreatingEnvironment(true); }}
+      signInAll={(() => {
+        const linked = envs.filter((env) => !!resolveCredentialFlow(credentialPlugins, env.credential_provider));
+        if (!linked.length) return undefined;
+        const needing = linked.filter((env) => env.needs_sign_in);
+        const targets = needing.length > 0 ? needing : linked;
+        return { count: targets.length, needsOnly: needing.length > 0, run: () => startBatchSignIn(targets.map((e) => e.id)) };
+      })()}
       toggleTheme={() => setTheme(shown === "dark" ? "light" : "dark")}
       themeIsDark={shown === "dark"} />
+    <BatchSignInDialog state={batchSignIn} onCancel={cancelBatchSignIn} onClose={() => setBatchSignIn(null)} />
     <ConfirmDialog open={lockConfirm} busy={busy} tone="warn" title={t("app.lockConfirm.title")} description={t("settingsPage.lockPending", { count: pending.length })}
       confirmLabel={t("app.lockConfirm.confirm")} onOpenChange={(open) => { if (!open) setLockConfirm(false); }} onConfirm={async () => { setLockConfirm(false); lock(); }} />
     <ConfirmDialog

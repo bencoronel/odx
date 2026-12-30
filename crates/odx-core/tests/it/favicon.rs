@@ -121,6 +121,7 @@ async fn discovers_public_metadata_with_bounded_redirects_without_vault_credenti
         secret: "fixture-secret".into(),
         protocol: Protocol::LegacyJsonrpc,
         context: json!({}),
+        credential_provider: None,
     };
     let env = core
         .save_environment(draft(url.clone(), "Fixture"))

@@ -2612,11 +2612,12 @@
               "odoo:read",
               "odoo:write",
               "storage",
-              "net"
+              "net",
+              "credentials"
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2677,7 +2678,61 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "With net: the hosts odx.fetch may call, as api.example.com, *.example.com or api.example.com:8443 (no scheme or path; without a port only 443). Changing them turns the plugin off."
+          "description": "With net or credentials: the hosts odx.fetch or credential_flows may reach, as api.example.com, *.example.com or api.example.com:8443 (no scheme or path; without a port only 443). Changing them turns the plugin off."
+        },
+        "credential_flows": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 6,
+                "items": {
+                  "type": "object"
+                }
+              },
+              "apply": {
+                "type": "object"
+              },
+              "browser_profile": {
+                "enum": [
+                  "ephemeral",
+                  "persistent"
+                ],
+                "description": "Browser isolation mode for browser steps: ephemeral (default, no cookies or storage kept) or persistent (dedicated per-plugin, per-flow profile directory so the provider can remember the session)."
+              },
+              "expires_in": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31536000
+              },
+              "timeout_secs": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 600
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "steps",
+              "apply"
+            ],
+            "additionalProperties": false
+          },
+          "description": "With credentials: declarative browser/http flows that Odx executes to obtain or renew an environment credential; the plugin page never receives the captured value. Changing them turns the plugin off."
         },
         "environments": {
           "type": "array",

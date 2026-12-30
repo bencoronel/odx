@@ -114,6 +114,7 @@ pub async fn rename(core: &Core, id: &str, name: &str) {
         protocol: env.protocol,
         context: env.context,
         secret: String::new(),
+        credential_provider: None,
     };
     core.update_environment(id, draft).await.unwrap();
 }

@@ -286,8 +286,12 @@ impl Core {
         let v = s.vault()?;
         let plugin: Plugin =
             get(v, PLUGIN, id)?.ok_or_else(|| invalid(format!("plugin {id} not found")))?;
-        if !plugin.permissions.contains(&PluginPermission::Net) {
-            return Err(invalid("only plugins with the net permission use secrets"));
+        if !plugin.permissions.contains(&PluginPermission::Net)
+            && !plugin.permissions.contains(&PluginPermission::Credentials)
+        {
+            return Err(invalid(
+                "only plugins with the net or credentials permission use secrets",
+            ));
         }
         let mut secrets: BTreeMap<String, String> =
             get(v, SECRETS, &secrets_id(id))?.unwrap_or_default();

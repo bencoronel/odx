@@ -42,6 +42,7 @@ fn system_proxy_variables_are_ignored() {
             protocol: Protocol::LegacyJsonrpc,
             context: json!({}),
             secret: "fixture-secret".into(),
+            credential_provider: None,
         };
         let loopback = core
             .save_environment(draft("loopback", sim.url.clone()))
