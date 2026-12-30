@@ -202,7 +202,7 @@ impl Session {
     }
 
     /// One message from the agent.
-    async fn from_agent(&mut self, message: Value) {
+    async fn handle_agent(&mut self, message: Value) {
         if message["method"] == "notifications/cancelled" {
             let id = &message["params"]["requestId"];
             self.sent.remove(&id.to_string());
@@ -258,7 +258,7 @@ impl Session {
         }
     }
 
-    async fn from_app(&mut self, message: Result<Value, Lost>) {
+    async fn handle_app(&mut self, message: Result<Value, Lost>) {
         match message {
             Ok(message) => {
                 if message.get("method").is_none() {
@@ -302,7 +302,7 @@ impl Session {
         }
         for (_, message) in std::mem::take(&mut self.waiting) {
             // Lost again: the rest keeps waiting.
-            self.from_agent(message).await;
+            self.handle_agent(message).await;
         }
     }
 
@@ -401,12 +401,12 @@ where
                 Some(Ok(Err(()))) => session.emit(failure(&Value::Null, -32600, TOO_LONG)).await,
                 Some(Ok(Ok(bytes))) if bytes.iter().all(u8::is_ascii_whitespace) => {}
                 Some(Ok(Ok(bytes))) => match validate_json(&bytes) {
-                    Ok(message) => session.from_agent(message).await,
+                    Ok(message) => session.handle_agent(message).await,
                     Err(_) => session.emit(failure(&Value::Null, -32700, "Parse error")).await,
                 },
             },
             message = received => match message {
-                Some(message) => session.from_app(message).await,
+                Some(message) => session.handle_app(message).await,
                 None if session.link.is_ok() => session.lose(Lost::retry("Odx was closed")).await,
                 None => {
                     session.reconnect(socket).await;

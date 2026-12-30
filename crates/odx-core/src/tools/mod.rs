@@ -11,4 +11,5 @@ pub(crate) mod query;
 pub(crate) mod read;
 pub(crate) mod registry;
 pub(crate) mod terminal;
+pub(crate) mod upload;
 pub(crate) mod write;

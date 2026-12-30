@@ -41,4 +41,5 @@ mod tools;
 mod transports;
 mod undo;
 mod unlock;
+mod upload;
 mod vault_format;

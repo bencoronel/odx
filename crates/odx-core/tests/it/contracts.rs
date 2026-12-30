@@ -393,6 +393,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
                 "terminal_read",
                 "terminal_run",
                 "terminals",
+                "upload",
                 "view_run",
                 "view_save",
                 "views",

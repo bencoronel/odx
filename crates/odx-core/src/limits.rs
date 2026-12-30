@@ -57,6 +57,9 @@ impl Default for Limits {
         )
     }
 }
+/// Held while a whole file is in memory.
+pub type DownloadPermit = OwnedSemaphorePermit;
+
 impl Limits {
     #[doc(hidden)]
     pub fn with_caps(
@@ -89,8 +92,8 @@ impl Limits {
     fn wait(&self) -> Duration {
         Duration::from_millis(self.wait_ms.load(Ordering::Acquire))
     }
-    /// Bound concurrent downloads to cap peak memory; others wait up to the queue deadline.
-    pub async fn download_permit(&self) -> Result<OwnedSemaphorePermit> {
+    /// Bound concurrent downloads and uploads to cap peak memory; others wait up to the queue deadline.
+    pub async fn download_permit(&self) -> Result<DownloadPermit> {
         match tokio::time::timeout(self.wait(), self.downloads.clone().acquire_owned()).await {
             Ok(Ok(p)) => Ok(p),
             _ => Err(OdxError::Capacity),

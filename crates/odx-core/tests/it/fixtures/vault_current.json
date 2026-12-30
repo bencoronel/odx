@@ -98,6 +98,9 @@
   "proxies": [],
   "default_proxy": null,
   "tag_colors": {},
+  "upload_folders": [
+    "/tmp/fixture-uploads"
+  ],
   "backup": {
     "enabled": false,
     "folder": "/tmp/fixture-backups",

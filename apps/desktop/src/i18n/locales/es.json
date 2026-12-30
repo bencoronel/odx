@@ -1455,7 +1455,12 @@
       "undoUnavailable": "Esta escritura no se puede deshacer automáticamente.",
       "undoChanged": "Los registros cambiaron después de abrir esta ventana. Revisa los valores nuevos y vuelve a deshacer.",
       "environmentNotesTooLong": "Las notas pueden tener como máximo 2000 caracteres.",
-      "approvalCorrectionInvalid": "Solo se pueden corregir valores simples que la petición ya envía."
+      "approvalCorrectionInvalid": "Solo se pueden corregir valores simples que la petición ya envía.",
+      "uploadFolderInvalid": "Elige una carpeta que exista y que no sea la raíz del disco (20 como máximo).",
+      "uploadOutside": "El archivo ya no está en una carpeta desde la que los agentes pueden subir. No se ha enviado nada.",
+      "uploadUnreadable": "No se puede leer el archivo. No se ha enviado nada.",
+      "uploadTooLarge": "El archivo pesa más de 32 MiB. No se ha enviado nada.",
+      "uploadChanged": "El archivo cambió después de la solicitud y no se ha enviado. Pide al agente que lo solicite otra vez."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",
@@ -2281,5 +2286,13 @@
       "sources": "Entornos: abre Entornos > Acciones de la lista y sincroniza desde este plugin."
     },
     "linkUnresolved": "{{label}} no tiene dirección para este registro: falta algún dato que necesita en este entorno."
+  },
+  "uploads": {
+    "title": "Archivos que los agentes pueden subir",
+    "subtitle": "Los agentes solo pueden enviar a Odoo archivos de estas carpetas y sus subcarpetas. Los archivos ocultos nunca se envían.",
+    "add": "Añadir carpeta…",
+    "pickFolder": "Carpeta desde la que los agentes pueden subir archivos",
+    "none": "Sin carpetas: los agentes no pueden subir archivos.",
+    "remove": "Quitar {{folder}}"
   }
 }

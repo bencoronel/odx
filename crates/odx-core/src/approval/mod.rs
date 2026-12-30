@@ -2,7 +2,8 @@ mod correct;
 mod lifecycle;
 pub use correct::Corrections;
 pub(crate) use lifecycle::{
-    ApprovalEnd, CORRECTED, Detached, Submitted, revoke_all, revoke_client, revoke_environment,
+    ApprovalEnd, CORRECTED, Detached, Handling, Submitted, revoke_all, revoke_client,
+    revoke_environment,
 };
 pub use lifecycle::{ApprovalNotice, PendingApproval};
 
@@ -62,6 +63,8 @@ pub struct Approval {
     pub state: State,
     /// Redacted audit request, including requests closed without sending; also the single home of `authorization`.
     pub details: AuditDetails,
+    /// The local file this request sends, when it is an upload.
+    pub(crate) upload: Option<crate::tools::upload::Upload>,
 }
 impl Approval {
     #[cfg(test)]
@@ -101,6 +104,7 @@ impl Approval {
             },
             created_at: now,
             state: State::Pending,
+            upload: None,
         }
     }
     /// Individual approval unless a rule or free-write mode authorized the call.

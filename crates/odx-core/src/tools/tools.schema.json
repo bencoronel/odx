@@ -2001,6 +2001,81 @@
       ],
       "additionalProperties": false
     },
+    "upload": {
+      "type": "object",
+      "properties": {
+        "env": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact environment name from envs."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path of the file on the user's computer, inside a folder authorized for uploads."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Positive record ID in this environment."
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Binary field of the record to replace, e.g. image_1920, or datas of an ir.attachment. Omit it to add an attachment to the record."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Attachment name; the file's own name by default. Not with field."
+        },
+        "wait_approval": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: when the call needs a human decision, return at once with approval_id and status pending instead of waiting; check it with approval_status. Free-write and rule-approved calls still run and return their result. Several pending requests can be approved together in the desktop (Ctrl+A, then A)."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "env",
+        "path",
+        "model",
+        "id"
+      ],
+      "additionalProperties": false
+    },
     "view": {
       "type": "object",
       "properties": {

@@ -1,7 +1,7 @@
 //! The copy_changes tool: queue the writes that make chosen records of one environment match another. A person approves each one.
 use super::*;
 use crate::{
-    approval::Submitted,
+    approval::{Handling, Submitted},
     tools::{mutations, write::Mutation},
 };
 
@@ -287,8 +287,18 @@ impl Core {
             kwargs: Map::new(),
             call_context: call_context.clone(),
         };
-        self.submit_mutation(client, target, call, effect, true, true)
-            .await
+        self.submit_mutation(
+            client,
+            target,
+            call,
+            effect,
+            Handling {
+                detach: true,
+                always_ask: true,
+                upload: None,
+            },
+        )
+        .await
     }
 
     /// Record IDs of `model` by XML ID in one environment; the ones it lacks are left out.

@@ -1001,6 +1001,7 @@ async fn every_published_tool_is_routed_and_enforces_its_access() {
         "plugin_delete",
         "theme_delete",
         "unlink",
+        "upload",
         "write",
     ];
     let forbidden = |r: &Result<odx_core::ToolOutput, odx_core::ToolError>| matches!(r, Err(e) if e.code == "forbidden");

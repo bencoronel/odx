@@ -1,4 +1,4 @@
-//! Vault backups, and the system dialog that picks a folder or a backup.
+//! Vault backups, the folders agents can upload from, and the system dialog that picks a folder or a backup.
 use super::AppError;
 use odx_core::{BackupFile, BackupView, Core};
 use std::sync::Arc;
@@ -37,6 +37,20 @@ pub async fn backup_restore(
 ) -> Result<(), AppError> {
     let password = Zeroizing::new(password);
     core.restore_backup(&path, &password)
+        .await
+        .map_err(AppError::from)
+}
+
+#[tauri::command]
+pub async fn upload_folders_get(core: State<'_, Arc<Core>>) -> Result<Vec<String>, AppError> {
+    core.upload_folders().await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn upload_folders_set(
+    folders: Vec<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<String>, AppError> {
+    core.save_upload_folders(folders)
         .await
         .map_err(AppError::from)
 }

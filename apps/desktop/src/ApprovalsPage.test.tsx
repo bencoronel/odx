@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import ApprovalsPage from "./ApprovalsPage";
-import { withCorrections } from "./ApprovalDetails";
+import { ValuesTable, correctable, formatCompactValue, withCorrections } from "./ApprovalDetails";
 import type { Pending } from "./ipc";
 afterEach(cleanup);
 // jsdom lacks scrollIntoView, which the page uses for keyboard selection.
@@ -481,4 +481,12 @@ it("shows the request with its corrections, positional or named", () => {
   const named = withCorrections(request("n", "create", [], { vals_list: [{ name: "a" }, { name: "b" }] }), [{}, { name: "c" }]);
   expect(named.kwargs).toEqual({ vals_list: [{ name: "a" }, { name: "c" }] });
   expect(withCorrections(request("w", "write", [[1], { name: "a", n: 1 }]), [{ n: 2 }]).args).toEqual([[1], { name: "a", n: 2 }]);
+});
+
+it("shows an uploaded file by its path and size, not as a value to correct", () => {
+  const file = { file: "/invoices/may.pdf", bytes: 2048, sha256: "0f" };
+  render(<ValuesTable values={[{ datas: file }]} correct={() => {}} />);
+  expect(screen.getByRole("cell").textContent).toBe("/invoices/may.pdf · 2 KiB");
+  expect(correctable(file)).toBe(false);
+  expect(formatCompactValue(file)).toBe("may.pdf");
 });

@@ -93,7 +93,7 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
                 let id = term(&kwargs["domain"], "id").and_then(Value::as_i64).unwrap_or(0);
                 json!(if (1..=3).contains(&id) { 1 } else { 0 })
             }),
-        ("ir.model.data", "search_read") if kwargs["domain"][1][1] == json!("in") => {
+        ("ir.model.data", "search_read") if kwargs["domain"][1][0] == json!("name") && kwargs["domain"][1][1] == json!("in") => {
             named(args, method).map(|_| {
                 let model = term(&kwargs["domain"], "model").and_then(Value::as_str);
                 let names = term(&kwargs["domain"], "name").and_then(Value::as_array);

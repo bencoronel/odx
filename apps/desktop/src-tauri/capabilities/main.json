@@ -60,6 +60,8 @@
     "allow-backup-now",
     "allow-backup-restore",
     "allow-path-pick",
+    "allow-upload-folders-get",
+    "allow-upload-folders-set",
     "allow-service-status",
     "allow-mcp-disconnect",
     "allow-activity-list",

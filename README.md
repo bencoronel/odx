@@ -46,9 +46,11 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
   computer sleeps and when the screen locks; locking revokes pending requests. A forgotten password can
   only be solved by resetting the vault. An encrypted copy is saved every day, the last seven are kept, and any
   of them can be restored from the lock screen.
-- **51 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
-  environments, download attachments, create, update, delete and call methods, and build dashboards,
-  saved views, plugins and themes.
+- **52 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
+  environments and copy chosen changes from one to the other, download and upload files, create, update,
+  delete and call methods, and build dashboards, saved views, plugins and themes.
+- **Notes per environment:** what an agent should know before using it ("ask before touching invoices");
+  agents read them with the environment list.
 - **Write control:** read-only, approval, temporary or permanent write modes per environment. Deletes,
   including relational deletes inside `write` or `call`, always need your approval.
 - **Approvals:** see what will change before confirming, decide one by one or in batches (keyboard
@@ -178,6 +180,16 @@ environment's mode or locking the vault revokes pending requests.
 A relational delete inside `write` or `call` (an x2many command that deletes records) counts as a
 delete: it needs approval and each request may contain only one.
 
+`copy_changes` makes chosen records of one environment match another. Each record that differs is a
+request you approve or reject, whatever the write mode or rules. It matches records by XML ID or a key
+field and never creates or deletes them.
+
+### Uploads
+
+Agents can send Odoo local files with `upload` only from the folders you add in **Settings › Security ›
+Files agents can upload**; there are none at first. Subfolders count, hidden files do not. An upload is a write
+like any other: the request shows the file's path and size, and Odx sends it only if it has not changed since.
+
 ### Rules
 
 Rules can approve writes or block reads, writes, and deletes. A matching block always wins over an
@@ -243,7 +255,7 @@ See the [plugin reference](docs/plugins.md) for every feature with an example.
 | Environments | `envs`, `whoami` |
 | Read | `search_read`, `read`, `search`, `search_count`, `name_search`, `read_group`, `ref`, `wait` |
 | Inspect | `fields`, `models`, `view`, `access`, `history`, `compare`, `onchange` |
-| Files | `download` (binary fields such as attachments, saved to a local file), `export_csv` |
+| Files | `download` (binary fields such as attachments, saved to a local file), `upload` (a local file as an attachment or into a binary field), `export_csv` |
 | Write | `create`, `write`, `unlink`, `call`, `batch_write`, `copy_changes`, `approval_status` |
 | Terminal | `terminals`, `terminal_read`, `terminal_run` |
 | Show to the user | `show`, `show_table`, `open_record` |
@@ -253,7 +265,7 @@ See the [plugin reference](docs/plugins.md) for every feature with an example.
 | Themes | `themes`, `theme_apply`, `theme_save`, `theme_delete` |
 
 Tools that call Odoo take `env`, an environment name from `envs` (`compare` takes `env_a` and
-`env_b`), and accept an optional Odoo `context`. `search_read`, `read`, `read_group`, `history`,
+`env_b`, `copy_changes` takes `env_from` and `env_to`), and accept an optional Odoo `context`. `search_read`, `read`, `read_group`, `history`,
 `view`, `compare` and `call` can save large results to a local file with `to_file` instead of
 returning them inline.
 

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { ipc, type Corrections, type Pending } from "./ipc";
 import { useTranslation } from "react-i18next";
+import { formatNumber } from "./i18n/format";
 import { Json } from "./json";
 import { isRecord } from "./shell/commands";
 import { chip, cx, valuesTable, valuesTables } from "./ui";
@@ -66,6 +67,11 @@ function RelationSteps({ steps }: { steps: NonNullable<ReturnType<typeof relatio
   </li>)}</ul>;
 }
 
+/** A local file a request uploads: described here, its content is only read when it is sent. */
+export function isLocalFile(value: unknown): value is { file: string; bytes: number } {
+  return isRecord(value) && typeof value.file === "string" && typeof value.bytes === "number" && typeof value.sha256 === "string";
+}
+
 export function isMany2OneTuple(value: unknown): value is [number, string] {
   return Array.isArray(value) && value.length === 2 && Number.isInteger(value[0]) && typeof value[1] === "string";
 }
@@ -77,6 +83,7 @@ export function formatCompactValue(value: unknown): string {
   if (value === false) return "false";
   if (value === null) return "null";
   if (isMany2OneTuple(value)) return `${value[1]} (#${value[0]})`;
+  if (isLocalFile(value)) return value.file.split("/").pop()!;
   if (typeof value === "string") return value.length > 28 ? `${value.slice(0, 27)}…` : value;
   const raw = JSON.stringify(value) ?? String(value);
   return raw.length > 28 ? `${raw.slice(0, 27)}…` : raw;
@@ -105,7 +112,8 @@ export function useCurrentRecords(item: Pick<Pending, "id" | "environment_id" | 
     const timer = window.setTimeout(() => {
       let read = freshRead(item.id);
       if (!read) {
-        const fields = Object.keys(writtenValues(item)?.[0] ?? {}).filter((field) => /^[a-z_][a-z0-9_]*$/i.test(field) && field !== "display_name");
+        const sent = writtenValues(item)?.[0] ?? {};
+        const fields = Object.keys(sent).filter((field) => !isLocalFile(sent[field]) && /^[a-z_][a-z0-9_]*$/i.test(field) && field !== "display_name");
         const call = (extra: string[]) => ipc.shell({ environment_id: item.environment_id, model: item.model, method: "read", args: [ids.slice(0, SHOWN_RECORDS), ["display_name", ...extra]], confirmed: false })
           .then((result) => Array.isArray(result.data) ? result.data as CurrentRecord[] : null);
         // A written field Odoo cannot read (such as a write-only one) must not cost the names.
@@ -158,6 +166,7 @@ export function CellValue({ value }: { value: unknown }) {
       <code className="text-fg-3! text-xs">null</code>
     </span>;
   }
+  if (isLocalFile(value)) return <span className="wrap-anywhere">{value.file} <span className="text-fg-3">· {formatNumber(value.bytes / 1024, { maximumFractionDigits: 1 })} KiB</span></span>;
   if (isMany2OneTuple(value)) {
     return <span className="inline-flex items-center gap-1.5 flex-wrap">
       <span>{value[1]}</span>

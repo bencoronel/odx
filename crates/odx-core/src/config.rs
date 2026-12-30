@@ -399,8 +399,10 @@ pub(crate) struct VaultData {
     pub tag_colors: std::collections::BTreeMap<String, String>,
     /// Saved expiry clock floor, restored on unlock.
     pub clock_floor: Option<chrono::DateTime<chrono::Utc>>,
-    /// MCP tools answer in JSON (with structuredContent) when a call does not choose a format.
     pub(crate) backup: crate::backup::BackupSettings,
+    /// Folders agents may upload files from.
+    pub(crate) upload_folders: Vec<String>,
+    /// MCP tools answer in JSON (with structuredContent) when a call does not choose a format.
     pub mcp_json: bool,
 }
 impl VaultData {
@@ -570,6 +572,8 @@ struct StoredVaultData {
     #[serde(default)]
     backup: crate::backup::BackupSettings,
     #[serde(default)]
+    upload_folders: Vec<String>,
+    #[serde(default)]
     mcp_json: bool,
     #[serde(default)]
     proxies: Vec<crate::proxy::ProxyProfile>,
@@ -602,6 +606,7 @@ impl Serialize for VaultData {
             views: Vec::new(),
             settings: self.settings,
             backup: self.backup.clone(),
+            upload_folders: self.upload_folders.clone(),
             mcp_json: self.mcp_json,
             proxies: self.proxies.clone(),
             default_proxy: self.default_proxy.clone(),
@@ -639,6 +644,7 @@ impl<'de> Deserialize<'de> for VaultData {
             dashboard_revisions: stored.dashboard_revisions,
             settings: stored.settings,
             backup: stored.backup,
+            upload_folders: stored.upload_folders,
             mcp_json: stored.mcp_json,
             proxies: stored.proxies,
             default_proxy: stored.default_proxy,

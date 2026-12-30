@@ -392,6 +392,14 @@ pub(crate) const TOOLS: &[Tool] = &[
         access: Access::Write,
     },
     Tool {
+        name: "upload",
+        title: "Upload a file",
+        description: "Send a local file (up to 32 MiB) to Odoo: attached to the record model/id, or into its binary field when field is given. Only from folders the user authorized in Odx, hidden files excluded; otherwise ask the user to authorize the folder or move the file. Follows the write mode and rules like any write. Returns the model, id and field that hold the file.",
+        read_only: false,
+        destructive: true,
+        access: Access::Write,
+    },
+    Tool {
         name: "view",
         title: "View",
         description: "Read the connected user's final view architecture and paginated inheritance chain. q filters lines and marks matching views. Readable views may differ from applied views due to groups or inactive views.",

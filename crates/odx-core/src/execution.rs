@@ -558,10 +558,12 @@ impl Core {
             self.previous_values(
                 env,
                 uid,
-                call.model,
-                call.method,
-                &sent_args,
-                &call.kwargs,
+                crate::undo::SentCall {
+                    model: call.model,
+                    method: call.method,
+                    args: &sent_args,
+                    kwargs: &call.kwargs,
+                },
                 up,
             )
             .await

@@ -3,6 +3,7 @@ use super::registry::{Target, is_read_method};
 use crate::ErrorCode;
 use crate::policed::CallSpec;
 use crate::{
+    approval::Handling,
     clients::{Capability, ClientIdentity},
     execution::{Core, Upstream},
     output::{Outcome, ToolError, ToolOutput},
@@ -205,7 +206,16 @@ impl Core {
         let written_fields = mutations::value_fields(&call.method, &call.positional);
         let (model, method) = (call.model.clone(), call.method.clone());
         let submitted = self
-            .submit_mutation(client, &target, call, effect, !wait_approval, false)
+            .submit_mutation(
+                client,
+                &target,
+                call,
+                effect,
+                Handling {
+                    detach: !wait_approval,
+                    ..Handling::default()
+                },
+            )
             .await?;
         let (data, up, approval_wait, corrected) = match submitted {
             crate::approval::Submitted::Done(data, up, wait, corrected) => {
@@ -606,15 +616,13 @@ impl Core {
             .map_err(ToolError::from)
     }
 
-    /// `always_ask`: a person decides even when the write mode or a rule would let the call through.
     pub(super) async fn submit_mutation(
         self: &Arc<Self>,
         client: &ClientIdentity,
         target: &Target,
         call: Mutation,
         effect: policy::Effect,
-        detach: bool,
-        always_ask: bool,
+        handling: Handling,
     ) -> Result<crate::approval::Submitted, ToolError> {
         let Mutation {
             model,
@@ -647,8 +655,7 @@ impl Core {
             Value::Object(kwargs),
             effect,
             context_rules,
-            detach,
-            always_ask,
+            handling,
         )
         .await
     }
@@ -669,7 +676,16 @@ impl Core {
         let effect = effect?;
         let model = prepared.call.model.clone();
         let submitted = self
-            .submit_mutation(client, target, prepared.call, effect, true, false)
+            .submit_mutation(
+                client,
+                target,
+                prepared.call,
+                effect,
+                Handling {
+                    detach: true,
+                    ..Handling::default()
+                },
+            )
             .await?;
         let outcome = match submitted {
             crate::approval::Submitted::Done(data, up, _, _) => {

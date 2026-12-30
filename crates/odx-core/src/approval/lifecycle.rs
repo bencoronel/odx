@@ -11,7 +11,7 @@ use crate::{
     execution::{AuditedCall, Core, Inner, Upstream},
     output::{Outcome, ToolError},
     policy::{self, Effect},
-    tools::registry::Target,
+    tools::{registry::Target, upload::Upload},
     vault::Vault,
 };
 use chrono::Utc;
@@ -134,6 +134,28 @@ const MAX_PENDING_PER_ENVIRONMENT: usize = 50;
 const MAX_DETACHED: usize = 1000;
 /// Finished outcomes are kept this long.
 const DETACHED_TTL: Duration = Duration::from_secs(3600);
+
+/// How `submit` treats a request.
+#[derive(Default)]
+pub(crate) struct Handling {
+    /// Return at once as Submitted::Pending when a person must decide.
+    pub(crate) detach: bool,
+    /// Wait for a person even when free-write mode or a rule would let the call through.
+    pub(crate) always_ask: bool,
+    /// A local file whose content replaces its description in the arguments when sending.
+    pub(crate) upload: Option<Upload>,
+}
+
+/// A request whose decision was just taken, and what sending it needs.
+struct Claimed {
+    env: Environment,
+    call: crate::approval::ApprovalCall,
+    client: Option<String>,
+    details: AuditDetails,
+    /// The values sent, when a person corrected them.
+    corrected: Option<Value>,
+    upload: Option<Upload>,
+}
 
 /// How submit ended for its caller.
 pub(crate) enum Submitted {
@@ -375,8 +397,9 @@ impl Core {
         corrections: &Corrections,
     ) -> Result<(Value, Upstream)> {
         // Only the winning decision closes the request.
-        let (env, call, client, details, corrected) = self.claim(id, approve, corrections).await?;
-        let result = self.dispatch(id, approve, env, call, client, details).await;
+        let claimed = self.claim(id, approve, corrections).await?;
+        let corrected = claimed.corrected.clone();
+        let result = self.dispatch(id, approve, claimed).await;
         let mut s = self.inner.lock().await;
         if let Some(tx) = s.waiters.remove(id) {
             let end = match &result {
@@ -389,18 +412,7 @@ impl Core {
         s.pending.remove(id);
         result
     }
-    async fn claim(
-        &self,
-        id: &str,
-        approve: bool,
-        corrections: &Corrections,
-    ) -> Result<(
-        Environment,
-        crate::approval::ApprovalCall,
-        Option<String>,
-        AuditDetails,
-        Option<Value>,
-    )> {
+    async fn claim(&self, id: &str, approve: bool, corrections: &Corrections) -> Result<Claimed> {
         let mut s = self.inner.lock().await;
         let v = s.vault()?;
         let mut call = s
@@ -431,17 +443,29 @@ impl Core {
             p.call = call.clone();
             p.details = details.clone();
         }
-        Ok((env, call, p.client_id.clone(), details, corrected))
+        Ok(Claimed {
+            env,
+            call,
+            client: p.client_id.clone(),
+            details,
+            corrected,
+            upload: p.upload.clone(),
+        })
     }
     async fn dispatch(
         &self,
         id: &str,
         approve: bool,
-        env: Environment,
-        call: crate::approval::ApprovalCall,
-        client: Option<String>,
-        details: AuditDetails,
+        claimed: Claimed,
     ) -> Result<(Value, Upstream)> {
+        let Claimed {
+            env,
+            call,
+            client,
+            details,
+            upload,
+            ..
+        } = claimed;
         // Measure `upstream_ms` after the decision: admission, audit, login and dispatch.
         let mut up = Upstream::start();
         let client = client.as_deref();
@@ -457,8 +481,19 @@ impl Core {
             return Ok((json!({"status":"rejected"}), up));
         }
         let session = self.inner.lock().await.session;
-        let env = match self.resolve_protocol(env.clone(), session).await {
-            Ok(resolved) => resolved,
+        let prepared = async {
+            let resolved = self.resolve_protocol(env.clone(), session).await?;
+            let args = call.args.clone();
+            Ok(match &upload {
+                Some(upload) => {
+                    let (args, permit) = self.fill_upload(upload, &call.method, args).await?;
+                    (resolved, args, Some(permit))
+                }
+                None => (resolved, args, None),
+            })
+        };
+        let (env, args, _permit) = match prepared.await {
+            Ok(prepared) => prepared,
             Err(error) => {
                 let mut audit = audit;
                 audit.finish_odx_error(&env, &error);
@@ -468,7 +503,7 @@ impl Core {
                 return Err(error);
             }
         };
-        let (args, kwargs) = (call.args.clone(), call.kwargs.clone());
+        let kwargs = call.kwargs.clone();
         let audited = AuditedCall {
             actor: client,
             env: &env,
@@ -538,8 +573,7 @@ impl Core {
         Ok((value, up))
     }
     /// Register, execute if permitted or await human approval. Return result, upstream metrics and human wait time
-    /// (zero in free-write mode). With `detach`, a request needing a human returns at once as Submitted::Pending.
-    /// With `always_ask`, a call that free-write mode or a rule would let through waits for a person too.
+    /// (zero in free-write mode).
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn submit(
         self: &Arc<Self>,
@@ -551,9 +585,13 @@ impl Core {
         kwargs: Value,
         effect: Effect,
         context_rules: Vec<String>,
-        detach: bool,
-        always_ask: bool,
+        handling: Handling,
     ) -> Result<Submitted, ToolError> {
+        let Handling {
+            detach,
+            always_ask,
+            upload,
+        } = handling;
         let env = &target.env;
         self.reject_credential_call(Some(&client.client_id), env, model, method, &args, &kwargs)
             .await?;
@@ -684,6 +722,7 @@ impl Core {
                 now,
             );
             approval.client_id = Some(client.client_id.clone());
+            approval.upload = upload;
             approval.details.authorization = Some(authorization);
             approval.details.context_rules = context_rules;
             let id = approval.id.clone();

@@ -1455,7 +1455,12 @@
       "undoUnavailable": "This write cannot be undone automatically.",
       "undoChanged": "The records changed after you opened this. Check the new values and undo again.",
       "environmentNotesTooLong": "Notes can have at most 2000 characters.",
-      "approvalCorrectionInvalid": "Only simple values the request already sends can be corrected."
+      "approvalCorrectionInvalid": "Only simple values the request already sends can be corrected.",
+      "uploadFolderInvalid": "Choose an existing folder other than the root of the disk (20 at most).",
+      "uploadOutside": "The file is no longer in a folder agents can upload from. Nothing was sent.",
+      "uploadUnreadable": "The file cannot be read. Nothing was sent.",
+      "uploadTooLarge": "The file is larger than 32 MiB. Nothing was sent.",
+      "uploadChanged": "The file changed after the request, so it was not sent. Ask the agent to request it again."
     },
     "codes": {
       "locked": "The vault is locked.",
@@ -2281,5 +2286,13 @@
       "sources": "Environments: open Environments > List actions and sync from this plugin."
     },
     "linkUnresolved": "{{label}} has no address for this record: some data it needs is missing in this environment."
+  },
+  "uploads": {
+    "title": "Files agents can upload",
+    "subtitle": "Agents can only send Odoo files from these folders and their subfolders. Hidden files are never sent.",
+    "add": "Add folder…",
+    "pickFolder": "Folder agents can upload files from",
+    "none": "No folders: agents cannot upload files.",
+    "remove": "Remove {{folder}}"
   }
 }

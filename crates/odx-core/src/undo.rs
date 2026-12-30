@@ -21,6 +21,14 @@ use std::hash::{Hash, Hasher};
 /// Previous values kept per write; a larger one is sent without an undo.
 const MAX_PREVIOUS: usize = 1024 * 1024;
 
+/// A call about to be sent.
+pub(crate) struct SentCall<'a> {
+    pub(crate) model: &'a str,
+    pub(crate) method: &'a str,
+    pub(crate) args: &'a Value,
+    pub(crate) kwargs: &'a Value,
+}
+
 /// What a write replaced, as stored.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Previous {
@@ -129,12 +137,15 @@ impl Core {
         &self,
         env: &Environment,
         uid: i64,
-        model: &str,
-        method: &str,
-        args: &Value,
-        kwargs: &Value,
+        sent: SentCall<'_>,
         up: &mut Upstream,
     ) -> Option<Previous> {
+        let SentCall {
+            model,
+            method,
+            args,
+            kwargs,
+        } = sent;
         if method != "write" {
             return None;
         }
