@@ -437,6 +437,90 @@
       ],
       "additionalProperties": false
     },
+    "copy_changes": {
+      "type": "object",
+      "properties": {
+        "env_from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Granted environment to copy from; only read."
+        },
+        "env_to": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Granted environment to change, different from env_from. Needs read and write-request access."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Technical model name, e.g. res.partner. Find it with models."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Technical field names to copy, without dotted paths. one2many, computed and read-only fields are skipped."
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "description": "1–50 records to change, as the key values compare returned: XML IDs such as l10n_es.account_tax_21, or values of the key field."
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "default": "xmlid",
+          "description": "xmlid or a stable scalar field used to match records across databases. Never id or display_name by inference; missing or duplicate keys are flagged."
+        },
+        "context": {
+          "type": "object",
+          "default": {},
+          "description": "Odoo context merged over the global and environment context, e.g. allowed_company_ids. Grants no extra rights.",
+          "examples": [
+            {
+              "lang": "es_ES",
+              "allowed_company_ids": [
+                1
+              ]
+            }
+          ]
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "json"
+          ],
+          "default": "compact",
+          "description": "compact: plain text; json: typed values plus structuredContent. In meta, upstream_ms is the whole call in Odx; queue_ms is the part spent waiting for one of the environment's concurrent slots, odoo_ms the part inside Odoo requests, and concurrent how many calls held a slot at once."
+        },
+        "trunc": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 200,
+          "description": "Max characters per text cell in compact output; 0 disables it. The total output limit still applies."
+        }
+      },
+      "required": [
+        "env_from",
+        "env_to",
+        "model",
+        "fields",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
     "create": {
       "type": "object",
       "properties": {
@@ -2667,7 +2751,10 @@
                 "minLength": 1
               }
             },
-            "required": ["id", "label"],
+            "required": [
+              "id",
+              "label"
+            ],
             "additionalProperties": false
           },
           "description": "Entry points. With model: a button under tables of that model (Terminal tables, dashboard table widgets and table windows); it opens the plugin page with odx.context = {action: id, environment: {id, name}, model, ids} (the selected rows' ids, or all shown). Without model: a Ctrl+K command opening the page with odx.context = {action: id}."
@@ -2688,7 +2775,10 @@
                 "maxLength": 80
               }
             },
-            "required": ["model", "label"],
+            "required": [
+              "model",
+              "label"
+            ],
             "additionalProperties": false
           },
           "description": "With placement table_view: a toggle with this label under Terminal tables of the model (each model once, also in models)."
@@ -2731,7 +2821,10 @@
                 "description": "{target: \"secret\"} or {target: \"header\", name: \"Authorization\", template: \"Bearer {{value}}\"}."
               },
               "browser_profile": {
-                "enum": ["ephemeral", "persistent"],
+                "enum": [
+                  "ephemeral",
+                  "persistent"
+                ],
                 "description": "ephemeral (default) keeps nothing; persistent keeps the sign-in session."
               },
               "expires_in": {
@@ -2745,7 +2838,12 @@
                 "maximum": 600
               }
             },
-            "required": ["id", "label", "steps", "apply"],
+            "required": [
+              "id",
+              "label",
+              "steps",
+              "apply"
+            ],
             "additionalProperties": false
           },
           "description": "Browser or HTTP sign-ins Odx runs to obtain or renew an environment's credential; the page never receives the value."
@@ -2775,7 +2873,9 @@
                 "description": "What it does and what input it takes; agents read it in plugins."
               }
             },
-            "required": ["name"],
+            "required": [
+              "name"
+            ],
             "additionalProperties": false
           },
           "description": "What the plugin does without its page, run hidden: each is a Terminal command (typing 'name rest of line' gives input {args: 'rest of line', environment: {id, name}} and prints the answer: text, a list of objects as a table, or JSON) and, through plugin_run, a tool for MCP agents (input as the agent sends it). The html answers with window.odx.onTool(function (name, input) { return value or a Promise })."
@@ -2811,7 +2911,11 @@
                 "description": "{action: \"block\", name: \"Hide salaries\", model_selector: {kind: \"exact\", value: \"hr.contract\"}, operations: [\"read\"], method: \"all\", kind: \"fields\", field_selectors: [{kind: \"regex\", pattern: \"wage\"}]}; approve: {action: \"approve\", model: \"res.partner\", method: \"write\", kind: \"fields\", fields: [\"phone\"], context: {}, max_records: 10}. kind: method, fields or values; an approve rule needs the call's exact context."
               }
             },
-            "required": ["id", "name", "rules"],
+            "required": [
+              "id",
+              "name",
+              "rules"
+            ],
             "additionalProperties": false
           }
         },
@@ -2833,7 +2937,11 @@
                 "maxLength": 80
               },
               "kind": {
-                "enum": ["search_count", "read_group", "bridge"]
+                "enum": [
+                  "search_count",
+                  "read_group",
+                  "bridge"
+                ]
               },
               "model": {
                 "type": "string"
@@ -2858,7 +2966,11 @@
                 "maximum": 86400
               }
             },
-            "required": ["id", "label", "kind"],
+            "required": [
+              "id",
+              "label",
+              "kind"
+            ],
             "additionalProperties": false
           }
         },
@@ -2880,13 +2992,19 @@
                 "maxLength": 80
               },
               "kind": {
-                "enum": ["http", "bridge"]
+                "enum": [
+                  "http",
+                  "bridge"
+                ]
               },
               "url": {
                 "type": "string"
               },
               "method": {
-                "enum": ["GET", "POST"]
+                "enum": [
+                  "GET",
+                  "POST"
+                ]
               },
               "headers": {
                 "type": "object"
@@ -2906,7 +3024,11 @@
                 "type": "string"
               }
             },
-            "required": ["id", "label", "kind"],
+            "required": [
+              "id",
+              "label",
+              "kind"
+            ],
             "additionalProperties": false
           }
         },
@@ -2934,7 +3056,11 @@
                 "maxLength": 300
               },
               "mime_type": {
-                "enum": ["text/plain", "text/markdown", "application/json"],
+                "enum": [
+                  "text/plain",
+                  "text/markdown",
+                  "application/json"
+                ],
                 "default": "text/markdown"
               },
               "model": {
@@ -2955,7 +3081,11 @@
                 "description": "Up to 65536 bytes."
               }
             },
-            "required": ["slug", "name", "content"],
+            "required": [
+              "slug",
+              "name",
+              "content"
+            ],
             "additionalProperties": false
           }
         },
@@ -3008,7 +3138,9 @@
                       "default": false
                     }
                   },
-                  "required": ["name"],
+                  "required": [
+                    "name"
+                  ],
                   "additionalProperties": false
                 }
               },
@@ -3018,7 +3150,10 @@
                 "description": "Up to 32768 bytes; {{argument}} is replaced."
               }
             },
-            "required": ["name", "template"],
+            "required": [
+              "name",
+              "template"
+            ],
             "additionalProperties": false
           }
         },
@@ -3066,7 +3201,11 @@
                 "type": "string"
               }
             },
-            "required": ["key", "label", "kind"],
+            "required": [
+              "key",
+              "label",
+              "kind"
+            ],
             "additionalProperties": false
           }
         },
@@ -3104,7 +3243,9 @@
                 }
               }
             },
-            "required": ["id"],
+            "required": [
+              "id"
+            ],
             "additionalProperties": false
           }
         },
@@ -3139,12 +3280,18 @@
                 "type": "string"
               }
             },
-            "required": ["id", "label", "url"],
+            "required": [
+              "id",
+              "label",
+              "url"
+            ],
             "additionalProperties": false
           }
         }
       },
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "additionalProperties": false
     },
     "plugin_logs": {
@@ -3341,7 +3488,11 @@
         },
         "icons": {
           "type": "object",
-          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 4000 },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
           "description": "Icons the theme draws its own way: icon name to SVG path data (only M L H V C S Q T A Z commands and numbers) on a 24x24 grid, drawn as a 1.75 stroke (token icon-stroke changes the width) with round caps, no fill. Up to 100. Names: server, check, clients, activity, settings, lock, unlock, sun, moon, refresh, arrow, shield, plus, search, x, clock, database, user, globe, key, plug, alert, eye, eyeOff, pencil, infinity, code, trash, copy, terminal, chevron, external, table, rows, caretUp, caretDown, filter, monitor, pin, spinner, calendar."
         },
         "widget_css": {
@@ -3350,7 +3501,9 @@
         },
         "zone_css": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "CSS for a window area while this theme is on: {sidebar?, titlebar?, statusbar?}, each with the rules of widget_css but scoped to that area (:scope is the area itself, e.g. {\"sidebar\": \":scope { background: linear-gradient(#7a1020, #3b0710) } a[aria-current] { color: #fff7e6 }\"}). Up to 262144 characters each; an empty value removes it. For plain colors the sidebar-bg, titlebar-bg and statusbar-bg tokens are enough."
         },
         "apply": {

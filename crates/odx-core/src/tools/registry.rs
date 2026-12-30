@@ -80,6 +80,14 @@ pub(crate) const TOOLS: &[Tool] = &[
         access: Access::Read,
     },
     Tool {
+        name: "copy_changes",
+        title: "Copy changes to another environment",
+        description: "Make chosen records of env_to match env_from: pick the keys and fields from compare. Reads both sides again and queues one write per record that differs; the user approves or rejects each one in Odx, whatever the write mode or rules. Relations are matched by XML ID; many2many removals go in their own request. Never creates or deletes records: what cannot be copied is in skipped with its reason, and keys in neither list already match. Follow pending_ids with approval_status.",
+        read_only: false,
+        destructive: true,
+        access: Access::Write,
+    },
+    Tool {
         name: "create",
         title: "Create",
         description: "Create up to 1000 records. The environment mode determines execution or human approval. Pass wait_approval=false to queue without blocking, or use batch_write for heterogeneous batches.",

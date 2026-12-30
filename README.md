@@ -46,7 +46,7 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
   computer sleeps and when the screen locks; locking revokes pending requests. A forgotten password can
   only be solved by resetting the vault. An encrypted copy is saved every day, the last seven are kept, and any
   of them can be restored from the lock screen.
-- **50 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
+- **51 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
   environments, download attachments, create, update, delete and call methods, and build dashboards,
   saved views, plugins and themes.
 - **Write control:** read-only, approval, temporary or permanent write modes per environment. Deletes,
@@ -244,7 +244,7 @@ See the [plugin reference](docs/plugins.md) for every feature with an example.
 | Read | `search_read`, `read`, `search`, `search_count`, `name_search`, `read_group`, `ref`, `wait` |
 | Inspect | `fields`, `models`, `view`, `access`, `history`, `compare`, `onchange` |
 | Files | `download` (binary fields such as attachments, saved to a local file), `export_csv` |
-| Write | `create`, `write`, `unlink`, `call`, `batch_write`, `approval_status` |
+| Write | `create`, `write`, `unlink`, `call`, `batch_write`, `copy_changes`, `approval_status` |
 | Terminal | `terminals`, `terminal_read`, `terminal_run` |
 | Show to the user | `show`, `show_table`, `open_record` |
 | Dashboards | `dashboards`, `dashboard_get`, `dashboard_run`, `dashboard_save`, `dashboard_patch_widget`, `dashboard_delete` |

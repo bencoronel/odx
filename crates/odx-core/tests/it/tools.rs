@@ -994,6 +994,7 @@ async fn every_published_tool_is_routed_and_enforces_its_access() {
     let write_only = [
         "approval_status",
         "batch_write",
+        "copy_changes",
         "create",
         "dashboard_delete",
         "dashboard_patch_widget",

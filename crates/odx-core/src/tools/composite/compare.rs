@@ -3,6 +3,8 @@ use super::*;
 use crate::ErrorCode;
 use crate::policed::CallSpec;
 
+mod copy;
+
 fn is_relational(t: &str) -> bool {
     matches!(t, "many2one" | "one2many" | "many2many")
 }
@@ -19,6 +21,7 @@ struct Side {
     rows: Vec<Value>,
     keys: Vec<Option<Value>>,
     types: BTreeMap<String, (String, Option<String>)>,
+    readonly: HashSet<String>,
     xmlids: HashMap<(String, i64), String>,
     /// Related models whose XML IDs were queried.
     resolved: HashSet<String>,
@@ -205,6 +208,34 @@ fn diff(a: &Side, b: &Side, fields: &[String], offset: usize) -> DiffResult {
     out
 }
 
+/// The field that identifies a record in both databases: xmlid or an explicit scalar field.
+fn match_key(args: &mut Args) -> Result<String, ToolError> {
+    let key = args.str_opt("key")?.unwrap_or_else(|| "xmlid".into());
+    if key != "xmlid" && (!is_identifier(&key, false) || key == "id") {
+        return Err(ToolError::invalid(
+            "key must be xmlid or an explicit field other than id; IDs do not identify records across databases",
+        ));
+    }
+    Ok(key)
+}
+fn require_xmlids(key: &str, targets: [&Target; 2]) -> Result<(), ToolError> {
+    if key == "xmlid"
+        && let Some(t) = targets
+            .into_iter()
+            .find(|t| t.env.protocol == crate::config::Protocol::Xmlrpc)
+    {
+        return Err(ToolError::new(
+            ErrorCode::IncompatibleProtocol,
+            format!(
+                "{} uses XML-RPC, which cannot serialize get_external_id integer dictionary keys; use an explicit key field",
+                t.env.name
+            ),
+            Outcome::NotSent,
+        ));
+    }
+    Ok(())
+}
+
 impl Core {
     pub(crate) async fn tool_compare(
         &self,
@@ -227,32 +258,14 @@ impl Core {
         }
         let fields = crate::tools::args::field_paths(&mut args, &[])?;
         let domain = domain(&mut args)?;
-        let key = args.str_opt("key")?.unwrap_or_else(|| "xmlid".into());
-        if key != "xmlid" && (!is_identifier(&key, false) || key == "id") {
-            return Err(ToolError::invalid(
-                "key must be xmlid or an explicit field other than id; IDs do not identify records across databases",
-            ));
-        }
+        let key = match_key(&mut args)?;
         let limit = args.int("limit", 50, 1, 1000)? as usize;
         let offset = args.int("offset", 0, 0, i64::MAX)? as usize;
         let to_file = args.bool("to_file")?;
         // Authorize both environments independently before any Odoo call.
         let target_a = self.target(client, &env_a, Capability::OdooRead).await?;
         let target_b = self.target(client, &env_b, Capability::OdooRead).await?;
-        if key == "xmlid"
-            && let Some(t) = [&target_a, &target_b]
-                .into_iter()
-                .find(|t| t.env.protocol == crate::config::Protocol::Xmlrpc)
-        {
-            return Err(ToolError::new(
-                ErrorCode::IncompatibleProtocol,
-                format!(
-                    "{} uses XML-RPC, which cannot serialize get_external_id integer dictionary keys; use an explicit key field",
-                    t.env.name
-                ),
-                Outcome::NotSent,
-            ));
-        }
+        require_xmlids(&key, [&target_a, &target_b])?;
         let started = Upstream::start();
         let query = SideQuery {
             model: &model,
@@ -349,7 +362,7 @@ impl Core {
                     json!([]),
                     kw(&[
                         ("allfields", json!(heads)),
-                        ("attributes", json!(["type", "relation"])),
+                        ("attributes", json!(["type", "relation", "readonly"])),
                     ]),
                     q.context,
                 ),
@@ -369,6 +382,13 @@ impl Core {
                     ),
                 ))
             })
+            .collect();
+        let readonly = described
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, f)| f["readonly"] == json!(true))
+            .map(|(name, _)| name.clone())
             .collect();
         if q.key != "xmlid" {
             match types.get(q.key) {
@@ -555,6 +575,7 @@ impl Core {
             rows,
             keys,
             types,
+            readonly,
             xmlids,
             resolved,
             page,
@@ -575,6 +596,7 @@ mod tests {
         Side {
             keys: vec![Some(json!("k"))],
             rows: vec![row],
+            readonly: HashSet::new(),
             types: types
                 .iter()
                 .map(|(f, t)| (f.to_string(), (t.to_string(), None)))

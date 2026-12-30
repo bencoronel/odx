@@ -539,6 +539,7 @@ impl Core {
     }
     /// Register, execute if permitted or await human approval. Return result, upstream metrics and human wait time
     /// (zero in free-write mode). With `detach`, a request needing a human returns at once as Submitted::Pending.
+    /// With `always_ask`, a call that free-write mode or a rule would let through waits for a person too.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn submit(
         self: &Arc<Self>,
@@ -551,6 +552,7 @@ impl Core {
         effect: Effect,
         context_rules: Vec<String>,
         detach: bool,
+        always_ask: bool,
     ) -> Result<Submitted, ToolError> {
         let env = &target.env;
         self.reject_credential_call(Some(&client.client_id), env, model, method, &args, &kwargs)
@@ -633,6 +635,9 @@ impl Core {
                         format!("environment {} is read-only", env.name),
                         Outcome::NotSent,
                     ));
+                }
+                policy::Decision::Free | policy::Decision::Rule { .. } if always_ask => {
+                    policy::Authorization::Individual
                 }
                 policy::Decision::Free => policy::Authorization::Free,
                 policy::Decision::Rule { id, revision } => policy::Authorization::Rule {

@@ -368,6 +368,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
             ![
                 "approval_status",
                 "batch_write",
+                "copy_changes",
                 "dashboard_delete",
                 "dashboard_get",
                 "dashboard_patch_widget",

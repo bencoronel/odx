@@ -205,7 +205,7 @@ impl Core {
         let written_fields = mutations::value_fields(&call.method, &call.positional);
         let (model, method) = (call.model.clone(), call.method.clone());
         let submitted = self
-            .submit_mutation(client, &target, call, effect, !wait_approval)
+            .submit_mutation(client, &target, call, effect, !wait_approval, false)
             .await?;
         let (data, up, approval_wait, corrected) = match submitted {
             crate::approval::Submitted::Done(data, up, wait, corrected) => {
@@ -606,13 +606,15 @@ impl Core {
             .map_err(ToolError::from)
     }
 
-    async fn submit_mutation(
+    /// `always_ask`: a person decides even when the write mode or a rule would let the call through.
+    pub(super) async fn submit_mutation(
         self: &Arc<Self>,
         client: &ClientIdentity,
         target: &Target,
         call: Mutation,
         effect: policy::Effect,
         detach: bool,
+        always_ask: bool,
     ) -> Result<crate::approval::Submitted, ToolError> {
         let Mutation {
             model,
@@ -646,6 +648,7 @@ impl Core {
             effect,
             context_rules,
             detach,
+            always_ask,
         )
         .await
     }
@@ -666,7 +669,7 @@ impl Core {
         let effect = effect?;
         let model = prepared.call.model.clone();
         let submitted = self
-            .submit_mutation(client, target, prepared.call, effect, true)
+            .submit_mutation(client, target, prepared.call, effect, true, false)
             .await?;
         let outcome = match submitted {
             crate::approval::Submitted::Done(data, up, _, _) => {
@@ -847,12 +850,12 @@ enum BatchOpOutcome {
 }
 
 /// A mutation call: its model, method and arguments, and the context its caller gave apart.
-struct Mutation {
-    model: String,
-    method: String,
-    positional: Vec<Value>,
-    kwargs: Map<String, Value>,
-    call_context: Map<String, Value>,
+pub(super) struct Mutation {
+    pub(super) model: String,
+    pub(super) method: String,
+    pub(super) positional: Vec<Value>,
+    pub(super) kwargs: Map<String, Value>,
+    pub(super) call_context: Map<String, Value>,
 }
 
 struct PreparedBatchOp {

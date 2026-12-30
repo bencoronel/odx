@@ -12,6 +12,20 @@ fn term<'a>(domain: &'a Value, field: &str) -> Option<&'a Value> {
         .find(|t| t.get(0).and_then(Value::as_str) == Some(field))
         .and_then(|t| t.get(2))
 }
+/// XML IDs of the comparison fixtures by database and model.
+fn xmlids(db: &str, model: &str) -> &'static [(i64, &'static str)] {
+    match (db, model) {
+        ("base-a", "account.tax") => &[(1, "l10n.tax21"), (2, "l10n.tax10")],
+        ("base-b", "account.tax") => &[(11, "l10n.tax21"), (12, "l10n.tax10"), (13, "l10n.onlyb")],
+        ("base-a", "res.country") => &[(1, "base.es")],
+        ("base-b", "res.country") => &[(9, "base.es")],
+        ("base-a", "account.account.tag") => {
+            &[(5, "l10n.tag_a"), (6, "l10n.tag_b"), (7, "l10n.tag_c")]
+        }
+        ("base-b", "account.account.tag") => &[(15, "l10n.tag_a"), (17, "l10n.tag_c")],
+        _ => &[],
+    }
+}
 fn page(rows: Vec<Value>, kwargs: &Value) -> Value {
     let offset = kwargs["offset"].as_u64().unwrap_or(0) as usize;
     let limit = kwargs["limit"].as_u64().unwrap_or(1000) as usize;
@@ -79,6 +93,18 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
                 let id = term(&kwargs["domain"], "id").and_then(Value::as_i64).unwrap_or(0);
                 json!(if (1..=3).contains(&id) { 1 } else { 0 })
             }),
+        ("ir.model.data", "search_read") if kwargs["domain"][1][1] == json!("in") => {
+            named(args, method).map(|_| {
+                let model = term(&kwargs["domain"], "model").and_then(Value::as_str);
+                let names = term(&kwargs["domain"], "name").and_then(Value::as_array);
+                xmlids(db, model.unwrap_or_default())
+                    .iter()
+                    .filter_map(|(id, xmlid)| Some((id, xmlid.split_once('.')?)))
+                    .filter(|(_, (_, name))| names.is_some_and(|n| n.contains(&json!(name))))
+                    .map(|(id, (module, name))| json!({"id":id,"module":module,"name":name,"res_id":id}))
+                    .collect()
+            })
+        }
         ("ir.model.data", "search_read") => named(args, method).map(|_| {
             let module = term(&kwargs["domain"], "module").and_then(Value::as_str);
             let name = term(&kwargs["domain"], "name").and_then(Value::as_str);
@@ -319,6 +345,7 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
             let mut all = json!({"name":{"type":"char"},"amount":{"type":"float"},
                 "country_id":{"type":"many2one","relation":"res.country"},
                 "tag_ids":{"type":"many2many","relation":"account.account.tag"},
+                "code":{"type":"char","readonly":true},
                 "description":{"type":"char"}});
             if db == "base-a" {
                 all["only_a"] = json!({"type":"char"});
@@ -331,29 +358,26 @@ pub fn respond(db: &str, model: &str, method: &str, args: &[Value], kwargs: &Val
             let rows = if db == "base-a" {
                 vec![
                     json!({"id":1,"name":"VAT 21","amount":21.0,"country_id":[1,"Spain"],"tag_ids":[5,6],"description":"a","only_a":"x"}),
-                    json!({"id":2,"name":"VAT 10","amount":10.0,"country_id":[1,"Spain"],"tag_ids":[7],"description":"a","only_a":"x"}),
+                    json!({"id":2,"code":"A","name":"VAT 10","amount":10.0,"country_id":[1,"Spain"],"tag_ids":[7],"description":"a","only_a":"x"}),
                     json!({"id":3,"name":"Manual","amount":5.0,"country_id":false,"tag_ids":[],"description":"a","only_a":"x"}),
                     json!({"id":4,"name":"VAT 10","amount":10.0,"country_id":[1,"Spain"],"tag_ids":[],"description":"a","only_a":"x"}),
                 ]
             } else {
                 vec![
                     json!({"id":11,"name":"VAT 21","amount":21.0,"country_id":[9,"Spain"],"tag_ids":[15,17],"description":"<p>b</p>"}),
-                    json!({"id":12,"name":"VAT 10","amount":10.5,"country_id":[9,"Spain"],"tag_ids":[17,18],"description":"<p>b</p>"}),
+                    json!({"id":12,"code":"B","name":"VAT 10","amount":10.5,"country_id":[9,"Spain"],"tag_ids":[17,18],"description":"<p>b</p>"}),
                     json!({"id":13,"name":"Only B","amount":1.0,"country_id":false,"tag_ids":[],"description":""}),
                 ]
             };
-            page(rows.into_iter().map(|r| only(r, kwargs)).collect(), kwargs)
+            // One [field, "in", values] condition is all these tests send.
+            let term = &kwargs["domain"][0];
+            let chosen = |row: &Value| {
+                term[1] != json!("in") || term[2].as_array().is_some_and(|l| l.contains(&row[term[0].as_str().unwrap()]))
+            };
+            page(rows.into_iter().filter(chosen).map(|r| only(r, kwargs)).collect(), kwargs)
         }),
         (_, "get_external_id") => {
-            let table: &[(i64, &str)] = match (db, model) {
-                ("base-a", "account.tax") => &[(1, "l10n.tax21"), (2, "l10n.tax10")],
-                ("base-b", "account.tax") => &[(11, "l10n.tax21"), (12, "l10n.tax10"), (13, "l10n.onlyb")],
-                ("base-a", "res.country") => &[(1, "base.es")],
-                ("base-b", "res.country") => &[(9, "base.es")],
-                ("base-a", "account.account.tag") => &[(5, "l10n.tag_a"), (6, "l10n.tag_b"), (7, "l10n.tag_c")],
-                ("base-b", "account.account.tag") => &[(15, "l10n.tag_a"), (17, "l10n.tag_c")],
-                _ => &[],
-            };
+            let table = xmlids(db, model);
             let mut out = serde_json::Map::new();
             for id in ids(args) {
                 let x = table.iter().find(|(i, _)| *i == id).map_or("", |(_, x)| *x);

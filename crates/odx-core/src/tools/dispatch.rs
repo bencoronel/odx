@@ -131,6 +131,7 @@ impl Core {
             "view" => self.tool_view(&client, arguments).await,
             "access" => self.tool_access(&client, arguments).await,
             "compare" => self.tool_compare(&client, arguments).await,
+            "copy_changes" => self.tool_copy_changes(&client, arguments).await,
             "download" => self.tool_download(&client, arguments).await,
             "terminals" => self.tool_terminals(&client, arguments).await,
             "terminal_read" => self.tool_terminal_read(&client, arguments).await,
