@@ -144,7 +144,7 @@ impl Core {
             .map(|p| {
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -373,6 +373,7 @@ impl Core {
             prompts: parse(&mut args, "prompts")?,
             environment_facts: parse(&mut args, "environment_facts")?,
             context_rules: parse(&mut args, "context_rules")?,
+            links: parse(&mut args, "links")?,
         };
         if let Some(id) = &draft.id {
             self.may_change_plugin(client, id, "plugin_save").await?;

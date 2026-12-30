@@ -518,7 +518,7 @@ fn parse_expires_in_str(raw: &str) -> Option<u64> {
 }
 
 /// `host` or `host:port` (when non-default) of an environment URL.
-fn env_host_authority(env_url: &str) -> String {
+pub(super) fn env_host_authority(env_url: &str) -> String {
     let Ok(parsed) = url::Url::parse(env_url) else {
         return String::new();
     };

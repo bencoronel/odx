@@ -20,6 +20,7 @@ mod files;
 mod headers;
 mod health;
 mod limits;
+mod links;
 mod mcp_context;
 mod parity;
 mod perf;

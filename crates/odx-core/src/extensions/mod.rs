@@ -29,6 +29,7 @@ mod credentials;
 mod facts;
 mod fetch;
 mod health;
+mod links;
 mod mcp_context;
 mod rules;
 mod sources;
@@ -38,6 +39,7 @@ pub use context_rules::*;
 pub use credentials::*;
 pub use facts::*;
 pub use health::*;
+pub use links::*;
 pub use mcp_context::*;
 pub use rules::*;
 pub use sources::*;
@@ -430,6 +432,7 @@ pub(super) fn keeps_reach(plugin: &Plugin, draft: &PluginDraft, environments: &[
         && plugin.prompts == draft.prompts
         && plugin.environment_facts == draft.environment_facts
         && plugin.context_rules == draft.context_rules
+        && plugin.links == draft.links
 }
 
 fn page_only() -> Vec<PluginPlacement> {
@@ -506,6 +509,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginContextRule>>", optional))]
     pub context_rules: Vec<PluginContextRule>,
+    /// External links opened from environment details, Ctrl+K and Terminal tables (URL templates).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginLink>>", optional))]
+    pub links: Vec<PluginLink>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -590,6 +597,10 @@ pub struct PluginDraft {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginContextRule>>", optional))]
     pub context_rules: Vec<PluginContextRule>,
+    /// External links opened from environment details, Ctrl+K and Terminal tables (URL templates).
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginLink>>", optional))]
+    pub links: Vec<PluginLink>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -836,6 +847,7 @@ impl Core {
             prompts: draft.prompts,
             environment_facts: draft.environment_facts,
             context_rules: draft.context_rules,
+            links: draft.links,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -954,6 +966,7 @@ impl Core {
                 prompts: old.prompts,
                 environment_facts: old.environment_facts,
                 context_rules: old.context_rules,
+                links: old.links,
             },
             author,
         )

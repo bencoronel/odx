@@ -369,7 +369,7 @@ impl Core {
     }
 
     /// Cached (and still fresh) facts for `env_id` from enabled plugins in scope.
-    fn cached_facts_in(&self, vault: &Vault, env_id: &str) -> Vec<EnvironmentFactValue> {
+    pub(super) fn cached_facts_in(&self, vault: &Vault, env_id: &str) -> Vec<EnvironmentFactValue> {
         let plugins: Vec<Plugin> = list(vault, PLUGIN).unwrap_or_default();
         let now = Instant::now();
         let cache = self

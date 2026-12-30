@@ -2,7 +2,7 @@ import PanelTitle, { chevron, panelToggle, useCollapsed } from "./PanelTitle";
 import SettingsTable from "./SettingsTable";
 import RulesPanel from "./RulesPanel";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ipc, type Environment, type EnvironmentDraft, type EnvironmentFactValue, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type Stage, type WriteMode } from "./ipc";
+import { ipc, type Environment, type EnvironmentDraft, type EnvironmentFactValue, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type ResolvedPluginLink, type Stage, type WriteMode } from "./ipc";
 import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
@@ -47,7 +47,7 @@ function readPinned(): string[] {
 const NO_PLUGINS: Plugin[] = [];
 const NO_FACTS: EnvironmentFactValue[] = [];
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -81,6 +81,8 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   sourcePlugins?: Plugin[];
   /** Turned-on plugins declaring environment facts (computed metadata). */
   factPlugins?: Plugin[];
+  /** Turned-on plugins declaring external links. */
+  linkPlugins?: Plugin[];
   /** Trigger a declarative HTTP environment source sync and diff review. */
   onSyncSource?: (pluginId: string, sourceId: string) => void;
   /** Chain credential flows for a list of environment ids. */
@@ -118,6 +120,14 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       return true;
     });
   }, [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins]);
+  const declaredLinkPlugins = useMemo(() => {
+    const seen = new Set<string>();
+    return [...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins, ...linkPlugins].filter((plugin) => {
+      if (seen.has(plugin.id) || plugin.enabled === false || !plugin.links?.length) return false;
+      seen.add(plugin.id);
+      return true;
+    });
+  }, [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins, linkPlugins]);
   const factsSignature = useMemo(
     () => [...new Set([...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`))].join(","),
     [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins],
@@ -488,6 +498,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           tabPlugins={renderPlugin ? tabPlugins : NO_PLUGINS} renderPlugin={renderPlugin && ((plugin) => renderPlugin(plugin, selected))}
           credentialPlugins={credentialPlugins}
           factPlugins={declaredFactPlugins}
+          linkPlugins={declaredLinkPlugins}
           cachedFacts={factsByEnv[selected.id] ?? NO_FACTS}
           onFactsChange={setEnvFacts}
           clone={async (name) => { setSelectedId((await clone(selected.id, name)).id); }}
@@ -554,7 +565,7 @@ function draftFrom(env: Environment, changes: Partial<EnvironmentDraft>): Enviro
 
 type DetailTab = "general" | "contextHeaders" | "rules" | `plugin:${string}`;
 
-function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, cachedFacts = NO_FACTS, onFactsChange }: {
+function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHandled, pendingCount, refresh, busy, envNames, allTags, allProjects, update, remove, clone, openShell, changeMode, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, cachedFacts = NO_FACTS, onFactsChange }: {
   env: Environment;
   pinned: boolean;
   togglePin: () => void;
@@ -576,6 +587,7 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   renderPlugin?: (plugin: Plugin) => ReactNode;
   credentialPlugins?: Plugin[];
   factPlugins?: Plugin[];
+  linkPlugins?: Plugin[];
   cachedFacts?: EnvironmentFactValue[];
   onFactsChange?: (envId: string, facts: EnvironmentFactValue[]) => void;
   update: (draft: EnvironmentDraft) => Promise<void>;
@@ -587,7 +599,17 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
   const [openedTabs, setOpenedTabs] = useState<string[]>([]);
   const [facts, setFacts] = useState<EnvironmentFactValue[]>(cachedFacts);
   const [factsLoading, setFactsLoading] = useState(false);
+  const [links, setLinks] = useState<ResolvedPluginLink[]>([]);
   useEffect(() => { setFacts(cachedFacts); }, [cachedFacts]);
+  const linksSignature = linkPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`).join(",");
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => ipc.pluginLinksResolve(env.id)).then((list) => {
+      if (live && Array.isArray(list)) setLinks(list);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [env.id, env.name, env.database, env.url, env.tags.join(","), env.stage, facts, linksSignature]);
+  const envLinks = useMemo(() => links.filter((link) => !link.model), [links]);
   const declaredFactPlugins = useMemo(
     () => factPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0 && (!plugin.environments?.length || plugin.environments.includes(env.id))),
     [factPlugins, env.id],
@@ -754,6 +776,7 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
       </section>
       <OrganizationPanel env={env} allProjects={allProjects} refresh={refresh} busy={busy} update={update} renaming={renaming} />
       <ConnectionPanel env={env} busy={busy} pendingCount={pendingCount} update={update} credentialPlugins={credentialPlugins} signingIn={signingIn} onSignIn={() => void signIn()} />
+      {envLinks.length > 0 && <ExternalLinksPanel links={envLinks} />}
       {showMetadata && <MetadataPanel facts={facts} loading={factsLoading} onRefresh={refreshFacts} />}
     </div>
     <div className="grid gap-3" hidden={tab !== "contextHeaders"}>
@@ -1071,6 +1094,19 @@ function ConnectionPanel({ env, busy, pendingCount, update, credentialPlugins = 
       {values && error && <div className={cx(panelBody, "border-t")}><Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
     </fieldset>}
   </form>;
+}
+
+function ExternalLinksPanel({ links }: { links: ResolvedPluginLink[] }) {
+  const { t } = useTranslation();
+  return <section className={panel} aria-label={t("environments.externalLinks.title")}>
+    <PanelHeader><h3>{t("environments.externalLinks.title")}</h3></PanelHeader>
+    <div className={cx(panelBody, "flex flex-wrap items-center gap-1.5")}>
+      {links.map((link) => <Button key={`${link.plugin_id}:${link.link_id}`} size="sm" data-tip={link.plugin_name}
+        onClick={() => void ipc.openExternal(link.url).catch(() => undefined)}>
+        <Icon name={isIconName(link.icon) ? link.icon : "external"} />{link.label}
+      </Button>)}
+    </div>
+  </section>;
 }
 
 function MetadataPanel({ facts, loading, onRefresh }: { facts: EnvironmentFactValue[]; loading: boolean; onRefresh: () => void }) {

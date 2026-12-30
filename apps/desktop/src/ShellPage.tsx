@@ -5,7 +5,7 @@ import { highlight } from "./shell/highlight";
 import { ContextPanel, EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
 import { isIds, isM2o, rowsTable, saveTable, type ExportFormat, type Link, type Table } from "./table";
-import type { PluginRecordAction } from "./pluginHost";
+import type { PluginRecordAction, PluginRecordLink } from "./pluginHost";
 import type { ToolResult } from "./PluginPage";
 import { CellActions, TableBlock, type TableViewAction } from "./TableBlock";
 import { environmentTableViews, PluginTableView } from "./shell/TableView";
@@ -44,7 +44,7 @@ const size = (bytes: number) => bytes < 1024 ? `${formatNumber(bytes)} B` : `${f
 /** A plugin tool typed as a command: `name rest of line`. */
 export type PluginCommand = { name: string; description: string; run: (args: string, environment: { id: string; name: string } | null) => Promise<ToolResult> };
 
-function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView, recordActions, pluginCommands, tablePlugins }: {
+function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView, recordActions, recordLinks, pluginCommands, tablePlugins }: {
   /** `command` runs once connected to `connectTo`. */
   envs: Environment[]; connectTo?: string | null; command?: string | null; onConnectHandled?: () => void; visible?: boolean;
   /** Requests from MCP agents (terminal_run, show); each is answered through ipc.agentReply and then reported handled. */
@@ -52,6 +52,8 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
   onSaveAsView?: (draft: SavedViewDraft) => void;
   /** Plugin actions under tables; each gets the tab's environment with the rows' ids. */
   recordActions?: ShellRecordAction[];
+  /** Plugin external links under tables of their model; each opens for the selected/first row. */
+  recordLinks?: ShellRecordLink[];
   pluginCommands?: PluginCommand[];
   /** Enabled plugins with the `table_view` placement; matching views render in place of a Terminal table. */
   tablePlugins?: Plugin[];
@@ -405,7 +407,7 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     {tabs.map((tab) => <div className="flex flex-1 min-h-0 min-w-0" key={tab.id} role="tabpanel" id={`shell-panel-${tab.id}`}
       aria-labelledby={`shell-tab-${tab.id}`} hidden={activeId !== tab.id}>
       <ShellSession tab={tab} envs={envs} active={visible && activeId === tab.id} onChange={refreshTabs} onPersist={persist} saveFailed={saveFailed} fontSize={fontSize} setFontSize={setFontSize}
-        aliases={aliases} setAliases={setAliases} onSaveAsView={onSaveAsView} recordActions={recordActions} pluginCommands={pluginCommands}
+        aliases={aliases} setAliases={setAliases} onSaveAsView={onSaveAsView} recordActions={recordActions} recordLinks={recordLinks} pluginCommands={pluginCommands}
         tablePlugins={tablePlugins} openShell={openShell}
         queued={tab.runs?.length ?? 0} />
     </div>)}
@@ -414,8 +416,9 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
 
 // `tab` keeps its identity while the session mutates it; the session re-renders from its own state.
 export type ShellRecordAction = PluginRecordAction;
+export type ShellRecordLink = PluginRecordLink;
 
-const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued, recordActions, pluginCommands, tablePlugins, openShell }: {
+const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued, recordActions, recordLinks, pluginCommands, tablePlugins, openShell }: {
   tab: ShellTab; envs: Environment[]; active: boolean; onChange: () => void; onPersist: () => void; saveFailed: boolean;
   /** How many commands wait in `tab.runs`; a change wakes the session to run them. */
   queued: number;
@@ -423,6 +426,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
   aliases: Record<string, string>; setAliases: (update: (aliases: Record<string, string>) => Record<string, string>) => void;
   onSaveAsView?: (draft: SavedViewDraft) => void;
   recordActions?: ShellRecordAction[];
+  recordLinks?: ShellRecordLink[];
   pluginCommands?: PluginCommand[];
   tablePlugins?: Plugin[];
   openShell: (environment: string, command?: string) => void;
@@ -1294,8 +1298,9 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     popOut: (table, footer) => latest.current.popOut(table, footer), aliases: aliasNames,
     recordActions: recordActions?.map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
     tableViews: tableViewActions,
+    recordLinks: recordLinks?.map((link) => ({ ...link, run: (id: number) => link.run({ environment: latest.current.tabEnv, model: link.model, id }) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions, tableViewActions]);
+  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions, recordLinks, tableViewActions]);
   const toggle = useCallback((id: number) => update((s) => ({
     ...s, entries: s.entries.map((e) => e.id === id && e.kind === "table" ? { ...e, expanded: !e.expanded } : e),
     // eslint-disable-next-line react-hooks/exhaustive-deps

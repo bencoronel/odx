@@ -29,10 +29,13 @@ export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolea
   /** Plugin actions for tables of their model; each gets the ids of the selected rows, or of every row. */
   recordActions?: RecordAction[];
   /** Plugin table views that match the table's model; each can replace the default table while toggled on. */
-  tableViews?: TableViewAction[] } | null>(null);
+  tableViews?: TableViewAction[];
+  /** Plugin external links for tables of their model; each opens for the selected/first row. */
+  recordLinks?: RecordLink[] } | null>(null);
 
 export type RecordAction = { key: string; label: string; icon: IconName; model: string; run: (ids: number[]) => void };
 export type TableViewAction = { key: string; label: string; model: string; render: (table: Table) => ReactNode };
+export type RecordLink = { key: string; label: string; icon: IconName; model: string; run: (id: number) => void };
 
 /** `pos` ("row:column") and `active` support keyboard navigation; `pin` keeps the column visible when scrolling sideways. */
 /** How a value reads once its field is known: selection labels, datetimes in local time, booleans as marks.
@@ -346,6 +349,12 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
           const picked = selectedRows.size ? [...selectedRows].sort((a, b) => a - b).map((r) => rows[r]).filter(Boolean) : rows;
           return at < 0 ? [] : picked.map((row) => row[at]).filter((id): id is number => Number.isInteger(id));
         }} hasIds={table.columns.includes("id")} />}
+        {table.model && <RecordLinkButtons model={table.model} id={() => {
+          const at = table.columns.indexOf("id");
+          const picked = selectedRows.size ? [...selectedRows].sort((a, b) => a - b).map((r) => rows[r]).filter(Boolean) : rows;
+          const value = at < 0 ? undefined : picked[0]?.[at];
+          return Number.isInteger(value) ? value as number : null;
+        }} hasIds={table.columns.includes("id")} />}
         {actions?.popOut && <button type="button" className="term-copy" aria-label={t("shell.openInWindow")} data-tip={t("shell.openInWindow")} onClick={() => actions.popOut?.(table, footer)}><Icon name="external" /></button>}
         <CopyTable table={{ ...table, rows }} />
       </span>
@@ -358,6 +367,13 @@ function RecordActionButtons({ model, ids, hasIds }: { model: string; ids: () =>
   const mine = hasIds ? actions?.recordActions?.filter((action) => action.model === model) ?? [] : [];
   return <>{mine.map((action) => <button key={action.key} type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
     data-tip={action.label} onClick={() => { const list = ids(); if (list.length) action.run(list); }}><Icon name={action.icon} />{action.label}</button>)}</>;
+}
+
+function RecordLinkButtons({ model, id, hasIds }: { model: string; id: () => number | null; hasIds: boolean }) {
+  const actions = useContext(CellActions);
+  const mine = hasIds ? actions?.recordLinks?.filter((link) => link.model === model) ?? [] : [];
+  return <>{mine.map((link) => <button key={link.key} type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
+    data-tip={link.label} onClick={() => { const value = id(); if (value !== null) link.run(value); }}><Icon name={link.icon} />{link.label}</button>)}</>;
 }
 
 const menuItem = "h-6 px-2 rounded-sm text-fg font-sans text-xs text-left cursor-pointer hover:bg-accent-soft focus-visible:bg-accent-soft";

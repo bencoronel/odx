@@ -451,6 +451,47 @@ the plugin off until reviewed.
 A plugin that also needs related records declares `"permissions": ["odoo:read"]` and
 `"models": ["res.partner"]` alongside the same placement and `table_views`.
 
+## Plugins: external links
+
+A plugin can declare external `links` to open from Odx: HTTPS (or loopback `http://localhost`,
+`http://127.0.0.1`, `http://[::1]`, or `{env.url}`) URL templates with no secrets. Each link has a
+unique `id` (up to 40 letters, digits, `_` or `-`), a `label`, an optional Odx `icon`, and an
+optional `model` (an Odoo model name). Link-only plugins are declarative and need no `html` or
+placement.
+
+```json
+{
+  "name": "Example Ops Links",
+  "links": [
+    {
+      "id": "instance",
+      "label": "Ops instance",
+      "icon": "globe",
+      "url": "https://ops.example.test/instances/{env.database}?v={fact:version}"
+    },
+    {
+      "id": "partner",
+      "label": "Partner details",
+      "icon": "user",
+      "url": "https://ops.example.test/res.partner/{id}?db={env.database}",
+      "model": "res.partner"
+    }
+  ]
+}
+```
+
+Templates allow `{env.url}`, `{env.host}`, `{env.database}`, `{env.name}`, `{env.stage}`,
+`{env.tags}` (sorted tags joined with `,`), and `{fact:KEY}`. `{fact:KEY}` reads the cached
+`environment_facts` of the environment: the declaring plugin's own facts first, then any other
+enabled plugin in scope (deterministically by plugin id and key); a missing fact hides the link
+instead of rendering a broken placeholder. Substituted values are URL-encoded except `{env.url}`
+and `{env.host}`. Links with a `model` may also use `{model}` and `{id}`; they appear under Terminal
+tables of that model (opening for the selected or first row), while environment links appear in the
+environment's **External links** panel and in Ctrl+K as `<label> · <environment>`. Secrets
+(`{{secret:...}}`, `{secret...}`), unknown placeholders, plain `http://` to non-loopback hosts and
+non-web schemes are rejected. The final URL is validated and opened in the browser through
+`openExternal`; changing `links` turns the plugin off until reviewed.
+
 ## Plugins: environment sources
 
 A plugin with the `environment_sources` permission can declare one or more `environment_sources` that

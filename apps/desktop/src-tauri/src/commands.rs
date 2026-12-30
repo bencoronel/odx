@@ -427,6 +427,35 @@ pub async fn environment_facts_cached(
         .await
         .map_err(AppError::from)
 }
+/// Resolved external links of a plugin for one environment, optionally rendered for one record.
+#[tauri::command]
+pub async fn plugin_links_resolve(
+    environment_id: String,
+    model: Option<String>,
+    record_id: Option<i64>,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::ResolvedPluginLink>, AppError> {
+    let record = match (model, record_id) {
+        (Some(model), Some(id)) => Some((model, id)),
+        (None, None) => None,
+        _ => return Err(AppError::new("app.invalid_input")),
+    };
+    core.resolve_plugin_links(
+        &environment_id,
+        record.as_ref().map(|(model, id)| (model.as_str(), *id)),
+    )
+    .await
+    .map_err(AppError::from)
+}
+/// Environment-level external links of every environment, keyed by environment id.
+#[tauri::command]
+pub async fn plugin_links_resolve_all(
+    core: State<'_, Arc<Core>>,
+) -> Result<std::collections::BTreeMap<String, Vec<odx_core::ResolvedPluginLink>>, AppError> {
+    core.resolve_all_plugin_links()
+        .await
+        .map_err(AppError::from)
+}
 /// Fetch a declarative HTTP environment source and return its diff against the vault.
 #[tauri::command]
 pub async fn plugin_source_fetch(

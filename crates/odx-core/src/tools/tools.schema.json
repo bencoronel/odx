@@ -2946,6 +2946,23 @@
             "required": ["id"],
             "additionalProperties": false
           }
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "External links opened from environment details, Ctrl+K and Terminal tables. URL templates must start with https://, a loopback http:// URL or {env.url}, never allow secrets, and may use {env.url}, {env.host}, {env.database}, {env.name}, {env.stage}, {env.tags}, {fact:KEY} and, on model links, {model} and {id}. Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,40}$", "description": "Stable link id, unique within the plugin." },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Label shown on the button or command palette entry." },
+              "icon": { "type": "string", "maxLength": 20, "pattern": "^[a-z]*$", "description": "Optional Odx icon name (lowercase letters)." },
+              "url": { "type": "string", "minLength": 1, "maxLength": 512, "description": "URL template: https://, http://localhost/127.0.0.1/[::1], or {env.url}." },
+              "model": { "type": "string", "description": "Optional Odoo model: the link appears under Terminal tables of this model and may use {model} and {id}." }
+            },
+            "required": ["id", "label", "url"],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

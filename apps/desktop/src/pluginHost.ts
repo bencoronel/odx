@@ -37,5 +37,8 @@ export const usePendingApprovals = () => approvals.use().all;
 /** A plugin's button under tables of its model; `run` opens the plugin with the rows' ids. */
 export type PluginRecordAction = { key: string; plugin: string; action: string; label: string; icon: IconName; model: string;
   run: (target: { environment?: { id: string; name: string }; model: string; ids: number[] }) => void };
+/** A plugin's external link under tables of its model; `run` resolves and opens it for one record. */
+export type PluginRecordLink = { key: string; plugin: string; link: string; label: string; icon: IconName; model: string;
+  run: (target: { environment?: { id: string; name: string }; model: string; id: number }) => void };
 /** The record actions of turned-on plugins, for tables outside the Terminal (dashboard widgets). */
 export const PluginRecordActions = createContext<PluginRecordAction[]>([]);

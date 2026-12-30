@@ -846,6 +846,9 @@
       "removedBadge": "Remove",
       "apply": "Apply selected ({{count}})",
       "appliedNotice": "Synced environments: {{created}} created, {{updated}} updated, {{removed}} removed."
+    },
+    "externalLinks": {
+      "title": "External links"
     }
   },
   "headerInput": {
@@ -1476,7 +1479,8 @@
     "shell": "Terminal",
     "keysMove": "move",
     "keysOpen": "open",
-    "keysShell": "open in Terminal"
+    "keysShell": "open in Terminal",
+    "externalLink": "{{label}} · {{environment}}"
   },
   "contextMenu": {
     "label": "Text actions",
@@ -2096,7 +2100,8 @@
       "environmentSources": "environment sources",
       "environmentFacts": "environment facts",
       "mcpContext": "agent context",
-      "contextRules": "context rules"
+      "contextRules": "context rules",
+      "externalLinks": "external links"
     },
     "tools": "Tools (Terminal commands and agent tools)",
     "environments": "Environments",
@@ -2108,7 +2113,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, table views, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts, context rules and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, table views, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts, context rules, external links and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2134,6 +2139,7 @@
     "clearProfile": "Clear {{flow}} profile",
     "profileCleared": "Cleared the saved browser profile for {{flow}}.",
     "profileEmpty": "No saved browser profile was stored for {{flow}}.",
-    "persistentProfileWarning": "A flow uses a persistent browser profile: session cookies stay in a dedicated per-flow directory between sign-ins (less isolation in exchange for less friction). You can clear it anytime in Settings > Plugins."
+    "persistentProfileWarning": "A flow uses a persistent browser profile: session cookies stay in a dedicated per-flow directory between sign-ins (less isolation in exchange for less friction). You can clear it anytime in Settings > Plugins.",
+    "links": "External links"
   }
 }

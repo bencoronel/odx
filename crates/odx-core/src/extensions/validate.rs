@@ -233,6 +233,7 @@ pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
         || !draft.health_checks.is_empty()
         || !draft.environment_sources.is_empty()
         || !draft.environment_facts.is_empty()
+        || !draft.links.is_empty()
         || !draft.resources.is_empty()
         || !draft.prompts.is_empty()
         || !draft.context_rules.is_empty()
@@ -324,6 +325,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     let health_checks = health::clean_health_checks(&draft.health_checks, &permissions, &models)?;
     let environment_facts =
         facts::clean_environment_facts(&draft.environment_facts, &permissions, &models)?;
+    let links = links::clean_plugin_links(&draft.links)?;
     if has_env_sources == draft.environment_sources.is_empty() {
         return Err(invalid(
             "environment_sources permission needs environment_sources, and environment_sources need environment_sources permission",
@@ -386,6 +388,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         prompts,
         environment_facts,
         context_rules,
+        links,
         ..draft
     })
 }
@@ -624,6 +627,7 @@ mod tests {
             prompts: Vec::new(),
             environment_facts: Vec::new(),
             context_rules: Vec::new(),
+            links: Vec::new(),
         };
         let PluginDraft {
             name,

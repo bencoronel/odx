@@ -3,7 +3,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, isIconName, type IconName } from "./Icon";
 import { PAGE_ORDER, pages, shortcut, type Page, type PluginEntry } from "./Sidebar";
-import type { Dashboard, Environment } from "./ipc";
+import { ipc, type Dashboard, type Environment, type ResolvedPluginLink } from "./ipc";
 import { modeTone } from "./ModeSelect";
 import { StageBadge } from "./StageBadge";
 import { hostOf } from "./hosts";
@@ -21,7 +21,7 @@ const FIRST_ROWS = 40;
 const ROWS_STEP = 100;
 
 /** Ctrl+K anywhere while unlocked; the Terminal binds no Ctrl+K, so it wins there too. Confirmation dialogs keep the keyboard. */
-export default function CommandPalette({ open, setOpen, envs, dashboards, onOpenDashboard, plugins = [], openPlugin, pluginCommands = [], setPage, showEnvironment, openShell, lock, newEnvironment, signInAll, toggleTheme, themeIsDark }: {
+export default function CommandPalette({ open, setOpen, envs, dashboards, onOpenDashboard, plugins = [], openPlugin, pluginCommands = [], environmentLinks = [], setPage, showEnvironment, openShell, lock, newEnvironment, signInAll, toggleTheme, themeIsDark }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   envs: Environment[];
@@ -31,6 +31,8 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
   openPlugin?: (id: string) => void;
   /** Plugins' own commands (actions without a model). */
   pluginCommands?: { id: string; label: string; keywords: string; icon: IconName; run: () => void }[];
+  /** Resolved environment-level plugin links. */
+  environmentLinks?: { env: Environment; link: ResolvedPluginLink }[];
   setPage: (page: Page) => void;
   showEnvironment: (env: Environment) => void;
   openShell: (env: Environment) => void;
@@ -67,6 +69,13 @@ export default function CommandPalette({ open, setOpen, envs, dashboards, onOpen
       keywords: `${d.description} ${d.tags.join(" ")}`, run: () => onOpenDashboard(d.id),
     })) : []),
     ...pluginCommands.map((command): Action => ({ ...command, id: `plugin-command-${command.id}`, group: "actions", keywords: `${command.keywords} plugin` })),
+    ...environmentLinks.map(({ env, link }): Action => ({
+      id: `env-link-${env.id}-${link.plugin_id}-${link.link_id}`, group: "actions",
+      label: t("palette.externalLink", { label: link.label, environment: env.name }),
+      keywords: `${link.label} ${link.plugin_name} ${env.name} ${env.database} external link`,
+      icon: isIconName(link.icon) ? link.icon : "external",
+      run: () => { void ipc.openExternal(link.url).catch(() => undefined); },
+    })),
     ...(signInAll ? [{ id: "sign-in-all", group: "actions" as const, label: t(signInAll.needsOnly ? "environments.signInAllNeeds" : "environments.signInAll", { count: signInAll.count }), keywords: "sign in login credentials batch", icon: "key" as const, run: signInAll.run }] : []),
     ...(newEnvironment ? [{ id: "new-env", group: "actions" as const, label: t("environments.newEnvironment"), icon: "plus" as const, hint: "Ctrl+N", run: newEnvironment }] : []),
     ...(toggleTheme ? [{ id: "theme", group: "actions" as const, label: t(themeIsDark ? "app.theme.useLight" : "app.theme.useDark"), icon: (themeIsDark ? "sun" : "moon") as IconName, run: toggleTheme }] : []),

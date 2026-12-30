@@ -3,7 +3,7 @@ import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type SavedViewDraft, type ServiceStatus } from "./ipc";
 import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
 import EnvironmentSourceDialog from "./EnvironmentSourceDialog";
 import { resolveCredentialFlow } from "./EnvironmentForm";
@@ -20,7 +20,7 @@ import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
 import { Icon, isIconName } from "./Icon";
 import type { PluginContext, ToolResult } from "./PluginPage";
-import { PluginRecordActions, setPendingApprovals, type PluginRecordAction } from "./pluginHost";
+import { PluginRecordActions, setPendingApprovals, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
 import { recordIds } from "./ApprovalDetails";
 import { Banner, Button, Chip, IconButton, Props, appWindow, field, toast, method, methodTone } from "./ui";
 import Sidebar, { PAGE_ORDER, pages, pluginPage, type Page } from "./Sidebar";
@@ -177,6 +177,7 @@ export default function App() {
   const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
   const sourcePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("environment_sources") && (plugin.environment_sources?.length ?? 0) > 0), [enabledPlugins]);
   const factPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0), [enabledPlugins]);
+  const linkPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.links?.length ?? 0) > 0), [enabledPlugins]);
   useEffect(() => setPendingApprovals(pending), [pending]);
   const enabledRef = useRef(enabledPlugins);
   enabledRef.current = enabledPlugins;
@@ -267,6 +268,17 @@ export default function App() {
   }, [status]);
   const agentHandled = useCallback((id: number) => setAgentRequests((current) => current.filter((request) => request.id !== id)), []);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Resolved environment-level plugin links, keyed by environment id (refreshed when plugins, environments or the palette change).
+  const [environmentLinks, setEnvironmentLinks] = useState<Record<string, ResolvedPluginLink[]>>({});
+  const linksSignature = useMemo(() => `${enabledPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`).join(",")}|${envs.map((env) => `${env.id}:${env.name}:${env.database}`).join(",")}`, [enabledPlugins, envs]);
+  useEffect(() => {
+    if (status !== "unlocked") { setEnvironmentLinks({}); return; }
+    let live = true;
+    void Promise.resolve().then(() => ipc.pluginLinksResolveAll()).then((map) => {
+      if (live && map && typeof map === "object") setEnvironmentLinks(map);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [status, linksSignature, paletteOpen]);
   const [shellTarget, setShellTarget] = useState<{ env: string; command?: string } | null>(null);
   const [viewDraft, setViewDraft] = useState<SavedViewDraft | null>(null);
   const [decision, setDecision] = useState<{ approvals: Pending[]; approve: boolean } | null>(null);
@@ -533,6 +545,18 @@ export default function App() {
     key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!,
     run: ({ environment, model, ids }) => openPlugin(plugin.id, { action: action.id, model, ids, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }),
   }))), [enabledPlugins, openPlugin]);
+  const shellLinks = useMemo(() => enabledPlugins.flatMap((plugin) => (plugin.links ?? []).filter((link) => link.model).map((link): PluginRecordLink => ({
+    key: `${plugin.id}:${link.id}`, plugin: plugin.id, link: link.id, label: link.label, icon: isIconName(link.icon) ? link.icon : "external", model: link.model!,
+    run: ({ environment, model, id }) => {
+      if (!environment) return;
+      void ipc.pluginLinksResolve(environment.id, { model, id }).then((links) => {
+        const resolved = links.find((item) => item.plugin_id === plugin.id && item.link_id === link.id);
+        if (resolved) return ipc.openExternal(resolved.url);
+        return undefined;
+      }, () => undefined);
+    },
+  }))), [enabledPlugins]);
+  const paletteEnvLinks = useMemo(() => envs.flatMap((env) => (environmentLinks[env.id] ?? []).filter((link) => !link.model).map((link) => ({ env, link }))), [envs, environmentLinks]);
   const paletteCommands = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => !action.model).map((action) => ({
     id: `${plugin.id}:${action.id}`, label: action.label, keywords: plugin.name, icon: isIconName(plugin.icon) ? plugin.icon : "code" as const,
     run: () => openPlugin(plugin.id, { action: action.id }),
@@ -588,7 +612,7 @@ export default function App() {
         {shellVisited && <PageVisibleProvider value={page === "shell"}><PageLoadBoundary>
           <ShellPage envs={envs} visible={page === "shell"} connectTo={shellTarget?.env} command={shellTarget?.command} onConnectHandled={onShellHandled}
             agentRequests={agentRequests} onAgentHandled={agentHandled}
-            onSaveAsView={onSaveAsView} recordActions={shellActions} pluginCommands={pluginCommands} tablePlugins={tablePlugins} />
+            onSaveAsView={onSaveAsView} recordActions={shellActions} recordLinks={shellLinks} pluginCommands={pluginCommands} tablePlugins={tablePlugins} />
         </PageLoadBoundary></PageVisibleProvider>}
       </div>
       {pane("settings", () => <SettingsPage theme={theme} setTheme={setTheme} savedThemes={savedThemes} plugins={plugins} reloadExtensions={loadExtensions} busy={busy} pendingCount={pending.length}
@@ -600,7 +624,7 @@ export default function App() {
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
-        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} factPlugins={factPlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
+        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} factPlugins={factPlugins} linkPlugins={linkPlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
@@ -623,7 +647,7 @@ export default function App() {
       openWriteNames={envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent").map((e) => e.name)}
       openOpenWrites={() => { setOpenWritesSignal((n) => n + 1); setPage("environments"); }}
       openMcp={() => setPage("mcp")} openApprovals={() => setPage("approvals")} plugins={enabledPlugins} openPlugin={openPlugin} />
-    <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} dashboards={dashboardList} onOpenDashboard={openDashboard} plugins={pagePlugins} openPlugin={openPlugin} pluginCommands={paletteCommands} setPage={setPage} lock={requestLock}
+    <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} dashboards={dashboardList} onOpenDashboard={openDashboard} plugins={pagePlugins} openPlugin={openPlugin} pluginCommands={paletteCommands} environmentLinks={paletteEnvLinks} setPage={setPage} lock={requestLock}
       showEnvironment={(env) => { setEnvironmentFocus(env.id); setPage("environments"); }}
       openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
       newEnvironment={() => { setPage("environments"); setCreatingEnvironment(true); }}

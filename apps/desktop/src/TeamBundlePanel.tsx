@@ -299,6 +299,7 @@ export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ...(plugin.prompts?.length ? { prompts: plugin.prompts } : {}),
   ...(plugin.environment_facts?.length ? { environment_facts: plugin.environment_facts } : {}),
   ...(plugin.context_rules?.length ? { context_rules: plugin.context_rules } : {}),
+  ...(plugin.links?.length ? { links: plugin.links } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -323,7 +324,7 @@ function parseThemes(raw: unknown): BundleTheme[] {
 const pluginKey = (plugin: Omit<PluginDraft, "id">) => plugin.html.trim() || JSON.stringify({
   permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, table_views: plugin.table_views ?? [], actions: plugin.actions, hosts: plugin.hosts,
   tools: plugin.tools ?? [], credential_flows: plugin.credential_flows ?? [], rule_packs: plugin.rule_packs ?? [],
-  health_checks: plugin.health_checks ?? [], environment_sources: plugin.environment_sources ?? [],
+  health_checks: plugin.health_checks ?? [], environment_sources: plugin.environment_sources ?? [], links: plugin.links ?? [],
 });
 
 export function parsePlugins(raw: unknown): BundlePlugin[] {
@@ -352,6 +353,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     ...(Array.isArray(p.prompts) ? { prompts: p.prompts as BundlePlugin["prompts"] } : {}),
     ...(Array.isArray(p.environment_facts) ? { environment_facts: p.environment_facts as BundlePlugin["environment_facts"] } : {}),
     ...(Array.isArray(p.context_rules) ? { context_rules: p.context_rules as BundlePlugin["context_rules"] } : {}),
+    ...(Array.isArray(p.links) ? { links: p.links as BundlePlugin["links"] } : {}),
   }));
 }
 

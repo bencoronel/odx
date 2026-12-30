@@ -127,6 +127,8 @@
     "allow-plugin-clear-credential-profile",
     "allow-plugin-report-health-check",
     "allow-plugin-report-fact",
+    "allow-plugin-links-resolve",
+    "allow-plugin-links-resolve-all",
     "allow-plugin-source-fetch",
     "allow-plugin-source-diff",
     "allow-plugin-source-apply",

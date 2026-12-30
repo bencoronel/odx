@@ -5,6 +5,7 @@ import type { PluginContextRule } from "./PluginContextRule";
 import type { PluginEnvironmentFact } from "./PluginEnvironmentFact";
 import type { PluginEnvironmentSource } from "./PluginEnvironmentSource";
 import type { PluginHealthCheck } from "./PluginHealthCheck";
+import type { PluginLink } from "./PluginLink";
 import type { PluginPermission } from "./PluginPermission";
 import type { PluginPlacement } from "./PluginPlacement";
 import type { PluginPrompt } from "./PluginPrompt";
@@ -66,6 +67,10 @@ environment_facts?: Array<PluginEnvironmentFact>,
  * Context transformation rules applied before calls when it holds the `context_rules` permission.
  */
 context_rules?: Array<PluginContextRule>, 
+/**
+ * External links opened from environment details, Ctrl+K and Terminal tables (URL templates).
+ */
+links?: Array<PluginLink>, 
 /**
  * Only the user turns a plugin on, after reviewing its permissions.
  */

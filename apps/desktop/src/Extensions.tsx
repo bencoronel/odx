@@ -113,6 +113,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     plugin.health_checks?.length ? t("plugins.declarative.healthChecks") : null,
     plugin.environment_sources?.length ? t("plugins.declarative.environmentSources") : null,
     plugin.environment_facts?.length ? t("plugins.declarative.environmentFacts") : null,
+    plugin.links?.length ? t("plugins.declarative.externalLinks") : null,
     plugin.resources?.length || plugin.prompts?.length ? t("plugins.declarative.mcpContext") : null,
     plugin.context_rules?.length ? t("plugins.declarative.contextRules") : null,
   ].filter((item): item is string => !!item);
@@ -141,6 +142,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.environment_facts && plugin.environment_facts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentFacts")}:</span>{plugin.environment_facts.map((fact) => <code key={fact.key} className={metaPill}>{fact.label} ({fact.kind})</code>)}</li>}
     {plugin.context_rules && plugin.context_rules.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.contextRules")}:</span>{plugin.context_rules.map((rule) => <code key={rule.id} className={metaPill}>{rule.id}</code>)}</li>}
     {plugin.table_views && plugin.table_views.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tableViews")}:</span>{plugin.table_views.map((view) => <code key={view.model} className={metaPill}>{view.label} ({view.model})</code>)}</li>}
+    {plugin.links && plugin.links.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.links")}:</span>{plugin.links.map((link) => <code key={link.id} className={metaPill}>{link.label}{link.model ? ` (${link.model})` : ""}</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;
