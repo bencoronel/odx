@@ -31,7 +31,7 @@ pub(crate) mod vault;
 pub(crate) mod views;
 
 pub use activity::{ActivityCursor, ActivityEvent, ActivityFilter, ActivityPage};
-pub use approval::{ApprovalNotice, PendingApproval};
+pub use approval::{ApprovalNotice, Corrections, PendingApproval};
 pub use audit::AuditDetails;
 pub use backup::{BackupFile, BackupView};
 pub use clients::{

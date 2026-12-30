@@ -207,8 +207,10 @@ impl Core {
         let submitted = self
             .submit_mutation(client, &target, call, effect, !wait_approval)
             .await?;
-        let (data, up, approval_wait) = match submitted {
-            crate::approval::Submitted::Done(data, up, wait) => (data, up, wait),
+        let (data, up, approval_wait, corrected) = match submitted {
+            crate::approval::Submitted::Done(data, up, wait, corrected) => {
+                (data, up, wait, corrected)
+            }
             crate::approval::Submitted::Pending { id, expires_at } => {
                 let mut meta = Map::new();
                 checked.write_meta(&mut meta);
@@ -228,6 +230,9 @@ impl Core {
             "approval_wait_ms".into(),
             json!(approval_wait.as_millis() as u64),
         );
+        if let Some(values) = corrected {
+            meta.insert(crate::approval::CORRECTED.into(), values);
+        }
         let data = normalize_mutation_result(name, data);
         let mut out = ToolOutput {
             data,
@@ -664,7 +669,7 @@ impl Core {
             .submit_mutation(client, target, prepared.call, effect, true)
             .await?;
         let outcome = match submitted {
-            crate::approval::Submitted::Done(data, up, _) => {
+            crate::approval::Submitted::Done(data, up, _, _) => {
                 batch_up.absorb(&up);
                 BatchOpOutcome::Executed(normalize_mutation_result(&prepared.op, data))
             }

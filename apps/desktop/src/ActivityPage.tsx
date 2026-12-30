@@ -135,6 +135,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
     {creatingRule && <RuleDialog initial={fromActivity(event, detail?.request)} open onOpenChange={(open) => { if (!open) setCreatingRule(false); }} onSaved={() => setCreatingRule(false)} />}
     {detail === undefined ? null : !detail ? <p className="text-fg-3 text-sm">{t("activity.oldRecord")}</p> : <>
       {detail.request && <Payload title={t("activity.request")} payload={detail.request} />}
+      {detail.requested && <Payload title={t("activity.requested")} payload={detail.requested} />}
       {detail.redacted_fields?.length ? <Banner tone="info" className="flex-col gap-1">
         <span className="flex items-center gap-1.5 font-medium text-fg"><Icon name="shield" className="text-info" />{t("activity.redactedFields")}</span>
         <span className="flex flex-wrap items-center gap-1.5">{detail.redacted_fields.map((f) => <code key={f} className="px-1.5 py-0.5 rounded-sm bg-surface border border-line text-fg text-xs">{f}</code>)}</span>

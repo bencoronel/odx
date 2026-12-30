@@ -3,7 +3,7 @@
 use crate::ErrorCode;
 use crate::audit::AuditOutcome;
 use crate::{
-    approval::{Approval, Decision, State},
+    approval::{Approval, Corrections, Decision, State},
     audit::{AuditDetails, AuditLog, AuditRequest},
     clients::ClientIdentity,
     config::Environment,
@@ -107,7 +107,8 @@ pub(crate) fn revoke_all(pending: &mut HashMap<String, Approval>) -> Vec<String>
 /// Final outcome delivered to an approval's waiting client.
 #[derive(Debug)]
 pub(crate) enum ApprovalEnd {
-    Executed(Value, Upstream),
+    /// Result, upstream metrics and, when a person corrected them, the values sent.
+    Executed(Value, Upstream, Option<Value>),
     /// Optional human reason, relayed to the agent.
     Rejected(Option<String>),
     Revoked,
@@ -121,8 +122,11 @@ pub(crate) struct Detached {
     pub(crate) client_id: String,
     pub(crate) created: Instant,
     /// None while undecided or running.
-    pub(crate) outcome: Option<std::result::Result<Value, ToolError>>,
+    /// The result comes with the values sent when a person corrected them.
+    pub(crate) outcome: Option<std::result::Result<(Value, Option<Value>), ToolError>>,
 }
+/// Where the client finds the values a person corrected before approving.
+pub(crate) const CORRECTED: &str = "values_corrected_by_user";
 /// Undecided requests at once, in all and per environment: enough for a script's batch, few enough to review.
 const MAX_PENDING: usize = 200;
 const MAX_PENDING_PER_ENVIRONMENT: usize = 50;
@@ -133,8 +137,8 @@ const DETACHED_TTL: Duration = Duration::from_secs(3600);
 
 /// How submit ended for its caller.
 pub(crate) enum Submitted {
-    /// Result, upstream metrics and the human wait.
-    Done(Value, Upstream, Duration),
+    /// Result, upstream metrics, the human wait and the values sent when a person corrected them.
+    Done(Value, Upstream, Duration, Option<Value>),
     /// Registered with wait_approval=false; approval_status reports its outcome.
     Pending {
         id: String,
@@ -299,8 +303,12 @@ impl Core {
                             .is_some_and(|p| matches!(p.state, State::Approved | State::Sent));
                         json!({"approval_id": id, "status": if running { "running" } else { "pending" }})
                     }
-                    Some(Ok(result)) => {
-                        json!({"approval_id": id, "status": "executed", "result": result})
+                    Some(Ok((result, corrected))) => {
+                        let mut status = json!({"approval_id": id, "status": "executed", "result": result});
+                        if let Some(values) = corrected {
+                            status[CORRECTED] = values.clone();
+                        }
+                        status
                     }
                     Some(Err(error)) => {
                         let status = match error.code {
@@ -339,7 +347,13 @@ impl Core {
     }
     /// Deliver the human decision and outcome to any waiting client.
     pub async fn decide(&self, id: &str, approve: bool) -> Result<Value> {
-        self.decide_measured(id, approve, None)
+        self.decide_measured(id, approve, None, &Vec::new())
+            .await
+            .map(|(value, _)| value)
+    }
+    /// Approve with some values corrected: they pass the same checks before being sent, and the client is told what was sent.
+    pub async fn approve_corrected(&self, id: &str, corrections: &Corrections) -> Result<Value> {
+        self.decide_measured(id, true, None, corrections)
             .await
             .map(|(value, _)| value)
     }
@@ -348,7 +362,7 @@ impl Core {
         let reason = reason
             .map(|r| r.trim().chars().take(500).collect::<String>())
             .filter(|r| !r.is_empty());
-        self.decide_measured(id, false, reason)
+        self.decide_measured(id, false, reason, &Vec::new())
             .await
             .map(|(value, _)| value)
     }
@@ -358,15 +372,16 @@ impl Core {
         id: &str,
         approve: bool,
         reason: Option<String>,
+        corrections: &Corrections,
     ) -> Result<(Value, Upstream)> {
         // Only the winning decision closes the request.
-        let (env, call, client, details) = self.claim(id, approve).await?;
+        let (env, call, client, details, corrected) = self.claim(id, approve, corrections).await?;
         let result = self.dispatch(id, approve, env, call, client, details).await;
         let mut s = self.inner.lock().await;
         if let Some(tx) = s.waiters.remove(id) {
             let end = match &result {
                 Ok(_) if !approve => ApprovalEnd::Rejected(reason),
-                Ok((value, up)) => ApprovalEnd::Executed(value.clone(), *up),
+                Ok((value, up)) => ApprovalEnd::Executed(value.clone(), *up, corrected),
                 Err(error) => ApprovalEnd::Failed(error.duplicate()),
             };
             let _ = tx.send(end);
@@ -378,23 +393,28 @@ impl Core {
         &self,
         id: &str,
         approve: bool,
+        corrections: &Corrections,
     ) -> Result<(
         Environment,
         crate::approval::ApprovalCall,
         Option<String>,
         AuditDetails,
+        Option<Value>,
     )> {
         let mut s = self.inner.lock().await;
         let v = s.vault()?;
-        let env_id = s
+        let mut call = s
             .pending
             .get(id)
             .ok_or(OdxError::ApprovalUnavailable)?
             .call
-            .environment_id
             .clone();
-        let env = v.data().connection_environment(&env_id)?;
+        let env = v.data().connection_environment(&call.environment_id)?;
         let now = v.now();
+        let (corrected, asked) = match super::correct::correct(&mut call, corrections)? {
+            Some(corrected) => (Some(corrected.sent), Some(corrected.asked)),
+            None => (None, None),
+        };
         let p = s.pending.get_mut(id).ok_or(OdxError::ApprovalUnavailable)?;
         p.decide(
             if approve {
@@ -406,7 +426,12 @@ impl Core {
         )?;
         let mut details = p.details.clone();
         details.authorization = Some(p.authorization());
-        Ok((env, p.call.clone(), p.client_id.clone(), details))
+        if let Some(asked) = &asked {
+            details.correct(&env, &call, asked);
+            p.call = call.clone();
+            p.details = details.clone();
+        }
+        Ok((env, call, p.client_id.clone(), details, corrected))
     }
     async fn dispatch(
         &self,
@@ -691,17 +716,19 @@ impl Core {
         let Some(mut waiter) = waiter else {
             // Free-write/rule execution uses the human-approval path in a separate task. Cancellation or disconnect cannot interrupt sent writes or their outcome audit.
             let core = self.clone();
-            return tokio::spawn(async move { core.decide_measured(&id, true, None).await })
-                .await
-                .map_err(|_| {
-                    ToolError::new(
-                        ErrorCode::UncertainResult,
-                        "execution interrupted; Odoo may have applied the write",
-                        Outcome::Uncertain,
-                    )
-                })?
-                .map(|(value, up)| Submitted::Done(value, up, Duration::ZERO))
-                .map_err(Into::into);
+            return tokio::spawn(async move {
+                core.decide_measured(&id, true, None, &Vec::new()).await
+            })
+            .await
+            .map_err(|_| {
+                ToolError::new(
+                    ErrorCode::UncertainResult,
+                    "execution interrupted; Odoo may have applied the write",
+                    Outcome::Uncertain,
+                )
+            })?
+            .map(|(value, up)| Submitted::Done(value, up, Duration::ZERO, None))
+            .map_err(Into::into);
         };
         // Register in a separate task with the guard armed before awaiting it; cancellation removes the request after registration completes.
         let logging = {
@@ -781,7 +808,7 @@ impl Core {
                 let outcome = core
                     .await_decision(&pending, deadline, &mut waiter, requested)
                     .await
-                    .map(|(value, _, _)| value);
+                    .map(|(value, _, _, corrected)| (value, corrected));
                 if let Some(entry) = core.inner.lock().await.detached.get_mut(&pending) {
                     entry.outcome = Some(outcome);
                 }
@@ -792,7 +819,7 @@ impl Core {
             .await_decision(&id, deadline, &mut waiter, requested)
             .await;
         guard.armed = false;
-        result.map(|(value, up, wait)| Submitted::Done(value, up, wait))
+        result.map(|(value, up, wait, corrected)| Submitted::Done(value, up, wait, corrected))
     }
 
     /// Wait for the human decision until `deadline`, then report how the request ended.
@@ -802,7 +829,7 @@ impl Core {
         deadline: Instant,
         waiter: &mut oneshot::Receiver<ApprovalEnd>,
         requested: Instant,
-    ) -> Result<(Value, Upstream, Duration), ToolError> {
+    ) -> Result<(Value, Upstream, Duration, Option<Value>), ToolError> {
         let end = match tokio::time::timeout_at(deadline.into(), &mut *waiter).await {
             Ok(end) => end,
             Err(_) => match self.withdraw(id, true).await {
@@ -823,9 +850,9 @@ impl Core {
                 "request revoked",
                 Outcome::NotSent,
             )),
-            Ok(ApprovalEnd::Executed(value, up)) => {
+            Ok(ApprovalEnd::Executed(value, up, corrected)) => {
                 let wait = up.started.saturating_duration_since(requested);
-                Ok((value, up, wait))
+                Ok((value, up, wait, corrected))
             }
             Ok(ApprovalEnd::Rejected(reason)) => Err(ToolError::new(
                 ErrorCode::ApprovalRejected,

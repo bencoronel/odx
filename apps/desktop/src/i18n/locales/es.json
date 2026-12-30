@@ -564,7 +564,12 @@
     "unlinkWarning_one": "Al aprobar se elimina definitivamente este registro",
     "unlinkWarning_other": "Al aprobar se eliminan definitivamente estos {{count}} registros",
     "replacedHint": "La solicitud en la que estabas ha caducado o se ha cancelado. Esta es otra.",
-    "replacedContinue": "Revisar esta"
+    "replacedContinue": "Revisar esta",
+    "correct": "Corregir valores…",
+    "correctField": "Nuevo valor de {{field}}",
+    "correctHint": "Solo se pueden corregir valores simples. Al agente se le dice qué se ha enviado.",
+    "discardCorrections": "Descartar cambios",
+    "approveCorrected": "Aprobar corregido"
   },
   "passwordPage": {
     "current": "Contraseña actual",
@@ -1010,7 +1015,8 @@
       "confirm": "Deshacer",
       "more_one": "y {{count}} cambio más",
       "more_other": "y {{count}} cambios más"
-    }
+    },
+    "requested": "El agente había pedido"
   },
   "shell": {
     "initial": "Odx Terminal · \\? para ver la ayuda",
@@ -1448,7 +1454,8 @@
       "environmentBatchSignInEmpty": "No hay entornos en los que iniciar sesión.",
       "undoUnavailable": "Esta escritura no se puede deshacer automáticamente.",
       "undoChanged": "Los registros cambiaron después de abrir esta ventana. Revisa los valores nuevos y vuelve a deshacer.",
-      "environmentNotesTooLong": "Las notas pueden tener como máximo 2000 caracteres."
+      "environmentNotesTooLong": "Las notas pueden tener como máximo 2000 caracteres.",
+      "approvalCorrectionInvalid": "Solo se pueden corregir valores simples que la petición ya envía."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",

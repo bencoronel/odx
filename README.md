@@ -52,7 +52,7 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
 - **Write control:** read-only, approval, temporary or permanent write modes per environment. Deletes,
   including relational deletes inside `write` or `call`, always need your approval.
 - **Approvals:** see what will change before confirming, decide one by one or in batches (keyboard
-  included), reject with a reason for the agent, get desktop notifications; unanswered requests expire.
+  included), correct simple values first (the agent is told what was sent), reject with a reason for the agent, get desktop notifications; unanswered requests expire.
 - **Activity:** every call with its client, environment, arguments, outcome and timing, searchable, with
   configurable retention. A `write` can be undone from its entry: Odx keeps the values it replaced and shows
   what will change back first.

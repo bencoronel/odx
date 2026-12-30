@@ -429,11 +429,13 @@ pub async fn approval_decide(
     id: String,
     approve: bool,
     reason: Option<String>,
+    corrections: Option<odx_core::Corrections>,
     app: tauri::AppHandle,
     core: State<'_, Arc<Core>>,
 ) -> Result<Value, AppError> {
     let result = if approve {
-        core.decide(&id, true).await
+        core.approve_corrected(&id, &corrections.unwrap_or_default())
+            .await
     } else {
         core.reject(&id, reason).await
     }

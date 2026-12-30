@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { ipc, type Pending } from "./ipc";
+import { ipc, type Corrections, type Pending } from "./ipc";
 import { useTranslation } from "react-i18next";
 import { Json } from "./json";
 import { isRecord } from "./shell/commands";
@@ -24,6 +24,20 @@ export function writtenValues(item: Pick<Pending, "method" | "args" | "kwargs">)
   const values = item.method === "write" ? param(item, 1, "vals") : item.method === "create" ? param(item, 0, "vals_list") : undefined;
   const list = Array.isArray(values) ? values : [values];
   return list.length > 0 && list.every(isRecord) ? list : null;
+}
+
+/** Only plain values can be corrected: links and other commands keep the effect the request was classified with. */
+export const correctable = (value: unknown) => value === null || ["string", "number", "boolean"].includes(typeof value);
+
+/** The request as it would be sent with `corrections`. */
+export function withCorrections(item: Pending, corrections: Corrections): Pending {
+  const values = writtenValues(item)?.map((record, index) => ({ ...record, ...corrections[index] }));
+  if (!values) return item;
+  const [index, name] = item.method === "write" ? [1, "vals"] as const : [0, "vals_list"] as const;
+  const sent = Array.isArray(param(item, index, name)) ? values : values[0];
+  return Array.isArray(item.args) && index < item.args.length
+    ? { ...item, args: item.args.map((arg, i) => i === index ? sent : arg) }
+    : { ...item, kwargs: { ...item.kwargs as Record<string, unknown>, [name]: sent } };
 }
 
 /** Records shown as tables; the raw call keeps the rest. */
@@ -170,8 +184,25 @@ function CurrentValue({ field, records }: { field: string; records: CurrentRecor
   return <span className={chip()} data-tip={records.map((record) => `${nameOf(record)}: ${formatCompactValue(record[field])}`).join(" · ")}>{t("approvals.varies")}</span>;
 }
 
+/** An editor for one plain value, by the type it was sent with; `null` becomes text. */
+function ValueInput({ field, value, onChange }: { field: string; value: unknown; onChange: (value: unknown) => void }) {
+  const { t } = useTranslation();
+  const label = t("approvals.correctField", { field });
+  // Kept as typed: "1." is not a number yet.
+  const [text, setText] = useState(() => value === null ? "" : String(value));
+  if (typeof value === "boolean") return <label className="inline-flex items-center gap-1.5"><input type="checkbox" aria-label={label} checked={value} onChange={(event) => onChange(event.target.checked)} /><code className="text-fg-3! text-xs">{String(value)}</code></label>;
+  if (typeof value === "number") return <input type="number" step="any" className="w-full" aria-label={label} value={text} required
+    onChange={(event) => { setText(event.target.value); if (event.target.value !== "" && Number.isFinite(event.target.valueAsNumber)) onChange(event.target.valueAsNumber); }}
+    onBlur={() => setText(String(value))} />;
+  return <textarea className="w-full resize-y" rows={Math.min(8, text.split("\n").length)} aria-label={label} value={text} onChange={(event) => { setText(event.target.value); onChange(event.target.value); }} />;
+}
+
 /** Values a create or write sends; with `current` (a write's target records as read now), each field shows current → new. */
-export function ValuesTable({ values, current }: { values: Record<string, unknown>[]; current?: CurrentRecord[] | null }) {
+export function ValuesTable({ values, current, correct }: {
+  values: Record<string, unknown>[]; current?: CurrentRecord[] | null;
+  /** Edit the plain values instead of only showing them. */
+  correct?: (record: number, field: string, value: unknown) => void;
+}) {
   const { t } = useTranslation();
   const before = current?.length ? current : null;
   return <div className={valuesTables}>
@@ -181,7 +212,7 @@ export function ValuesTable({ values, current }: { values: Record<string, unknow
       <tbody>{Object.entries(record).map(([field, value]) => <tr key={field}>
         <th scope="row" className="mono">{field}</th>
         {before && <td className="text-fg-2"><CurrentValue field={field} records={before} /></td>}
-        <td><CellValue value={value} /></td>
+        <td>{correct && correctable(value) ? <ValueInput field={field} value={value} onChange={(next) => correct(index, field, next)} /> : <CellValue value={value} />}</td>
       </tr>)}</tbody>
     </table>)}
     {values.length > SHOWN_RECORDS && <p className="text-fg-3 text-sm">{t("approvals.moreRecords", { count: values.length - SHOWN_RECORDS })}</p>}

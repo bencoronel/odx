@@ -564,7 +564,12 @@
     "unlinkWarning_one": "Approving permanently deletes this record",
     "unlinkWarning_other": "Approving permanently deletes these {{count}} records",
     "replacedHint": "The request you were on expired or was cancelled. This is a different one.",
-    "replacedContinue": "Review this one"
+    "replacedContinue": "Review this one",
+    "correct": "Correct values…",
+    "correctField": "New value of {{field}}",
+    "correctHint": "Only simple values can be corrected. The agent is told what was sent.",
+    "discardCorrections": "Discard changes",
+    "approveCorrected": "Approve corrected"
   },
   "passwordPage": {
     "current": "Current password",
@@ -1010,7 +1015,8 @@
       "confirm": "Undo",
       "more_one": "and {{count}} more change",
       "more_other": "and {{count}} more changes"
-    }
+    },
+    "requested": "The agent asked for"
   },
   "shell": {
     "initial": "Odx Terminal · \\? for help",
@@ -1448,7 +1454,8 @@
       "environmentBatchSignInEmpty": "There are no environments to sign in to.",
       "undoUnavailable": "This write cannot be undone automatically.",
       "undoChanged": "The records changed after you opened this. Check the new values and undo again.",
-      "environmentNotesTooLong": "Notes can have at most 2000 characters."
+      "environmentNotesTooLong": "Notes can have at most 2000 characters.",
+      "approvalCorrectionInvalid": "Only simple values the request already sends can be corrected."
     },
     "codes": {
       "locked": "The vault is locked.",

@@ -671,3 +671,79 @@ async fn audit_failure_after_send_keeps_the_real_result_and_blocks_new_operation
     assert_eq!(blocked.code, "audit_unavailable");
     assert_eq!(sim.counts.writes(), 1);
 }
+
+#[tokio::test]
+async fn a_person_corrects_values_before_approving_and_the_client_learns_what_was_sent() {
+    let Fixture {
+        sim,
+        core,
+        env,
+        client,
+        tmp: _tmp,
+    } = fixture(json!({})).await;
+    core.set_write_mode(&env.id, WriteMode::Approval, None)
+        .await
+        .unwrap();
+    sim.counts
+        .store
+        .put(1, json!({"name":"One","amount":1,"active":true}));
+    let args = json!({"env":"A","model":"x.store","ids":[1],"values":{"name":"Two","amount":10}});
+    let (call, pending) = flow::queue(&core, &client, "write", args.clone()).await;
+    let corrections =
+        |value: Value| -> odx_core::Corrections { serde_json::from_value(json!([value])).unwrap() };
+    // A refused correction leaves the request to be corrected again.
+    assert!(
+        core.approve_corrected(&pending.id, &corrections(json!({"active":false})))
+            .await
+            .is_err()
+    );
+    assert_eq!(core.approvals().await.unwrap().len(), 1);
+    core.approve_corrected(&pending.id, &corrections(json!({"amount":7})))
+        .await
+        .unwrap();
+    let out = call.await.unwrap().unwrap();
+    assert_eq!(
+        out.meta["values_corrected_by_user"],
+        json!({"name":"Two","amount":7})
+    );
+    assert_eq!(
+        sim.counts.store.get(1),
+        json!({"name":"Two","amount":7,"active":true})
+    );
+    let details = core
+        .activity_details(pending.id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let kept = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+    let sent = kept(&details.request.unwrap().text);
+    assert_eq!(sent["args"], json!([[1], {"name":"Two","amount":7}]));
+    assert_eq!(kept(&details.requested.unwrap().text), json!({"amount":10}));
+
+    // The same through approval_status, for a client that did not wait.
+    let mut detached = args;
+    detached["wait_approval"] = json!(false);
+    let id = core
+        .run_tool(&client, "write", detached)
+        .await
+        .unwrap()
+        .data["approval_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    core.approve_corrected(&id, &corrections(json!({"name":"Three"})))
+        .await
+        .unwrap();
+    let status = core
+        .run_tool(
+            &client,
+            "approval_status",
+            json!({"ids":[id],"wait_seconds":5}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        status.data[0]["values_corrected_by_user"],
+        json!({"name":"Three","amount":10})
+    );
+}

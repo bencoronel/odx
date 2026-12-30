@@ -5,7 +5,7 @@ import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type TerminalViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Corrections, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type TerminalViewDraft, type ServiceStatus } from "./ipc";
 import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
 import EnvironmentSourceDialog from "./EnvironmentSourceDialog";
 import { resolveCredentialFlow } from "./EnvironmentForm";
@@ -16,7 +16,7 @@ import CommandPalette from "./CommandPalette";
 import UnlockScreen from "./UnlockScreen";
 import EnvironmentsPage from "./EnvironmentsPage";
 import type { FormDraft } from "./EnvironmentForm";
-import { CallDetails } from "./ApprovalDetails";
+import { CallDetails, withCorrections } from "./ApprovalDetails";
 import { PageLoadBoundary } from "./PageLoadBoundary";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
@@ -284,7 +284,7 @@ export default function App() {
   }, [status, linksSignature, paletteOpen]);
   const [shellTarget, setShellTarget] = useState<{ env: string; command?: string } | null>(null);
   const [viewDraft, setViewDraft] = useState<TerminalViewDraft | null>(null);
-  const [decision, setDecision] = useState<{ approvals: Pending[]; approve: boolean } | null>(null);
+  const [decision, setDecision] = useState<{ approvals: Pending[]; approve: boolean; corrections?: Corrections } | null>(null);
   const [batchReason, setBatchReason] = useState("");
   const batchReasonInput = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<{ text: string; activity: boolean } | null>(null);
@@ -489,12 +489,12 @@ export default function App() {
   }
 
   /** Lock only these requests while their decisions are sent; the rest of the app stays usable. */
-  async function decideAll(approvals: Pending[], approve: boolean, reason?: string) {
+  async function decideAll(approvals: Pending[], approve: boolean, reason?: string, corrections?: Corrections) {
     const ids = approvals.map((a) => a.id);
     setDeciding((current) => new Set([...current, ...ids]));
     setError("");
     try {
-      const results = await Promise.allSettled(approvals.map((a) => approve ? ipc.decide(a.id, true) : ipc.decide(a.id, false, reason)));
+      const results = await Promise.allSettled(approvals.map((a) => approve ? corrections ? ipc.decide(a.id, true, undefined, corrections) : ipc.decide(a.id, true) : ipc.decide(a.id, false, reason)));
       const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
       if (failed) setError(normalizeAppError(failed.reason));
       const done = results.filter((r) => r.status === "fulfilled").length;
@@ -550,9 +550,9 @@ export default function App() {
   const updateClient = useStable((id: string, label: string, ids: string[] | null, caps: Parameters<typeof ipc.updateClient>[3]) =>
     run(() => ipc.updateClient(id, label, ids, caps)).then((ok) => { if (!ok) throw { code: "app.client_update_failed" }; }));
   const onPro = (approval: Pending) => envs.find((env) => env.id === approval.environment_id)?.stage === "pro";
-  const decide: ApprovalProps["decide"] = useStable((approval, approve, reason) =>
+  const decide: ApprovalProps["decide"] = useStable((approval, approve, reason, corrections) =>
     // Irreversible deletions and writes to production still need an explicit confirmation.
-    approve && (approval.method === "unlink" || onPro(approval)) ? setDecision({ approvals: [approval], approve }) : void decideAll([approval], approve, reason));
+    approve && (approval.method === "unlink" || onPro(approval)) ? setDecision({ approvals: [approval], approve, corrections }) : void decideAll([approval], approve, reason, corrections));
   const decideMany: ApprovalProps["decideMany"] = useStable((approvals, approve) => { setBatchReason(""); setDecision({ approvals, approve }); });
   const openApprovalInShell: ApprovalProps["openInShell"] = useStable((approval, command) => openShellFor(approval.environment_name, command));
   const openEnvironment = useStable((id: string) => { setEnvironmentFocus(id); setPage("environments"); });
@@ -740,13 +740,13 @@ export default function App() {
       // Close at once; each request shows its progress in Approvals.
       // Rejecting starts in the reason field so R, Enter rejects; approving keeps the safe default focus.
       initialFocus={decision?.approve === false ? batchReasonInput : undefined}
-      onConfirm={async () => { if (decision) void decideAll(decision.approvals, decision.approve, decision.approve ? undefined : batchReason); }}
+      onConfirm={async () => { if (decision) void decideAll(decision.approvals, decision.approve, decision.approve ? undefined : batchReason, decision.corrections); }}
     >
       {decision?.approve && decision.approvals.some(onPro) && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.proWarning")}</Banner>}
       {decision?.approve && decision.approvals.length > 1 && decision.approvals.some((a) => a.method === "unlink") && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.batchDeletes", { count: decision.approvals.filter((a) => a.method === "unlink").length })}</Banner>}
       {decision?.approvals.length === 1 && <div className="grid border border-line rounded-md overflow-hidden [&_.call_dt]:pl-2.5">
         <div className="flex items-center gap-2 px-2.5 py-2"><code className={method(methodTone(decision.approvals[0].method))}>{decision.approvals[0].method}</code><strong className="mono">{decision.approvals[0].model}</strong><Chip className="ml-auto"><Icon name="server" />{decision.approvals[0].environment_name}</Chip></div>
-        <CallDetails item={decision.approvals[0]} />
+        <CallDetails item={decision.corrections ? withCorrections(decision.approvals[0], decision.corrections) : decision.approvals[0]} />
       </div>}
       {decision && decision.approvals.length > 1 && <ul className="grid max-h-[220px] overflow-auto border border-line rounded-md">
         {decision.approvals.map((a) => <li key={a.id} className="flex items-center gap-2 px-2 py-[5px] border-t border-line first:border-t-0 text-sm"><code className={method(methodTone(a.method))}>{a.method}</code><span className="mono">{a.model}</span><Chip className="ml-auto"><Icon name="server" />{a.environment_name}</Chip></li>)}

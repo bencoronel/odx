@@ -42,6 +42,7 @@ export const codeKeys: Record<string, string> = {
   "upstream.network": "errors.codes.network",
   "upstream.remote": "errors.codes.remote",
   "upstream.response_too_large": "errors.codes.responseTooLarge",
+  "validation.approval.correction_invalid": "errors.validation.approvalCorrectionInvalid",
   "validation.backup.folder_missing": "errors.validation.backupFolderMissing",
   "validation.client.capability_required": "errors.validation.clientCapabilityRequired",
   "validation.client.environment_required": "errors.validation.clientEnvironmentRequired",

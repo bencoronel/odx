@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import ApprovalsPage from "./ApprovalsPage";
+import { withCorrections } from "./ApprovalDetails";
 import type { Pending } from "./ipc";
 afterEach(cleanup);
 // jsdom lacks scrollIntoView, which the page uses for keyboard selection.
@@ -452,4 +453,32 @@ it("clears a filter that hides the request a notification asks for", () => {
   expect(screen.getAllByRole("option")).toHaveLength(1);
   view.rerender(<Harness envs={[]} deciding={new Set()} decide={vi.fn()} decideMany={vi.fn()} openInShell={vi.fn()} pending={pending} focusId="s" />);
   expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+});
+
+it("corrects plain values before approving, and only those", () => {
+  const decide = vi.fn();
+  page([request("w", "write", [[7], { name: "Ana", amount: 10, active: true, tag_ids: [[4, 2]] }]), request("x", "write", [[8], { name: "Eva" }])], new Set(), decide);
+  fireEvent.click(screen.getByRole("button", { name: "Correct values…" }));
+  expect(screen.queryByRole("textbox", { name: "New value of tag_ids" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "New value of name" }), { target: { value: "Anna" } });
+  const amount = screen.getByRole("spinbutton", { name: "New value of amount" });
+  fireEvent.change(amount, { target: { value: "" } });
+  fireEvent.change(amount, { target: { value: "7.5" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "New value of active" }));
+  // The raw call shows what will be sent, and the shortcut sends it too.
+  fireEvent.click(screen.getByRole("button", { name: "Approve corrected" }));
+  expect(decide).toHaveBeenLastCalledWith(expect.objectContaining({ id: "w" }), true, undefined, [{ name: "Anna", amount: 7.5, active: false }]);
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
+  // Corrections belong to one request.
+  fireEvent.keyDown(document.body, { key: "j" });
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(decide).toHaveBeenLastCalledWith(expect.objectContaining({ id: "x" }), true);
+});
+
+it("shows the request with its corrections, positional or named", () => {
+  const named = withCorrections(request("n", "create", [], { vals_list: [{ name: "a" }, { name: "b" }] }), [{}, { name: "c" }]);
+  expect(named.kwargs).toEqual({ vals_list: [{ name: "a" }, { name: "c" }] });
+  expect(withCorrections(request("w", "write", [[1], { name: "a", n: 1 }]), [{ n: 2 }]).args).toEqual([[1], { name: "a", n: 2 }]);
 });

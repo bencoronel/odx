@@ -19,4 +19,8 @@ context_rules?: Array<string>,
 /**
  * The values this write replaced are kept, so it can be undone.
  */
-undoable?: boolean, };
+undoable?: boolean, 
+/**
+ * What the client asked for in the fields a person corrected before approving; `request` is what was sent.
+ */
+requested?: AuditPayload, };

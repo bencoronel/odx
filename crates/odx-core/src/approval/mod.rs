@@ -1,6 +1,8 @@
+mod correct;
 mod lifecycle;
+pub use correct::Corrections;
 pub(crate) use lifecycle::{
-    ApprovalEnd, Detached, Submitted, revoke_all, revoke_client, revoke_environment,
+    ApprovalEnd, CORRECTED, Detached, Submitted, revoke_all, revoke_client, revoke_environment,
 };
 pub use lifecycle::{ApprovalNotice, PendingApproval};
 

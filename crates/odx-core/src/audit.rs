@@ -16,6 +16,7 @@ use std::{
 
 /// Escaped payload budgets: responses get the most room so reads can be shown as tables and JSON.
 const REQUEST_BUDGET: usize = 8000;
+const CORRECTED_BUDGET: usize = 1000;
 const RESPONSE_BUDGET: usize = 64000;
 const ERROR_BUDGET: usize = 4000;
 const MAX_EVENT: usize = 80 * 1024;
@@ -149,6 +150,10 @@ pub struct AuditDetails {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub undoable: bool,
+    /// What the client asked for in the fields a person corrected before approving; `request` is what was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub requested: Option<AuditPayload>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
@@ -187,6 +192,16 @@ impl AuditDetails {
             policy_rules: Some(rules),
             ..Default::default()
         }
+    }
+    /// The request as a person corrected it, keeping what was `asked` in the changed fields.
+    pub(crate) fn correct(
+        &mut self,
+        env: &Environment,
+        call: &crate::approval::ApprovalCall,
+        asked: &Value,
+    ) {
+        self.request = Self::call(env, &call.model, &call.method, &call.args, &call.kwargs).request;
+        self.requested = Some(AuditPayload::capture(asked, env, CORRECTED_BUDGET));
     }
     pub(crate) fn call(
         env: &Environment,
@@ -1431,6 +1446,7 @@ mod tests {
                 request: Some(capture(REQUEST_BUDGET)),
                 response: Some(capture(RESPONSE_BUDGET)),
                 error: Some(capture(ERROR_BUDGET)),
+                requested: Some(capture(CORRECTED_BUDGET)),
                 ..Default::default()
             }),
         };

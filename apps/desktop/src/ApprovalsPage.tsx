@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { Environment, Pending } from "./ipc";
+import type { Corrections, Environment, Pending } from "./ipc";
 import { EnvIcon } from "./EnvIcon";
 import { StageBadge } from "./StageBadge";
 import { ListResizer, useListWidth } from "./ListResizer";
@@ -8,7 +8,7 @@ import SearchField from "./SearchField";
 import { relativeTime, useNow } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
-import { CallDetails, RecordIds, RecordNames, ValuesTable, formatCompactValue, recordIds, useCurrentRecords, writtenValues } from "./ApprovalDetails";
+import { CallDetails, RecordIds, RecordNames, ValuesTable, correctable, formatCompactValue, recordIds, useCurrentRecords, withCorrections, writtenValues } from "./ApprovalDetails";
 import { shellCommand } from "./shell/commands";
 import CopyButton from "./CopyButton";
 import { RuleDialog, fromApproval } from "./RulesPanel";
@@ -21,7 +21,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   envs: Environment[];
   /** Ids whose decision is in flight; only those are locked. */
   deciding: ReadonlySet<string>;
-  decide: (approval: Pending, approve: boolean, reason?: string) => void;
+  decide: (approval: Pending, approve: boolean, reason?: string, corrections?: Corrections) => void;
   /** Same decision for several selected requests, after confirmation. */
   decideMany: (approvals: Pending[], approve: boolean) => void;
   /** Run a read-only Terminal command on the request's environment. */
@@ -111,7 +111,11 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   const fresh = useRef(new Map<string, boolean>());
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; }, []);
-  useEffect(() => { setReason(""); setRejecting(false); }, [selected?.id]);
+  // Values being corrected before approving, for the request with this id.
+  const [correcting, setCorrecting] = useState<{ id: string; values: Corrections } | null>(null);
+  const corrections = correcting && correcting.id === selected?.id ? correcting.values : null;
+  const approve = (item: Pending) => corrections?.some((fields) => Object.keys(fields).length) ? decide(item, true, undefined, corrections) : decide(item, true);
+  useEffect(() => { setReason(""); setRejecting(false); setCorrecting(null); }, [selected?.id]);
   // Decided requests collapse for a moment instead of vanishing; filtering hides rows at once.
   const [leaving, setLeaving] = useState<{ item: Pending; index: number }[]>([]);
   const shown = useRef(visible);
@@ -173,13 +177,13 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
         if (replaced) setNudge((n) => n + 1);
         else if (key === "r" && event.shiftKey) setRejecting(true);
         else if (key === "r") decide(selected, false);
-        else if (Date.parse(selected.expires_at) > Date.now()) decide(selected, true);
+        else if (Date.parse(selected.expires_at) > Date.now()) approve(selected);
         else setNudge((n) => n + 1);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pageVisible, visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi, replaced]);
+  }, [pageVisible, visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi, replaced, corrections]);
   useEffect(() => {
     list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [selected?.id]);
@@ -202,7 +206,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   const busy = !!item && deciding.has(item.id);
   const env = item && envs.find((e) => e.id === item.environment_id);
   const ids = item && recordIds(item);
-  const values = item && writtenValues(item);
+  const values = item && writtenValues(corrections ? withCorrections(item, corrections) : item);
+  const canCorrect = !!values?.some((record) => Object.values(record).some(correctable));
   const current = useCurrentRecords(multi ? undefined : item);
   const batchTargets = (batch.length > 0 ? batch : visible).filter((p) => !deciding.has(p.id));
   const batchApprovable = batchTargets.filter((p) => remainingOf(p) > 0);
@@ -290,7 +295,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           <span className="flex items-center gap-2 ml-auto">
             <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => setRejecting(true)} aria-keyshortcuts="Shift+R" data-tip="⇧R"><Icon name="message" />{t("approvals.rejectWithReason")}</Button>
             <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => decide(item, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.reject")}</Button>
-            <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired || replaced} onClick={() => decide(item, true)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t("approvals.approve")}</Button>
+            <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired || replaced} onClick={() => approve(item)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t(corrections ? "approvals.approveCorrected" : "approvals.approve")}</Button>
           </span>
         </header>
         {rejecting && <div className="flex items-center gap-2 w-full">
@@ -323,16 +328,19 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
               <Button size="sm" onClick={() => openInShell(item, readCommand(item, ids, values))} aria-keyshortcuts="V" data-tip={`${t("approvals.viewRecordsHint")} · V`}><Icon name="terminal" />{t("approvals.viewRecords", { count: ids.length })}</Button>
             </dd></div>}
           </Props>
-          {values && <ValuesTable values={values} current={item.method === "write" ? current : null} />}
+          {values && <ValuesTable key={corrections ? "correct" : "show"} values={values} current={item.method === "write" ? current : null}
+            correct={corrections && !busy ? (record, field, value) => setCorrecting({ id: item.id, values: values.map((_, index) => index === record ? { ...corrections[index], [field]: value } : corrections[index] ?? {}) }) : undefined} />}
+          {corrections && <p className="px-3 pb-2 text-fg-3 text-xs">{t("approvals.correctHint")}</p>}
           {values ? <div className="border-t border-line">
             <button type="button" className="w-full flex items-center gap-1.5 px-3 py-1.5 bg-transparent border-0 text-fg-3 text-xs text-left cursor-pointer hover:text-fg hover:bg-hover/60 transition-colors"
               aria-expanded={rawOpen} onClick={() => setRawOpen((o) => !o)}>
               <Icon name="chevron" className={cx("size-3 transition-transform duration-150", rawOpen && "rotate-90")} />
               <span>{t("approvals.rawCall")}</span>
             </button>
-            <div hidden={!rawOpen}><CallDetails item={item} /></div>
+            <div hidden={!rawOpen}><CallDetails item={corrections ? withCorrections(item, corrections) : item} /></div>
           </div> : <CallDetails item={item} />}
           <div className="flex justify-end gap-1.5 px-2 py-1.5 border-t border-line">
+            {canCorrect && <Button variant="ghost" size="sm" disabled={busy || expired} onClick={() => setCorrecting(corrections ? null : { id: item.id, values: [] })}><Icon name={corrections ? "undo" : "pencil"} />{t(corrections ? "approvals.discardCorrections" : "approvals.correct")}</Button>}
             {item.method !== "unlink" && <Button variant="ghost" size="sm" disabled={busy || expired} onClick={() => setRuleFor(item)}><Icon name="shield" />{t("rules.create")}</Button>}
             <CopyButton text={() => shellCommand(item)} label={t("approvals.copyCommand")} className={button({ variant: "ghost", size: "sm" })} />
           </div>
