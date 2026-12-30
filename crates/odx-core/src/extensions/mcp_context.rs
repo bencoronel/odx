@@ -772,6 +772,7 @@ mod tests {
             prompts,
             environment_facts: Vec::new(),
             context_rules: Vec::new(),
+            table_views: Vec::new(),
         }
     }
 

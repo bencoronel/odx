@@ -144,7 +144,7 @@ impl Core {
             .map(|p| {
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -360,6 +360,7 @@ impl Core {
             permissions: parse(&mut args, "permissions")?,
             models: parse(&mut args, "models")?,
             placements: parse(&mut args, "placements")?,
+            table_views: parse(&mut args, "table_views")?,
             actions: parse(&mut args, "actions")?,
             hosts: parse(&mut args, "hosts")?,
             tools: parse(&mut args, "tools")?,

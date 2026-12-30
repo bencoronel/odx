@@ -410,6 +410,47 @@ Refresh button, and the environment list can filter and search by facts. MCP `en
 include cached facts namespaced by plugin slug (`{ "example-environment-info": { "version":
 "17.0" } }`). Changing `environment_facts` turns the plugin off until reviewed.
 
+## Plugins: Terminal table views
+
+A plugin can replace the default Terminal table for one or more models with its own view. Declare
+`"table_view"` in `placements` and list up to 10 unique models with labels in `table_views`
+(`model` plus a 1 to 80 character `label`). A `table_view` plugin is never declarative-only: it
+needs non-empty `html`, and it runs in the same artifact sandbox and bridge permissions as any
+plugin. When a Terminal result has one of those models and runs on an environment in the plugin's
+scope, its table footer shows a **View with label** toggle; the normal table stays the default view
+until toggled, and a **Table view** button switches back to it (unmounting the plugin view).
+Plugins placed only as `table_view` do not get a sidebar page.
+
+The plugin receives the already-redacted rows the Terminal received in `odx.context`:
+
+```json
+{
+  "surface": "table_view",
+  "environment": "<environment id>",
+  "model": "res.partner",
+  "rows": [[7, "Ada", "[REDACTED]"]],
+  "columns": ["id", "name", "password"],
+  "ids": [7]
+}
+```
+
+It can render those rows directly. When it also holds `odoo:read` with models listed in `models`,
+its bridge (`odx.query`, `odx.read`, `odx.fields`) can load related records through the same policy
+rules and redactions as every other read. Changing `table_views` or the `table_view` placement turns
+the plugin off until reviewed.
+
+```json
+{
+  "name": "Example Partner Table",
+  "html": "<style>#root{padding:8px}</style><div id=\"root\"></div><script>window.odx.onData(({ context }) => { if (context && context.surface === \"table_view\") { document.getElementById(\"root\").textContent = context.rows.map((row) => row.join(\" · \")).join(\" | \"); } });</script>",
+  "placements": ["table_view"],
+  "table_views": [{ "model": "res.partner", "label": "Contact cards" }]
+}
+```
+
+A plugin that also needs related records declares `"permissions": ["odoo:read"]` and
+`"models": ["res.partner"]` alongside the same placement and `table_views`.
+
 ## Plugins: environment sources
 
 A plugin with the `environment_sources` permission can declare one or more `environment_sources` that

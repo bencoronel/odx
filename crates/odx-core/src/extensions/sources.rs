@@ -1300,6 +1300,7 @@ mod tests {
             ],
             models: Vec::new(),
             placements: vec![PluginPlacement::Page],
+            table_views: Vec::new(),
             actions: Vec::new(),
             hosts: vec!["catalog.example.test".into()],
             tools: Vec::new(),

@@ -27,9 +27,12 @@ export const CellActions = createContext<{ follow?: (link: Link, inOdoo?: boolea
   /** Alias names, so commands in table cells highlight like typed ones. */
   aliases?: string[];
   /** Plugin actions for tables of their model; each gets the ids of the selected rows, or of every row. */
-  recordActions?: RecordAction[] } | null>(null);
+  recordActions?: RecordAction[];
+  /** Plugin table views that match the table's model; each can replace the default table while toggled on. */
+  tableViews?: TableViewAction[] } | null>(null);
 
 export type RecordAction = { key: string; label: string; icon: IconName; model: string; run: (ids: number[]) => void };
+export type TableViewAction = { key: string; label: string; model: string; render: (table: Table) => ReactNode };
 
 /** `pos` ("row:column") and `active` support keyboard navigation; `pin` keeps the column visible when scrolling sideways. */
 /** How a value reads once its field is known: selection labels, datetimes in local time, booleans as marks.
@@ -146,6 +149,9 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
   const { t } = useTranslation();
   const actions = useContext(CellActions);
   const aliases = actions?.aliases;
+  const tableViews = useMemo(() => table.model ? actions?.tableViews?.filter((view) => view.model === table.model) ?? [] : [], [actions?.tableViews, table.model]);
+  const [activeView, setActiveView] = useState<string | null>(null);
+  const activeTable = tableViews.find((view) => view.key === activeView) ?? null;
   const [sort, setSort] = useState<{ column: number; desc: boolean } | null>(null);
   const described = table.model ? actions?.fields(table.model) : undefined;
   /** Label, type and relation of a technical column name, when the model's fields are known. */
@@ -283,6 +289,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
   }
 
   return <div className={`term-block relative max-w-full min-w-[min(100%,420px)] ${bare ? "flex flex-1 flex-col min-h-0" : "w-fit mt-1 mb-2"}`}>
+    {activeTable ? <div key={activeTable.key} className="mt-1 mb-2 max-w-full">{activeTable.render(table)}</div> : <>
     <div className={`term-scroll overflow-auto bg-surface-2 [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent] scroll-pt-[2em] data-pinned:scroll-pl-[6ch] focus:outline-none ${bare ? "flex-1" : "border border-line rounded-md focus-visible:border-accent"}`} ref={scroller} tabIndex={expanded ? undefined : 0} data-pinned={pinned || undefined}
       aria-label={t("shell.tableNavigation")} onKeyDown={onKey}
       onFocus={() => { if (!active) setActive({ r: 0, c: 0 }); }}
@@ -323,9 +330,15 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
         </table>}
     </div>
     {!bare && !all && shown.length < rows.length && <button type="button" className="block mt-1 py-0.5 text-accent-text text-xs cursor-pointer hover:underline" onClick={() => setAll(true)}>{t("shell.showAllRows", { shown: shown.length, count: rows.length })}</button>}
+    </>}
     {!bare && <div className="term-foot flex items-center gap-3 min-h-6 pt-0.5 text-fg-3">
       <span className="flex-1 min-w-0 truncate">{footer ? `(${footer})` : ""}{copied ? ` · ${t("common.copied")}` : ""}</span>
       <span className="inline-flex flex-none items-center gap-1.5 select-none">
+        {tableViews.map((view) => <button key={view.key} type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
+          aria-pressed={activeTable?.key === view.key} data-tip={t("plugins.tableView.viewWith", { label: view.label })}
+          onClick={() => setActiveView(activeTable?.key === view.key ? null : view.key)}><Icon name="table" />{t("plugins.tableView.viewWith", { label: view.label })}</button>)}
+        {activeTable && <button type="button" className="term-copy inline-flex items-center gap-1 w-auto! px-1.5 font-sans text-xs"
+          onClick={() => setActiveView(null)}><Icon name="rows" />{t("plugins.tableView.showTable")}</button>}
         <button type="button" className="term-copy" aria-label={t(expanded ? "shell.collapseTable" : "shell.expandTable")} data-tip={t(expanded ? "shell.collapseTable" : "shell.expandTable")}
           aria-pressed={expanded} onClick={onToggle}><Icon name={expanded ? "table" : "rows"} /></button>
         {table.model && <RecordActionButtons model={table.model} ids={() => {

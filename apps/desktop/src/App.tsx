@@ -173,6 +173,7 @@ export default function App() {
   const tabPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment_tab")), [enabledPlugins]);
   const approvalPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("approval")), [enabledPlugins]);
   const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
+  const tablePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("table_view")), [enabledPlugins]);
   const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
   const sourcePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("environment_sources") && (plugin.environment_sources?.length ?? 0) > 0), [enabledPlugins]);
   const factPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0), [enabledPlugins]);
@@ -587,7 +588,7 @@ export default function App() {
         {shellVisited && <PageVisibleProvider value={page === "shell"}><PageLoadBoundary>
           <ShellPage envs={envs} visible={page === "shell"} connectTo={shellTarget?.env} command={shellTarget?.command} onConnectHandled={onShellHandled}
             agentRequests={agentRequests} onAgentHandled={agentHandled}
-            onSaveAsView={onSaveAsView} recordActions={shellActions} pluginCommands={pluginCommands} />
+            onSaveAsView={onSaveAsView} recordActions={shellActions} pluginCommands={pluginCommands} tablePlugins={tablePlugins} />
         </PageLoadBoundary></PageVisibleProvider>}
       </div>
       {pane("settings", () => <SettingsPage theme={theme} setTheme={setTheme} savedThemes={savedThemes} plugins={plugins} reloadExtensions={loadExtensions} busy={busy} pendingCount={pending.length}

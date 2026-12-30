@@ -140,6 +140,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.prompts && plugin.prompts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.prompts")} ({plugin.prompts.length}):</span>{plugin.prompts.map((prompt) => <code key={prompt.name} className={metaPill}>{prompt.name}</code>)}</li>}
     {plugin.environment_facts && plugin.environment_facts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentFacts")}:</span>{plugin.environment_facts.map((fact) => <code key={fact.key} className={metaPill}>{fact.label} ({fact.kind})</code>)}</li>}
     {plugin.context_rules && plugin.context_rules.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.contextRules")}:</span>{plugin.context_rules.map((rule) => <code key={rule.id} className={metaPill}>{rule.id}</code>)}</li>}
+    {plugin.table_views && plugin.table_views.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.tableViews")}:</span>{plugin.table_views.map((view) => <code key={view.model} className={metaPill}>{view.label} ({view.model})</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;

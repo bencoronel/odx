@@ -77,6 +77,7 @@ import type { ThemeDraft } from "./bindings/ThemeDraft";
 import type { Plugin } from "./bindings/Plugin";
 import type { PluginDraft } from "./bindings/PluginDraft";
 import type { PluginPlacement } from "./bindings/PluginPlacement";
+import type { PluginTableView } from "./bindings/PluginTableView";
 import type { PluginAction } from "./bindings/PluginAction";
 import type { PluginFetch } from "./bindings/PluginFetch";
 import type { PluginPermission } from "./bindings/PluginPermission";
@@ -119,7 +120,7 @@ import type { SourceDiffRemoved } from "./bindings/SourceDiffRemoved";
 import type { SourceHeader } from "./bindings/SourceHeader";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline };
-export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, PluginResource, PluginPrompt, PluginPromptArgument, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, EnvironmentFactKind, EnvironmentFactValue, PluginEnvironmentFact, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, PluginContextRule, SourceDiffChanged, SourceDiffRemoved, SourceHeader };
+export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginTableView, PluginAction, PluginFetch, PluginResource, PluginPrompt, PluginPromptArgument, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, EnvironmentFactKind, EnvironmentFactValue, PluginEnvironmentFact, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, PluginContextRule, SourceDiffChanged, SourceDiffRemoved, SourceHeader };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";

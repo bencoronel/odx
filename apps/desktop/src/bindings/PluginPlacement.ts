@@ -3,4 +3,4 @@
 /**
  * Where a plugin shows up.
  */
-export type PluginPlacement = "page" | "environment" | "environment_tab" | "widget" | "approval" | "status";
+export type PluginPlacement = "page" | "environment" | "environment_tab" | "widget" | "approval" | "status" | "table_view";

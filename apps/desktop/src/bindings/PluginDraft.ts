@@ -10,6 +10,7 @@ import type { PluginPlacement } from "./PluginPlacement";
 import type { PluginPrompt } from "./PluginPrompt";
 import type { PluginResource } from "./PluginResource";
 import type { PluginRulePack } from "./PluginRulePack";
+import type { PluginTableView } from "./PluginTableView";
 import type { PluginTool } from "./PluginTool";
 
 export type PluginDraft = { id?: string | null, name: string, description: string, icon: string, 
@@ -21,7 +22,11 @@ html: string, permissions: Array<PluginPermission>, models: Array<string>,
 /**
  * Empty means no page for a declarative-only plugin, or a page otherwise.
  */
-placements: Array<PluginPlacement>, actions: Array<PluginAction>, hosts: Array<string>, tools?: Array<PluginTool>, 
+placements: Array<PluginPlacement>, 
+/**
+ * Terminal table views offered when the plugin declares the `table_view` placement.
+ */
+table_views?: Array<PluginTableView>, actions: Array<PluginAction>, hosts: Array<string>, tools?: Array<PluginTool>, 
 /**
  * Environment ids or names it may use; empty means all.
  */

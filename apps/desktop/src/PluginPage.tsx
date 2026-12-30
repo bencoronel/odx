@@ -30,14 +30,16 @@ const hostOf = (url: string) => { try { return new URL(url).host; } catch { retu
 /** An enabled plugin as a full page: its code runs in the artifact sandbox (no network, own origin), and every bridge call
  * is checked here against its permissions and again by the core. */
 /** What opened a plugin, as `odx.context`: an environment's button or tab, a table action, a Ctrl+K command, an
- * approval's panel, a tool run (hidden) or the status bar's background run. */
-export type PluginContext = { action?: string; environment?: { id: string; name: string } | null; model?: string; ids?: number[];
+ * approval's panel, a tool run (hidden), the status bar's background run, or a Terminal table view. */
+export type PluginContext = { action?: string; environment?: { id: string; name: string } | string | null; model?: string; ids?: number[];
+  /** Terminal table view: `environment` is the environment id and `rows` are the already-redacted rows shown. */
+  surface?: "table_view"; rows?: unknown[][]; columns?: string[];
   approval?: Record<string, unknown>; tool?: { run: number; name: string; input: unknown }; background?: boolean };
 /** What a tool answered. */
 export type ToolResult = { ok: true; value: unknown } | { ok: false; error: string };
 const MAX_TOOL_RESULT = 1_000_000;
 
-export default function PluginPage({ plugin, envs: allEnvs, context, embedded = false, openShell, onToolResult, onSourceDiff }: {
+export default function PluginPage({ plugin, envs: allEnvs, context, embedded = false, fill = false, openShell, onToolResult, onSourceDiff }: {
   plugin: Plugin;
   envs: Environment[];
   context?: PluginContext;
@@ -45,6 +47,8 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   onToolResult?: (result: ToolResult) => void;
   /** Inside another page (an environment's tab): no header of its own. */
   embedded?: boolean;
+  /** Fill the parent's height (a Terminal table view) instead of a fixed height. */
+  fill?: boolean;
   openShell: (environment: string, command?: string) => void;
   /** Opens the user-reviewed diff/import dialog for bridge environment sources. */
   onSourceDiff?: (diff: EnvironmentSourceDiff) => void;
@@ -282,13 +286,14 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   const writesPro = write?.writes.some((w) => w.env.stage === "pro") ?? false;
   const singleItem = write?.writes.length === 1 ? callItem(write.writes[0].call) : null;
   const single = singleItem && { item: singleItem, ids: recordIds(singleItem), values: writtenValues(singleItem) };
+  const contextEnvironment = typeof context?.environment === "string" ? context.environment : context?.environment?.name;
 
   return <div className="flex-1 min-h-0 flex flex-col">
     {!embedded && <header className="flex flex-none items-center gap-2 px-6 py-2 border-b border-line max-sm:px-3">
       <Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} className="text-accent-text" />
       <h2 className="truncate">{plugin.name}</h2>
       {plugin.description && <span className="truncate text-fg-3 text-sm">{plugin.description}</span>}
-      {context?.environment && <Chip className="flex-none"><Icon name="server" />{context.environment.name}</Chip>}
+      {contextEnvironment && <Chip className="flex-none"><Icon name="server" />{contextEnvironment}</Chip>}
       {context?.model && <Chip className="flex-none mono">{context.model}{context.ids ? ` · ${context.ids.length}` : ""}</Chip>}
       <Chip className="ml-auto flex-none">{t("plugins.by", { author: plugin.author })}</Chip>
     </header>}
@@ -296,8 +301,8 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       <IconButton size="sm" aria-label={t("common.dismissError")} onClick={() => setError("")}><Icon name="x" /></IconButton></Banner>}
     {note && <Banner tone="info" page role="status"><Icon name="check" /><span className="grow">{note}</span>
       <IconButton size="sm" aria-label={t("common.close")} onClick={() => setNote("")}><Icon name="x" /></IconButton></Banner>}
-    <div className={embedded ? "min-w-0" : "flex-1 min-h-0 p-2"}>
-      <ArtifactFrame html={plugin.html} datasets={NO_DATASETS} environments={environments} title={plugin.name} height={600} fill={!embedded}
+    <div className={fill ? "flex-1 min-h-0 flex flex-col" : embedded ? "min-w-0" : "flex-1 min-h-0 p-2"}>
+      <ArtifactFrame html={plugin.html} datasets={NO_DATASETS} environments={environments} title={plugin.name} height={600} fill={fill || !embedded}
         onQuery={(query) => ipc.pluginQuery(plugin.id, query)}
         onCopy={(text) => navigator.clipboard.writeText(text).then(() => setNote(t("plugins.copied")))}
         onOpenRecord={(model, id, environment) => { const env = envByRef(environment) ?? envs[0]; if (env) void ipc.openUrl(env.id, { model, id }); }}

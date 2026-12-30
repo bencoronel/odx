@@ -10,6 +10,7 @@ import type { PluginPlacement } from "./PluginPlacement";
 import type { PluginPrompt } from "./PluginPrompt";
 import type { PluginResource } from "./PluginResource";
 import type { PluginRulePack } from "./PluginRulePack";
+import type { PluginTableView } from "./PluginTableView";
 import type { PluginTool } from "./PluginTool";
 
 export type Plugin = { id: string, name: string, description: string, 
@@ -20,7 +21,11 @@ icon: string, html: string, permissions: Array<PluginPermission>,
 /**
  * Models its reads and writes may touch.
  */
-models: Array<string>, placements: Array<PluginPlacement>, actions: Array<PluginAction>, 
+models: Array<string>, placements: Array<PluginPlacement>, 
+/**
+ * Terminal table views offered by this plugin when it holds the `table_view` placement.
+ */
+table_views?: Array<PluginTableView>, actions: Array<PluginAction>, 
 /**
  * Hosts `net` may call: `api.example.com`, `*.example.com`, with an optional `:port`.
  */

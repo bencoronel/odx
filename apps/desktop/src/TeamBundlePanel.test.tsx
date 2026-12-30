@@ -301,3 +301,11 @@ it("round-trips declarative-only plugins with empty placements and html", () => 
   const [parsed] = parsePlugins([exported]);
   expect(parsed).toMatchObject({ name: "Guard", html: "", placements: [], rule_packs: plugin.rule_packs });
 });
+
+it("round-trips table_view plugins and their table_views", () => {
+  const plugin = { id: "p-table", name: "Table view", description: "", icon: "table", html: "<p>view</p>", permissions: [], models: [], placements: ["table_view" as const], table_views: [{ model: "res.partner", label: "Contact cards" }], actions: [], hosts: [], enabled: true, code_updates: false, author: "me", updated_at: "" };
+  const exported = bundlePlugin(plugin);
+  expect(exported).toMatchObject({ ref: "p-table", placements: ["table_view"], table_views: plugin.table_views });
+  const [parsed] = parsePlugins([exported]);
+  expect(parsed).toMatchObject({ name: "Table view", html: "<p>view</p>", placements: ["table_view"], table_views: plugin.table_views });
+});

@@ -289,7 +289,8 @@ export function relinkBundleDashboard(
 export const bundleTheme = (theme: Theme): BundleTheme => ({ name: theme.name, base: theme.base, tokens: theme.tokens, background: theme.background ?? null, widget_css: theme.widget_css ?? null, icons: theme.icons ?? {}, zone_css: theme.zone_css ?? {} });
 export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ref: plugin.id, name: plugin.name, description: plugin.description, icon: plugin.icon, html: plugin.html,
-  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, actions: plugin.actions, hosts: plugin.hosts, tools: plugin.tools ?? [],
+  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements,
+  ...(plugin.table_views?.length ? { table_views: plugin.table_views } : {}), actions: plugin.actions, hosts: plugin.hosts, tools: plugin.tools ?? [],
   ...(plugin.credential_flows?.length ? { credential_flows: plugin.credential_flows } : {}),
   ...(plugin.rule_packs?.length ? { rule_packs: plugin.rule_packs } : {}),
   ...(plugin.health_checks?.length ? { health_checks: plugin.health_checks } : {}),
@@ -320,14 +321,14 @@ function parseThemes(raw: unknown): BundleTheme[] {
 
 /** Identity of a plugin's code and declarative manifest: empty HTML needs more than `html` to avoid collisions. */
 const pluginKey = (plugin: Omit<PluginDraft, "id">) => plugin.html.trim() || JSON.stringify({
-  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, actions: plugin.actions, hosts: plugin.hosts,
+  permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, table_views: plugin.table_views ?? [], actions: plugin.actions, hosts: plugin.hosts,
   tools: plugin.tools ?? [], credential_flows: plugin.credential_flows ?? [], rule_packs: plugin.rule_packs ?? [],
   health_checks: plugin.health_checks ?? [], environment_sources: plugin.environment_sources ?? [],
 });
 
 export function parsePlugins(raw: unknown): BundlePlugin[] {
   const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context", "context_rules"];
-  const placements = ["page", "environment", "environment_tab", "widget", "approval", "status"];
+  const placements = ["page", "environment", "environment_tab", "widget", "approval", "status", "table_view"];
   const cleanPlacements = (p: Record<string, unknown>) => strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"];
   return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || cleanPlacements(p).length === 0)).map((p) => ({
     ref: asText(p.ref),
@@ -338,6 +339,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     permissions: strings(p.permissions).filter((x) => permissions.includes(x)) as BundlePlugin["permissions"],
     models: strings(p.models),
     placements: cleanPlacements(p),
+    ...(Array.isArray(p.table_views) ? { table_views: p.table_views as BundlePlugin["table_views"] } : {}),
     actions: objects(p.actions).filter((a) => asText(a.id) && asText(a.label))
       .map((a) => ({ id: asText(a.id), label: asText(a.label), ...(asText(a.model) ? { model: asText(a.model) } : {}) })),
     hosts: strings(p.hosts),

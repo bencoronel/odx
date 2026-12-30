@@ -206,7 +206,11 @@ pub(super) fn clean_background(background: ThemeBackground) -> Result<ThemeBackg
 /// Whether a plugin only declares contributions that Odx runs itself, with no page, tool, action or
 /// bridge-driven contribution that requires running the plugin's own code.
 pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
-    if !draft.placements.is_empty() || !draft.tools.is_empty() || !draft.actions.is_empty() {
+    if !draft.placements.is_empty()
+        || !draft.table_views.is_empty()
+        || !draft.tools.is_empty()
+        || !draft.actions.is_empty()
+    {
         return false;
     }
     let has_bridge = draft
@@ -283,6 +287,12 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     placements.dedup();
     if placements.is_empty() && !declarative_only {
         placements = page_only();
+    }
+    let table_views = clean_table_views(&draft.table_views)?;
+    if placements.contains(&PluginPlacement::TableView) == table_views.is_empty() {
+        return Err(invalid(
+            "table_view placement needs table_views, and table_views need the table_view placement",
+        ));
     }
     let hosts = clean_hosts(&draft.hosts)?;
     let has_net = permissions.contains(&PluginPermission::Net);
@@ -366,6 +376,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         permissions,
         models,
         placements,
+        table_views,
         hosts,
         credential_flows,
         rule_packs,
@@ -411,6 +422,33 @@ pub(super) fn clean_tools(tools: &[PluginTool]) -> Result<Vec<PluginTool>> {
                     MAX_DESCRIPTION,
                     false,
                 )?,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn clean_table_views(views: &[PluginTableView]) -> Result<Vec<PluginTableView>> {
+    if views.len() > MAX_PLUGIN_TABLE_VIEWS {
+        return Err(invalid(format!(
+            "a plugin adds up to {MAX_PLUGIN_TABLE_VIEWS} table views"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    views
+        .iter()
+        .map(|view| {
+            let model = view.model.trim();
+            if !crate::tools::args::valid_model(model) {
+                return Err(invalid(format!(
+                    "table view {model}: a technical model name, such as res.partner"
+                )));
+            }
+            if !seen.insert(model.to_owned()) {
+                return Err(invalid(format!("table view model {model} is listed twice")));
+            }
+            Ok(PluginTableView {
+                model: model.to_owned(),
+                label: clean_text(&view.label, "table view label", MAX_NAME, true)?,
             })
         })
         .collect()
@@ -573,6 +611,7 @@ mod tests {
             permissions,
             models: models.iter().map(|m| m.to_string()).collect(),
             placements: Vec::new(),
+            table_views: Vec::new(),
             actions: Vec::new(),
             hosts: Vec::new(),
             tools: Vec::new(),
@@ -890,6 +929,98 @@ mod tests {
         blank["placements"] = serde_json::json!(["page"]);
         blank["html"] = serde_json::json!("  \n ");
         require_html(serde_json::from_value(blank).unwrap(), "whitespace html");
+    }
+
+    #[test]
+    fn table_view_placement_and_table_views_require_each_other_and_html() {
+        let base = serde_json::json!({
+            "name": "Table view",
+            "html": "<p>custom table</p>",
+            "placements": ["table_view"],
+            "table_views": [{ "model": "sale.order", "label": "Order cards" }]
+        });
+        let draft: PluginDraft = serde_json::from_value(base.clone()).unwrap();
+        let clean = clean_plugin(draft).unwrap();
+        assert_eq!(clean.placements, [PluginPlacement::TableView]);
+        assert_eq!(
+            clean.table_views,
+            [PluginTableView {
+                model: "sale.order".into(),
+                label: "Order cards".into()
+            }]
+        );
+
+        // table_view placement without table_views is refused.
+        let mut no_views = base.clone();
+        no_views["table_views"] = serde_json::json!([]);
+        assert!(clean_plugin(serde_json::from_value(no_views).unwrap()).is_err());
+        let mut missing_views = base.clone();
+        missing_views.as_object_mut().unwrap().remove("table_views");
+        assert!(clean_plugin(serde_json::from_value(missing_views).unwrap()).is_err());
+
+        // table_views without the table_view placement are refused too.
+        let mut missing_placement = base.clone();
+        missing_placement
+            .as_object_mut()
+            .unwrap()
+            .remove("placements");
+        assert!(clean_plugin(serde_json::from_value(missing_placement).unwrap()).is_err());
+        let mut page_only = base.clone();
+        page_only["placements"] = serde_json::json!(["page"]);
+        assert!(clean_plugin(serde_json::from_value(page_only).unwrap()).is_err());
+
+        // A table view runs plugin code: HTML is always required, never declarative-only.
+        for html in ["", "  \n "] {
+            let mut no_html = base.clone();
+            no_html["html"] = serde_json::json!(html);
+            let draft: PluginDraft = serde_json::from_value(no_html).unwrap();
+            assert!(!is_declarative_only(&draft));
+            let message = clean_plugin(draft).unwrap_err().to_string();
+            assert!(message.contains("html"), "{message}");
+        }
+    }
+
+    #[test]
+    fn table_views_are_bounded_unique_and_use_technical_models() {
+        let with_views = |views: serde_json::Value| -> Result<PluginDraft> {
+            let draft: PluginDraft = serde_json::from_value(serde_json::json!({
+                "name": "Table views",
+                "html": "<p>view</p>",
+                "placements": ["table_view"],
+                "table_views": views
+            }))
+            .unwrap();
+            clean_plugin(draft)
+        };
+        let views = |count: usize| -> serde_json::Value {
+            (0..count)
+                .map(|i| serde_json::json!({ "model": format!("x.model_{i}"), "label": format!("View {i}") }))
+                .collect::<Vec<_>>()
+                .into()
+        };
+        assert!(with_views(views(MAX_PLUGIN_TABLE_VIEWS)).is_ok());
+        assert!(with_views(views(MAX_PLUGIN_TABLE_VIEWS + 1)).is_err());
+        assert!(
+            with_views(serde_json::json!([
+                { "model": "res.partner", "label": "One" },
+                { "model": "res.partner", "label": "Two" }
+            ]))
+            .is_err(),
+            "duplicate model"
+        );
+        assert!(
+            with_views(serde_json::json!([{ "model": "Bad Model", "label": "One" }])).is_err(),
+            "invalid model"
+        );
+        assert!(
+            with_views(serde_json::json!([{ "model": "sale.order", "label": " " }])).is_err(),
+            "empty label"
+        );
+        assert!(
+            with_views(serde_json::json!([{ "model": "sale.order", "label": "x".repeat(81) }]))
+                .is_err(),
+            "label too long"
+        );
     }
 
     #[test]

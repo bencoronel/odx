@@ -1,13 +1,14 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ContextType, type ClipboardEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { currentShellFlush, registerShellFlush } from "./shellFlush";
-import { ipc, type AgentRequest, type Environment, type HistoryEntry, type SavedViewDraft, type ShellCall } from "./ipc";
+import { ipc, type AgentRequest, type Environment, type HistoryEntry, type Plugin, type SavedViewDraft, type ShellCall } from "./ipc";
 import { highlight } from "./shell/highlight";
 import { ContextPanel, EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
 import { isIds, isM2o, rowsTable, saveTable, type ExportFormat, type Link, type Table } from "./table";
 import type { PluginRecordAction } from "./pluginHost";
 import type { ToolResult } from "./PluginPage";
-import { CellActions, TableBlock } from "./TableBlock";
+import { CellActions, TableBlock, type TableViewAction } from "./TableBlock";
+import { environmentTableViews, PluginTableView } from "./shell/TableView";
 import { CommandError, META, VERBS, expandAlias, needsOdoo, parse, searchCall, substitute, unfinished, type Command, type OdooCall } from "./shell/commands";
 import { completions, type Completion } from "./shell/complete";
 import { connectionProblem, outcomeOf, plainEntry, pythonCall, reshapeTable, resultEntries } from "./shell/output";
@@ -43,7 +44,7 @@ const size = (bytes: number) => bytes < 1024 ? `${formatNumber(bytes)} B` : `${f
 /** A plugin tool typed as a command: `name rest of line`. */
 export type PluginCommand = { name: string; description: string; run: (args: string, environment: { id: string; name: string } | null) => Promise<ToolResult> };
 
-function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView, recordActions, pluginCommands }: {
+function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true, agentRequests = [], onAgentHandled, onSaveAsView, recordActions, pluginCommands, tablePlugins }: {
   /** `command` runs once connected to `connectTo`. */
   envs: Environment[]; connectTo?: string | null; command?: string | null; onConnectHandled?: () => void; visible?: boolean;
   /** Requests from MCP agents (terminal_run, show); each is answered through ipc.agentReply and then reported handled. */
@@ -52,6 +53,8 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
   /** Plugin actions under tables; each gets the tab's environment with the rows' ids. */
   recordActions?: ShellRecordAction[];
   pluginCommands?: PluginCommand[];
+  /** Enabled plugins with the `table_view` placement; matching views render in place of a Terminal table. */
+  tablePlugins?: Plugin[];
 }) {
   const { t } = useTranslation();
   const [tabs, setTabs] = useWindowState<ShellTab[]>("shell.tabs", () => [], (tabs) => tabs.map((tab) => ({
@@ -308,6 +311,17 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
     setRenaming(null);
     refreshTabs();
   };
+  // A table-view plugin asking to open the Terminal on an environment.
+  const openShell = useCallback((name: string, command?: string) => {
+    const env = envs.find((item) => item.name.toLowerCase() === name.toLowerCase());
+    if (!env) return;
+    const existing = state.current.tabs.find((tab) => tab.envId === env.id);
+    const tab = existing ?? newTab(env);
+    if (command) tab.runs = [...tab.runs ?? [], { command }];
+    if (existing) setTabs((current) => [...current]);
+    else setTabs((current) => [...current, tab]);
+    setActiveId(tab.id);
+  }, [envs]);
   return <div className="flex flex-1 flex-col min-h-0 min-w-0">
     <div className="shell-tabs flex flex-none items-center gap-1 min-h-[46px] overflow-x-auto px-3 pt-2 border-b border-line has-[[data-dragging]]:cursor-grabbing" role="tablist" aria-label={t("shell.sessions")} aria-orientation="horizontal">
       {tabs.map((tab, index) => <div className={`group relative flex flex-none items-center border border-b-2 border-line rounded-t-md hover:bg-hover ${activeId === tab.id ? "border-b-accent bg-surface-2" : "border-b-transparent bg-surface"} data-dragging:z-2 data-dragging:opacity-90 data-dragging:shadow-pop data-dragging:pointer-events-none data-drop:after:absolute data-drop:after:top-0.5 data-drop:after:bottom-0 data-drop:after:w-0.5 data-drop:after:rounded-[1px] data-drop:after:bg-fg data-drop:after:pointer-events-none data-[drop=before]:after:-left-1 data-[drop=after]:after:-right-1`} key={tab.id} role="presentation" data-active={activeId === tab.id} data-dragging={dragging?.id === tab.id || undefined}
@@ -392,6 +406,7 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
       aria-labelledby={`shell-tab-${tab.id}`} hidden={activeId !== tab.id}>
       <ShellSession tab={tab} envs={envs} active={visible && activeId === tab.id} onChange={refreshTabs} onPersist={persist} saveFailed={saveFailed} fontSize={fontSize} setFontSize={setFontSize}
         aliases={aliases} setAliases={setAliases} onSaveAsView={onSaveAsView} recordActions={recordActions} pluginCommands={pluginCommands}
+        tablePlugins={tablePlugins} openShell={openShell}
         queued={tab.runs?.length ?? 0} />
     </div>)}
   </div>;
@@ -400,7 +415,7 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
 // `tab` keeps its identity while the session mutates it; the session re-renders from its own state.
 export type ShellRecordAction = PluginRecordAction;
 
-const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued, recordActions, pluginCommands }: {
+const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, onPersist, saveFailed, fontSize, setFontSize, aliases, setAliases, onSaveAsView, queued, recordActions, pluginCommands, tablePlugins, openShell }: {
   tab: ShellTab; envs: Environment[]; active: boolean; onChange: () => void; onPersist: () => void; saveFailed: boolean;
   /** How many commands wait in `tab.runs`; a change wakes the session to run them. */
   queued: number;
@@ -409,6 +424,8 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
   onSaveAsView?: (draft: SavedViewDraft) => void;
   recordActions?: ShellRecordAction[];
   pluginCommands?: PluginCommand[];
+  tablePlugins?: Plugin[];
+  openShell: (environment: string, command?: string) => void;
 }) {
   const { t } = useTranslation();
   const mounted = useRef(true);
@@ -1220,6 +1237,14 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
   const connecting = retrying || (busy && !connected);
   const connectingLabel = retrying ? t("shell.retrying") : t("shell.connecting");
   const insert = (command: string) => { setInput(command); setHelp(false); setSnippetsOpen(false); requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(command.length, command.length); }); };
+  // Table-view plugins of this tab's environment; TableBlock filters them by the table's model.
+  const tableViewActions = useMemo((): TableViewAction[] => environmentTableViews(tablePlugins, tab.envId).map((match) => ({
+    key: `${match.plugin.id}:${match.view.model}`,
+    label: match.view.label,
+    model: match.view.model,
+    render: (table) => <PluginTableView match={match} environment={{ id: tab.envId, name: tabEnv?.name ?? tab.envName }}
+      envs={envs} table={table} openShell={openShell} />,
+  })), [tablePlugins, tab.envId, tab.envName, envs, openShell]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The output's contexts and toggle stay the same object while typing, so finished entries (memo) do not render again.
   // Their functions read the latest render's closures through this ref.
@@ -1268,8 +1293,9 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     // The window gets the table with what describes it (field labels and types); it shares nothing else with the session.
     popOut: (table, footer) => latest.current.popOut(table, footer), aliases: aliasNames,
     recordActions: recordActions?.map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
+    tableViews: tableViewActions,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions]);
+  }), [session.fields, tabEnv, aliasNames, !!onSaveAsView, recordActions, tableViewActions]);
   const toggle = useCallback((id: number) => update((s) => ({
     ...s, entries: s.entries.map((e) => e.id === id && e.kind === "table" ? { ...e, expanded: !e.expanded } : e),
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -2080,7 +2080,13 @@
       "widget": "dashboard widgets",
       "environment_tab": "a tab on each environment",
       "approval": "a panel on approvals",
-      "status": "the status bar (runs hidden while Odx is unlocked)"
+      "status": "the status bar (runs hidden while Odx is unlocked)",
+      "table_view": "Terminal table views"
+    },
+    "tableViews": "Table views",
+    "tableView": {
+      "viewWith": "View with {{label}}",
+      "showTable": "Table view"
     },
     "noPage": "No page: only provides {{items}}",
     "declarative": {
@@ -2102,7 +2108,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts, context rules and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, table views, hosts, tools, credential flows, rule packs, health checks, environment sources, resources, prompts, environment facts, context rules and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",

@@ -64,6 +64,7 @@ const MAX_PLUGIN_MODELS: usize = 50;
 const MAX_STORAGE_BYTES: usize = 256 * 1024;
 const SECRETS: &str = "secrets";
 const MAX_PLUGIN_ACTIONS: usize = 20;
+pub const MAX_PLUGIN_TABLE_VIEWS: usize = 10;
 const MAX_PLUGIN_TOOLS: usize = 20;
 const MAX_PLUGIN_HOSTS: usize = 20;
 const MAX_PLUGIN_SECRETS: usize = 20;
@@ -327,6 +328,9 @@ pub enum PluginPlacement {
     Approval,
     /// Runs hidden while Odx is unlocked, to keep its status bar item (`odx.status`) and badge current.
     Status,
+    /// Replaces the default Terminal table for its declared `table_views` models.
+    #[serde(rename = "table_view")]
+    TableView,
 }
 
 /// Something the plugin does on request, without its page: a Terminal command (`name args...`) and, through
@@ -358,6 +362,20 @@ pub struct PluginAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub model: Option<String>,
+}
+
+/// One of a Terminal table's models that a plugin can render in its own view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct PluginTableView {
+    /// Technical model name whose Terminal tables it can render.
+    pub model: String,
+    /// Label shown on the toggle that switches to this view; 1 to 80 characters.
+    pub label: String,
 }
 
 /// What a plugin page printed or threw, kept in memory (not in the vault) for `plugin_logs`.
@@ -394,6 +412,26 @@ pub struct PluginFetch {
     pub body: Option<String>,
 }
 
+/// Whether a saved plugin reaches exactly what a new draft declares (permissions, models, placements,
+/// table views, hosts, tools, environments and declarative contributions); only a change of reach turns it off.
+pub(super) fn keeps_reach(plugin: &Plugin, draft: &PluginDraft, environments: &[String]) -> bool {
+    plugin.permissions == draft.permissions
+        && plugin.models == draft.models
+        && plugin.placements == draft.placements
+        && plugin.table_views == draft.table_views
+        && plugin.hosts == draft.hosts
+        && plugin.tools == draft.tools
+        && plugin.environments == environments
+        && plugin.credential_flows == draft.credential_flows
+        && plugin.rule_packs == draft.rule_packs
+        && plugin.health_checks == draft.health_checks
+        && plugin.environment_sources == draft.environment_sources
+        && plugin.resources == draft.resources
+        && plugin.prompts == draft.prompts
+        && plugin.environment_facts == draft.environment_facts
+        && plugin.context_rules == draft.context_rules
+}
+
 fn page_only() -> Vec<PluginPlacement> {
     vec![PluginPlacement::Page]
 }
@@ -420,6 +458,10 @@ pub struct Plugin {
     pub models: Vec<String>,
     #[serde(default = "page_only")]
     pub placements: Vec<PluginPlacement>,
+    /// Terminal table views offered by this plugin when it holds the `table_view` placement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginTableView>>", optional))]
+    pub table_views: Vec<PluginTableView>,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
     /// Hosts `net` may call: `api.example.com`, `*.example.com`, with an optional `:port`.
@@ -501,6 +543,10 @@ pub struct PluginDraft {
     /// Empty means no page for a declarative-only plugin, or a page otherwise.
     #[serde(default)]
     pub placements: Vec<PluginPlacement>,
+    /// Terminal table views offered when the plugin declares the `table_view` placement.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginTableView>>", optional))]
+    pub table_views: Vec<PluginTableView>,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
     #[serde(default)]
@@ -753,22 +799,7 @@ impl Core {
         draft.prompts = mcp_context::resolve_prompts(v, draft.prompts, &environments)?;
         resolve_context_rule_environments(v, &mut draft.context_rules, &environments)?;
         let previous = existing.iter().find(|p| p.id == id);
-        let same_reach = |p: &Plugin| {
-            p.permissions == draft.permissions
-                && p.models == draft.models
-                && p.placements == draft.placements
-                && p.hosts == draft.hosts
-                && p.tools == draft.tools
-                && p.environments == environments
-                && p.credential_flows == draft.credential_flows
-                && p.rule_packs == draft.rule_packs
-                && p.health_checks == draft.health_checks
-                && p.environment_sources == draft.environment_sources
-                && p.resources == draft.resources
-                && p.prompts == draft.prompts
-                && p.environment_facts == draft.environment_facts
-                && p.context_rules == draft.context_rules
-        };
+        let same_reach = |p: &Plugin| keeps_reach(p, &draft, &environments);
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
         let enabled = previous.is_some_and(|p| {
@@ -792,6 +823,7 @@ impl Core {
             permissions: draft.permissions,
             models: draft.models,
             placements: draft.placements,
+            table_views: draft.table_views,
             actions: draft.actions,
             hosts: draft.hosts,
             tools: draft.tools,
@@ -909,6 +941,7 @@ impl Core {
                 permissions: old.permissions,
                 models: old.models,
                 placements: old.placements,
+                table_views: old.table_views,
                 actions: old.actions,
                 hosts: old.hosts,
                 tools: old.tools,
@@ -963,5 +996,70 @@ impl Core {
             self.clear_plugin_facts(&plugin.id);
         }
         Ok(plugin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn table_view_plugin_and_draft() -> (Plugin, PluginDraft) {
+        let plugin: Plugin = serde_json::from_value(json!({
+            "id": "p1",
+            "name": "Order cards",
+            "html": "<p>cards</p>",
+            "placements": ["table_view"],
+            "table_views": [{ "model": "sale.order", "label": "Order cards" }],
+            "enabled": true,
+            "code_updates": true,
+            "author": "user",
+            "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let draft: PluginDraft = serde_json::from_value(json!({
+            "id": "p1",
+            "name": "Order cards",
+            "html": "<p>cards</p>",
+            "placements": ["table_view"],
+            "table_views": [{ "model": "sale.order", "label": "Order cards" }]
+        }))
+        .unwrap();
+        (plugin, draft)
+    }
+
+    #[test]
+    fn changing_table_views_or_their_placement_changes_reach() {
+        let (plugin, draft) = table_view_plugin_and_draft();
+        assert!(keeps_reach(&plugin, &draft, &[]));
+
+        let mut changed_label: PluginDraft = serde_json::from_value(json!({
+            "id": "p1",
+            "name": "Order cards",
+            "html": "<p>cards</p>",
+            "placements": ["table_view"],
+            "table_views": [{ "model": "sale.order", "label": "Sales" }]
+        }))
+        .unwrap();
+        assert!(
+            !keeps_reach(&plugin, &changed_label, &[]),
+            "a changed label is a changed manifest"
+        );
+
+        changed_label.table_views[0].model = "res.partner".into();
+        assert!(!keeps_reach(&plugin, &changed_label, &[]));
+
+        let mut removed: PluginDraft = serde_json::from_value(json!({
+            "id": "p1",
+            "name": "Order cards",
+            "html": "<p>cards</p>",
+            "placements": ["page"],
+            "table_views": [{ "model": "sale.order", "label": "Order cards" }]
+        }))
+        .unwrap();
+        assert!(!keeps_reach(&plugin, &removed, &[]));
+
+        removed.table_views.clear();
+        assert!(!keeps_reach(&plugin, &removed, &[]));
     }
 }
