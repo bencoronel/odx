@@ -26,7 +26,7 @@ tauri-plugin-updater = { version = "=2.10.1", default-features = false }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "=5.19.0"
+zbus = "=5.19.2"
 # The file dialogs; the same copy webkit2gtk uses.
 gtk = "=0.18.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
