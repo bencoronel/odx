@@ -292,6 +292,7 @@ export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   permissions: plugin.permissions, models: plugin.models, placements: plugin.placements, actions: plugin.actions, hosts: plugin.hosts, tools: plugin.tools ?? [],
   ...(plugin.credential_flows?.length ? { credential_flows: plugin.credential_flows } : {}),
   ...(plugin.rule_packs?.length ? { rule_packs: plugin.rule_packs } : {}),
+  ...(plugin.health_checks?.length ? { health_checks: plugin.health_checks } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -330,6 +331,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     tools: objects(p.tools).filter((tool) => asText(tool.name)).map((tool) => ({ name: asText(tool.name), description: asText(tool.description) })),
     ...(Array.isArray(p.credential_flows) ? { credential_flows: p.credential_flows as BundlePlugin["credential_flows"] } : {}),
     ...(Array.isArray(p.rule_packs) ? { rule_packs: p.rule_packs as BundlePlugin["rule_packs"] } : {}),
+    ...(Array.isArray(p.health_checks) ? { health_checks: p.health_checks as BundlePlugin["health_checks"] } : {}),
   }));
 }
 

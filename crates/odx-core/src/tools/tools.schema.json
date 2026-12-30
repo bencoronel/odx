@@ -2787,6 +2787,27 @@
             "required": ["id", "name", "rules"],
             "additionalProperties": false
           }
+        },
+        "health_checks": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Per-environment health checks (declarative search_count/read_group on plugin models with warn_above/error_above thresholds, or bridge checks reported via odx.reportHealthCheck). Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "kind": { "enum": ["search_count", "read_group", "bridge"] },
+              "model": { "type": "string" },
+              "domain": { "type": "array" },
+              "field": { "type": "string" },
+              "warn_above": { "type": "number", "minimum": 0 },
+              "error_above": { "type": "number", "minimum": 0 },
+              "interval_secs": { "type": "integer", "minimum": 30, "maximum": 86400 }
+            },
+            "required": ["id", "label", "kind"],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

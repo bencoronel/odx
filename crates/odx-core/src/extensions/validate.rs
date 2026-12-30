@@ -270,6 +270,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         ));
     }
     let rule_packs = rules::clean_rule_packs(&draft.rule_packs)?;
+    let health_checks = health::clean_health_checks(&draft.health_checks, &permissions, &models)?;
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -286,6 +287,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         hosts,
         credential_flows,
         rule_packs,
+        health_checks,
         ..draft
     })
 }
@@ -490,6 +492,7 @@ mod tests {
             environments: Vec::new(),
             credential_flows: Vec::new(),
             rule_packs: Vec::new(),
+            health_checks: Vec::new(),
         };
         let PluginDraft {
             name,

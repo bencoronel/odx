@@ -26,10 +26,12 @@ use uuid::Uuid;
 mod bridge;
 mod credentials;
 mod fetch;
+mod health;
 mod rules;
 mod validate;
 
 pub use credentials::*;
+pub use health::*;
 pub use rules::*;
 pub(crate) use validate::clean_css;
 use validate::*;
@@ -420,6 +422,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginRulePack>>", optional))]
     pub rule_packs: Vec<PluginRulePack>,
+    /// Per-environment health checks (declarative `search_count`/`read_group` or bridge-reported).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginHealthCheck>>", optional))]
+    pub health_checks: Vec<PluginHealthCheck>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -473,6 +479,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginRulePack>>", optional))]
     pub rule_packs: Vec<PluginRulePack>,
+    /// Per-environment health checks declared by this plugin.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginHealthCheck>>", optional))]
+    pub health_checks: Vec<PluginHealthCheck>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -688,6 +698,7 @@ impl Core {
                 && p.environments == environments
                 && p.credential_flows == draft.credential_flows
                 && p.rule_packs == draft.rule_packs
+                && p.health_checks == draft.health_checks
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -718,6 +729,7 @@ impl Core {
             environments,
             credential_flows: draft.credential_flows,
             rule_packs: draft.rule_packs,
+            health_checks: draft.health_checks,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -733,6 +745,7 @@ impl Core {
         if reach_changed || !enabled {
             let prefix = rules::plugin_rule_id_prefix(&id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
+            self.clear_plugin_health_checks(&id);
         }
         Ok(plugin)
     }
@@ -756,6 +769,7 @@ impl Core {
         crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
         drop(s);
         self.forget_plugin_logs(id);
+        self.clear_plugin_health_checks(id);
         let _ = self.clear_credential_profile(id, None);
         Ok(())
     }
@@ -825,6 +839,7 @@ impl Core {
                 environments: old.environments,
                 credential_flows: old.credential_flows,
                 rule_packs: old.rule_packs,
+                health_checks: old.health_checks,
             },
             author,
         )
@@ -863,6 +878,7 @@ impl Core {
         if !enabled {
             let prefix = rules::plugin_rule_id_prefix(&plugin.id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
+            self.clear_plugin_health_checks(&plugin.id);
         }
         Ok(plugin)
     }

@@ -254,6 +254,10 @@ impl Core {
                 if e.needs_sign_in {
                     row["needs_sign_in"] = json!(true);
                 }
+                let checks = self.cached_plugin_health_checks_in(v, &e.id);
+                if !checks.is_empty() {
+                    row["health_checks"] = json!(checks);
+                }
                 row
             })
             .collect();

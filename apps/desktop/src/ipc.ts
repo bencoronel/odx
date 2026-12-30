@@ -95,9 +95,13 @@ import type { BatchSignInStatus } from "./bindings/BatchSignInStatus";
 import type { PluginRulePack } from "./bindings/PluginRulePack";
 import type { PluginRuleSpec } from "./bindings/PluginRuleSpec";
 import type { RulePackView } from "./bindings/RulePackView";
+import type { HealthCheckKind } from "./bindings/HealthCheckKind";
+import type { HealthCheckResult } from "./bindings/HealthCheckResult";
+import type { HealthCheckStatus } from "./bindings/HealthCheckStatus";
+import type { PluginHealthCheck } from "./bindings/PluginHealthCheck";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline };
-export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView };
+export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -162,6 +166,7 @@ export const ipc = {
   pluginSecretNames:(id:string)=>invoke<string[]>("plugin_secret_names",{id}),
   setPluginSecrets:(id:string,secrets:Record<string,string|null>)=>invoke<string[]>("plugin_secrets_set",{id,secrets}),
   clearPluginCredentialProfile:(id:string,flowId?:string)=>invoke<boolean>("plugin_clear_credential_profile",{id,flowId:flowId ?? null}),
+  reportPluginHealthCheck:(id:string,environment:string,checkId:string,status:HealthCheckStatus,label?:string,detail?:string)=>invoke<HealthCheckResult>("plugin_report_health_check",{id,environment,checkId,status,label:label ?? null,detail:detail ?? null}),
  pluginQuery:(id:string,query:unknown)=>invoke<unknown>("plugin_query",{id,query}), pluginWrite:(id:string,call:ShellCall)=>invoke<ShellResult>("plugin_write",{id,call:{...call,confirmed:true}}),
  pluginStorage:(id:string)=>invoke<unknown>("plugin_storage_get",{id}), setPluginStorage:(id:string,value:unknown)=>invoke<void>("plugin_storage_set",{id,value}),
   pluginLog:(id:string,level:string,message:string)=>invoke<void>("plugin_log",{id,level,message}),

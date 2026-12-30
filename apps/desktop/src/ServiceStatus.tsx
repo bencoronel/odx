@@ -5,6 +5,7 @@ import { formatDateTime } from "./i18n/format";
 import { formatAppError } from "./appError";
 import { StatusDot, cx, tones, type Tone } from "./ui";
 import { usePluginStatuses } from "./pluginHost";
+import { usePluginHealthSummary } from "./HealthChip";
 import type { Plugin } from "./ipc";
 
 /** Vault state from `vault_status`. */
@@ -51,6 +52,7 @@ export default function ServiceStatus({ vault, services, pending = 0, openWrites
   const { t } = useTranslation();
   const unlocked = vault === "unlocked";
   const statuses = usePluginStatuses();
+  const healthSummary = usePluginHealthSummary();
   // The wrapper's paint containment keeps a theme's zone CSS (which cannot select it) inside the bar.
   return <div className="flex-[0_0_24px] [contain:paint]"><footer data-odx-zone="statusbar" className="h-6 flex items-center gap-0.5 px-1.5 [background:var(--statusbar-bg)] border-t border-line text-fg-3 text-xs select-none" aria-label={t("service.statusLabel")}>
     {unlocked && services && <ServiceItem label="MCP" service={services.mcp} unlocked={unlocked} open={openMcp}
@@ -59,6 +61,15 @@ export default function ServiceStatus({ vault, services, pending = 0, openWrites
         + (c.calls ? ` · ${t("mcpLocal.calls", { count: c.calls })}` : "")) : [t("service.noConnector")]} />}
     {unlocked && plugins.filter((plugin) => statuses[plugin.id]).map((plugin) => <button key={plugin.id} className={cx(item, button, tones[statuses[plugin.id].tone], "text-tone")}
       data-tip={plugin.name} onClick={() => openPlugin?.(plugin.id)}><Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{statuses[plugin.id].text}</button>)}
+    {unlocked && plugins.filter((plugin) => !statuses[plugin.id] && plugin.placements.includes("status") && healthSummary[plugin.id]).map((plugin) => {
+      const counts = healthSummary[plugin.id];
+      const tone: Tone = counts.error > 0 ? "danger" : "warn";
+      const total = counts.error + counts.warn;
+      return <button key={`hc:${plugin.id}`} className={cx(item, button, tones[tone], "text-tone")}
+        data-tip={`${plugin.name} · ${t("health.checkIssues", { count: total })}`} onClick={() => openPlugin?.(plugin.id)}>
+        <Icon name={isIconName(plugin.icon) ? plugin.icon : "code"} />{plugin.name} · {total}
+      </button>;
+    })}
     {unlocked ? <span className="ml-auto inline-flex items-center gap-1">
       {openWrites > 0 && <button className={`${item} ${button} text-warn`} data-tip={[t("service.openWritesTip"), ...openWriteNames].join("\n")} onClick={openOpenWrites}><Icon name="pencil" />{t("service.openWrites", { count: openWrites })}</button>}
       <button className={`${item} ${button} ${pending ? "text-warn" : "hover:text-fg"}`} onClick={openApprovals}><Icon name="check" />{pending ? t("service.pendingApprovals", { count: pending }) : t("service.noPendingApprovals")}</button>

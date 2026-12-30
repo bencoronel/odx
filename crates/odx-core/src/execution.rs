@@ -141,6 +141,7 @@ pub struct Core {
     pub(crate) field_cache: crate::tools::nested::FieldCache,
     pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
     pub(crate) plugin_logs: crate::extensions::PluginLogs,
+    pub(crate) health_check_cache: crate::extensions::HealthCheckCache,
     /// Broadcasts vault session changes (e.g. lock) so active credential browser flows cancel immediately.
     pub(crate) session_watch: tokio::sync::watch::Sender<u64>,
 }
@@ -167,6 +168,7 @@ impl Core {
             field_cache: Default::default(),
             dashboard_rpc_cache: Default::default(),
             plugin_logs: Default::default(),
+            health_check_cache: Default::default(),
             session_watch,
         }))
     }
@@ -195,6 +197,7 @@ impl Core {
     pub async fn create(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
         self.dashboard_rpc_cache.clear();
+        self.clear_all_health_checks();
         let session = {
             let s = self.inner.lock().await;
             if s.vault.is_some() {
@@ -224,6 +227,7 @@ impl Core {
     /// Set a locked vault aside (see `Vault::reset`) so the user can start over after forgetting the password.
     pub async fn reset(&self) -> Result<()> {
         self.dashboard_rpc_cache.clear();
+        self.clear_all_health_checks();
         let mut s = self.inner.lock().await;
         if s.vault.is_some() {
             return Err(OdxError::validation(
@@ -244,6 +248,7 @@ impl Core {
     pub async fn unlock(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
         self.dashboard_rpc_cache.clear();
+        self.clear_all_health_checks();
         let session = self.inner.lock().await.session;
         // Run KDF, migration and pruning off worker threads without holding shared state.
         let (path, password) = (
@@ -320,6 +325,7 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         self.dashboard_rpc_cache.clear();
+        self.clear_all_health_checks();
         let mut s = self.inner.lock().await;
         let ids = revoke_all(&mut s.pending);
         let ended = s.end(ids, AuditOutcome::Revoked);
@@ -491,6 +497,7 @@ impl Core {
         if call.write {
             // Every Odoo write (approved, free or Terminal) passes here: cached dashboard reads may be stale.
             self.dashboard_rpc_cache.clear();
+            self.clear_all_health_checks();
         }
         let result = if call.write {
             result.map_err(crate::odoo::jsonrpc::sent_error)

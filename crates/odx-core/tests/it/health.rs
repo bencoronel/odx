@@ -184,3 +184,152 @@ async fn tags_are_normalized_and_persisted() {
         ["prod"]
     );
 }
+
+#[tokio::test]
+async fn plugin_health_checks_enforce_policy_cache_interval_separate_level_and_expose_in_envs() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let sim = support::simulator().await;
+    let core = support::unlocked_core(&tmp).await;
+    let env = core
+        .save_environment(support::draft_with_secret(
+            "Prod",
+            &sim.url,
+            "fixture-secret",
+        ))
+        .await
+        .unwrap();
+
+    // Plugin with declarative search_count + read_group + bridge health check.
+    let draft: odx_core::PluginDraft = serde_json::from_value(json!({
+        "name": "Ops Monitor",
+        "html": "<p>Monitor</p>",
+        "permissions": ["odoo:read"],
+        "models": ["res.partner"],
+        "placements": ["page", "status"],
+        "health_checks": [
+            {
+                "id": "partner-count",
+                "label": "Partner count",
+                "kind": "search_count",
+                "model": "res.partner",
+                "domain": [],
+                "warn_above": 1,
+                "error_above": 100,
+                "interval_secs": 120
+            },
+            {
+                "id": "partner-group",
+                "label": "Partner group",
+                "kind": "read_group",
+                "model": "res.partner",
+                "domain": [],
+                "warn_above": 50
+            },
+            {
+                "id": "custom-bridge",
+                "label": "Custom bridge check",
+                "kind": "bridge"
+            }
+        ]
+    }))
+    .unwrap();
+    let plugin = core.save_plugin(draft.clone()).await.unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    core.set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+
+    // First check executes declarative checks through the policed read pipeline.
+    let report = core.check_environment(&env.id).await.unwrap();
+    // Even if a check warns, connectivity status stays "ok"!
+    assert_eq!(report.status, "ok");
+    assert_eq!(report.checks.len(), 2);
+    let count_check = report
+        .checks
+        .iter()
+        .find(|c| c.check_id == "partner-count")
+        .unwrap();
+    // Simulator returns 2 records for res.partner (> warn_above=1, <= error_above=100).
+    assert_eq!(count_check.status, odx_core::HealthCheckStatus::Warn);
+    let queries_after_first = sim.counts.queries();
+    assert!(queries_after_first >= 2);
+
+    // Second check within interval_secs uses cache without hitting Odoo again!
+    let cached_report = core.check_environment(&env.id).await.unwrap();
+    assert_eq!(cached_report.status, "ok");
+    assert_eq!(cached_report.checks.len(), 2);
+    assert_eq!(sim.counts.queries(), queries_after_first);
+
+    // Bridge check reported by plugin code shows up alongside declarative checks.
+    let bridge_res = core
+        .report_plugin_health_check(
+            &plugin.id,
+            &env.id,
+            "custom-bridge",
+            odx_core::HealthCheckStatus::Error,
+            Some("Queue stalled".into()),
+            Some("3 pending items".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bridge_res.status, odx_core::HealthCheckStatus::Error);
+
+    // MCP `envs` tool exposes cached plugin health checks to agents.
+    let issued = core
+        .create_client(
+            "agent",
+            odx_core::ClientScope::All,
+            vec![odx_core::Capability::OdooRead],
+        )
+        .await
+        .unwrap();
+    let client = core.authenticate_client(&issued.token).await.unwrap();
+    let envs_out = core.run_tool(&client, "envs", json!({})).await.unwrap();
+    let env_checks = envs_out.data[0]["health_checks"].as_array().unwrap();
+    assert_eq!(env_checks.len(), 3, "{env_checks:?}");
+
+    // Policy block on reading res.partner turns the declarative check into Error WITHOUT marking env unreachable!
+    core.save_rule(
+        serde_json::from_value(json!({
+            "action": "block",
+            "scope": { "kind": "environment" },
+            "environment_id": env.id,
+            "operations": ["read"],
+            "model": "res.partner",
+            "model_selector": { "kind": "exact", "value": "res.partner" },
+            "method": "all",
+            "kind": "method",
+            "context": {},
+            "max_records": 0
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    // Disable & re-enable plugin to clear check cache and force re-evaluation under the new block rule.
+    core.set_plugin_enabled(&plugin.id, false).await.unwrap();
+    core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    let blocked_report = core.check_environment(&env.id).await.unwrap();
+    assert_eq!(
+        blocked_report.status, "ok",
+        "a failing/blocked plugin check must never mark the environment unreachable"
+    );
+    assert!(
+        blocked_report
+            .checks
+            .iter()
+            .all(|c| c.status == odx_core::HealthCheckStatus::Error),
+        "{:?}",
+        blocked_report.checks
+    );
+
+    // Changing health_checks turns the plugin off and clears code_updates.
+    let mut changed = draft;
+    changed.id = Some(plugin.id.clone());
+    changed.health_checks.pop();
+    let updated = core.save_plugin(changed).await.unwrap();
+    assert!(!updated.enabled);
+    assert!(!updated.code_updates);
+}

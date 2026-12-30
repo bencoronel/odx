@@ -379,6 +379,21 @@ pub async fn plugin_save_file(name: String, base64: String) -> Result<String, Ap
 pub fn plugin_log(id: String, level: String, message: String, core: State<'_, Arc<Core>>) {
     core.plugin_log(&id, &level, &message);
 }
+/// A bridge health check result reported by an active plugin page (`odx.reportHealthCheck`).
+#[tauri::command]
+pub async fn plugin_report_health_check(
+    id: String,
+    environment: String,
+    check_id: String,
+    status: odx_core::HealthCheckStatus,
+    label: Option<String>,
+    detail: Option<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::HealthCheckResult, AppError> {
+    core.report_plugin_health_check(&id, &environment, &check_id, status, label, detail)
+        .await
+        .map_err(AppError::from)
+}
 /// The fields of one of a plugin's models; the core checks it is on, may read and names the model.
 #[tauri::command]
 pub async fn plugin_fields(

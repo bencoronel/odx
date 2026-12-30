@@ -1390,7 +1390,15 @@
     "stateLabel": "Estado de conexión: {{title}}, {{label}}{{detail}}. {{retry}}",
     "retry": "Volver a comprobar",
     "checkedAt": "Comprobado a las {{time}}",
-    "needsSignIn": "Requiere iniciar sesión"
+    "needsSignIn": "Requiere iniciar sesión",
+    "checks": "Comprobaciones de plugins",
+    "checkIssues_one": "{{count}} alerta",
+    "checkIssues_other": "{{count}} alertas",
+    "checkStatus": {
+      "ok": "Correcto",
+      "warn": "Aviso",
+      "error": "Error"
+    }
   },
   "desktop": {
     "trayUnavailable": "La bandeja del sistema no está disponible. Al cerrar la ventana se bloquea el almacén y se detiene Odx.",
@@ -2060,7 +2068,7 @@
     "restored": "{{name}} restaurado.",
     "restoredOff": "{{name}} restaurado; queda desactivado hasta que lo revises.",
     "codeUpdates": "Aceptar cambios de código sin revisar (desarrollo)",
-    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas ni entornos",
+    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas, comprobaciones de salud ni entornos",
     "hosts": "Dominios",
     "actions": "Acciones",
     "readsAndSends": "Este plugin lee Odoo y puede enviar lo que lee a {{hosts}}. Actívalo solo si confías en su código y en esos servicios.",
@@ -2074,6 +2082,7 @@
     "secretsHint": "Se guarda en el vault. Odx lo pone en las cabeceras que lo nombran como {{example}}; el plugin nunca ve el valor.",
     "credentialFlows": "Flujos de credenciales",
     "rulePacks": "Paquetes de reglas",
+    "healthChecks": "Comprobaciones de salud",
     "credentialsSandbox": "Odx ejecuta los flujos de inicio de sesión declarados y guarda la credencial en el vault; la página del plugin nunca ve el valor capturado.",
     "persistentProfile": "perfil persistente",
     "persistentProfileHint": "Perfil persistente del navegador de inicio de sesión (recuerda cookies del proveedor entre ejecuciones):",

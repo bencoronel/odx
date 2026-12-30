@@ -109,6 +109,13 @@ pub struct HealthReport {
     pub http_status: Option<u16>,
     /// Network failure kind: timeout, dns, tls, refused, unreachable, reset or network.
     pub network_error: Option<String>,
+    /// Per-environment health checks reported by enabled plugins (distinct from connectivity).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        test,
+        ts(as = "Option<Vec<crate::extensions::HealthCheckResult>>", optional)
+    )]
+    pub checks: Vec<crate::extensions::HealthCheckResult>,
 }
 
 impl Core {
@@ -458,6 +465,7 @@ impl Core {
         self.record(ended).await;
         for id in ids {
             self.odoo.invalidate_environment(id).await;
+            self.clear_environment_health_checks(id);
         }
     }
     /// Check reachability (`common.version`) and credentials (revision-cached login), without accessing business data.
@@ -473,8 +481,14 @@ impl Core {
         let permits = self.limits.acquire(&env.id).await?;
         self.assert_environment_current(&env.id, env.revision, session)
             .await?;
-        let report = self.health(&env, resolved, started).await;
+        let mut report = self.health(&env, resolved, started).await;
         drop(permits);
+        if report.status == "ok" {
+            report.checks = self
+                .run_plugin_health_checks(&env.id)
+                .await
+                .unwrap_or_default();
+        }
         Ok(report)
     }
     /// Check an unsaved draft like a new environment (global headers and proxy) without persisting anything.
@@ -559,6 +573,7 @@ impl Core {
                 Some(OdxError::Network { kind, .. }) => Some((*kind).into()),
                 _ => None,
             },
+            checks: Vec::new(),
             error: error
                 .as_ref()
                 .and_then(OdxError::safe_detail)

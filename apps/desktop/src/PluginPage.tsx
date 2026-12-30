@@ -8,6 +8,7 @@ import { formatAppError, normalizeAppError } from "./appError";
 import { Banner, Chip, IconButton, Props, chip, cx } from "./ui";
 import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, writtenValues } from "./ApprovalDetails";
 import { setPluginBadge, setPluginStatus, usePendingApprovals } from "./pluginHost";
+import { applyPluginHealthCheck } from "./HealthChip";
 import { tones, type Tone } from "./ui";
 
 const NO_DATASETS: Record<string, unknown> = {};
@@ -205,6 +206,23 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       if (count !== null && (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 9999)) throw new Error("badge takes a whole number from 0 to 9999, or null");
       setPluginBadge(plugin.id, count as number | null);
       return true;
+    }
+    if (kind === "health_check") {
+      const { environment, check_id, status, label, detail } = (payload ?? {}) as Record<string, unknown>;
+      const env = envByRef(environment);
+      if (!env) throw new Error("environment: the id or name of one of the plugin's environments");
+      if (typeof check_id !== "string" || !check_id.trim()) throw new Error("check_id is required");
+      if (status !== "ok" && status !== "warn" && status !== "error") throw new Error("status must be ok, warn or error");
+      const result = await ipc.reportPluginHealthCheck(
+        plugin.id,
+        env.id,
+        check_id.trim(),
+        status,
+        typeof label === "string" ? label : undefined,
+        typeof detail === "string" ? detail : undefined,
+      );
+      applyPluginHealthCheck(env.id, result);
+      return result;
     }
     throw new Error(`unknown request: ${kind}`);
   };

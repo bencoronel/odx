@@ -241,6 +241,7 @@ const BOOTSTRAP = `
   window.odx.notify = function (message) { return window.odx.request("notify", { message: message }); };
   window.odx.badge = function (count) { return window.odx.request("badge", { count: count === undefined ? null : count }); };
   window.odx.status = function (text, tone) { return window.odx.request("status", { text: text === undefined ? null : text, tone: tone || "neutral" }); };
+  window.odx.reportHealthCheck = function (check) { return window.odx.request("health_check", check); };
   // A plugin's tools (Terminal commands, plugin_run): the host opens it hidden with odx.context.tool = {run, name, input}.
   var toolHandler = null, toolsDone = {};
   function runTool() {

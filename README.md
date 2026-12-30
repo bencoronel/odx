@@ -322,6 +322,41 @@ Enable or disable packs globally in **Settings → Security** or per environment
 **Rules** tab. Rules from an active pack appear read-only tagged with their plugin name, disappear
 immediately when the plugin is turned off, and can never relax a block rule you defined yourself.
 
+## Plugins: health checks
+
+A plugin can declare per-environment `health_checks`: either declarative `search_count` / `read_group`
+queries on its declared `models` (requiring `odoo:read`, with `warn_above` and `error_above` thresholds
+and a minimum `interval_secs` of 30 seconds) or `bridge` checks reported from its sandboxed code via
+`odx.reportHealthCheck({ environment, check_id, status, label, detail })`.
+
+```json
+{
+  "name": "Example Queue Monitor",
+  "html": "<p>Monitors failed messages.</p>",
+  "permissions": ["odoo:read"],
+  "models": ["mail.mail"],
+  "placements": ["page", "status"],
+  "health_checks": [
+    {
+      "id": "failed-mail",
+      "label": "Failed emails",
+      "kind": "search_count",
+      "model": "mail.mail",
+      "domain": [["state", "=", "exception"]],
+      "warn_above": 5,
+      "error_above": 25,
+      "interval_secs": 120
+    }
+  ]
+}
+```
+
+Declarative checks run through the same rules, redactions and Activity log as any other read, cached
+for their configured interval. Failing checks surface in `HealthChip` / `HealthDot`, the connection
+problems filter, the status bar (when the plugin includes the `status` placement) and the MCP `envs`
+tool, without marking the environment itself unreachable. Changing `health_checks` turns the plugin
+off until reviewed.
+
 ## MCP tools
 
 | Group | Tools |
