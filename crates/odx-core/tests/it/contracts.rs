@@ -378,6 +378,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
                 "onchange",
                 "export_csv",
                 "plugin_delete",
+                "plugin_events",
                 "plugin_logs",
                 "plugin_restore",
                 "plugin_run",

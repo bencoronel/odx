@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArtifactFrame } from "./dashboards/ArtifactFrame";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
-import { ipc, type Environment, type EnvironmentSourceDiff, type Plugin, type PluginFetch, type ShellCall } from "./ipc";
+import { ipc, type Environment, type EnvironmentSourceDiff, type EmittedEvent, type EventRoute, type Plugin, type PluginFetch, type ShellCall } from "./ipc";
 import { formatAppError, normalizeAppError } from "./appError";
 import { Banner, Chip, IconButton, Props, chip, cx } from "./ui";
 import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, writtenValues } from "./ApprovalDetails";
@@ -17,6 +17,9 @@ const NO_DATASETS: Record<string, unknown> = {};
 const OPEN_INTERVAL_MS = 1500;
 const NOTIFY_INTERVAL_MS = 10_000;
 const DECLINE_PAUSE_MS = 10_000;
+const EMIT_INTERVAL_MS = 1500;
+/** The core checks it too; here the page is told why. */
+const MAX_EVENT_BYTES = 16 * 1024;
 const MAX_BATCH = 100;
 const MAX_FILE_CHARS = 10_000_000;
 
@@ -27,6 +30,9 @@ type PlannedWrite = { call: ShellCall; env: Environment;
 const callItem = (call: ShellCall) => ({ ...call, args: call.args ?? [], kwargs: call.kwargs ?? {}, context: call.context ?? {} });
 /** Writes waiting for the user: one dialog for one write (`odx.write`) or a batch (`odx.writeBatch`). */
 type WriteRequest = { writes: PlannedWrite[]; batch: boolean; resolve: (value: unknown) => void; reject: (error: Error) => void };
+
+/** An emitted event whose destination waits for the user. */
+type EventRequest = { id: string; name: string; data: unknown; route: EventRoute };
 
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
@@ -88,6 +94,12 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   const hidden = !!(context?.background || context?.tool);
   const unseen = () => hidden || !visible.current;
   const [writing, setWriting] = useState(false);
+  const [event, setEvent] = useState<EventRequest | null>(null);
+  const [remember, setRemember] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const pendingEvent = useRef(false);
+  const lastEmit = useRef(0);
+  const lastEventDecline = useRef(0);
   const log = (level: string, message: string) => void Promise.resolve().then(() => ipc.pluginLog(plugin.id, level, message)).catch(() => undefined);
   const envByRef = (ref: unknown) => typeof ref === "string" ? envs.find((env) => env.id === ref || env.name.toLowerCase() === ref.toLowerCase()) : undefined;
   const mayOpen = () => {
@@ -113,6 +125,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   const askWrite = (writes: PlannedWrite[], batch: boolean) => {
     // One question at a time, checked on a ref: two writes sent in one tick both saw the state from before.
     if (pendingWrite.current) throw new Error("another write is waiting for the user");
+    if (pendingEvent.current) throw new Error("an event is waiting for the user");
     // After a no, a while before asking again: a page cannot bring the question back until it is answered yes.
     if (Date.now() - lastDecline.current < DECLINE_PAUSE_MS) throw new Error("the user just declined a write; ask again later");
     return new Promise((resolve, reject) => {
@@ -122,6 +135,31 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       void Promise.all(writes.map(async (planned) => ({ ...planned, context: await ipc.pluginWriteContext(plugin.id, planned.call) })))
         .then((shown) => setWrite({ ...request, writes: shown }));
     });
+  };
+
+  /** Queues the event and, when the user gave it a destination, sends it there: asking first unless they said not to. */
+  const emit = async (payload: unknown): Promise<string> => {
+    if (unseen()) throw new Error("emit works from a page the user sees");
+    const { name, data } = (payload ?? {}) as Record<string, unknown>;
+    if (typeof name !== "string" || !plugin.events?.some((declared) => declared.name === name)) throw new Error("name must be one of the plugin's events");
+    const bytes = new TextEncoder().encode(JSON.stringify(data ?? null)).length;
+    if (bytes > MAX_EVENT_BYTES) throw new Error(`an event's data is up to ${MAX_EVENT_BYTES} bytes of JSON, not ${bytes}`);
+    if (pendingEvent.current || pendingWrite.current) throw new Error("another question is waiting for the user");
+    if (Date.now() - lastEventDecline.current < DECLINE_PAUSE_MS) throw new Error("the user just declined an event; emit again later");
+    if (Date.now() - lastEmit.current < EMIT_INTERVAL_MS) throw new Error("emitting too often");
+    lastEmit.current = Date.now();
+    pendingEvent.current = true;
+    let emitted: EmittedEvent;
+    try { emitted = await ipc.pluginEmit(plugin.id, name, data ?? null); } catch (reason) { pendingEvent.current = false; throw reason; }
+    const { id, route, ask } = emitted;
+    if (route && ask) {
+      setRemember(false);
+      setEvent({ id, name, data, route });
+      return id;
+    }
+    pendingEvent.current = false;
+    if (route) void ipc.runPluginEvent(id, route.program, route.args, false).then(() => setNote(t("plugins.eventSent", { event: name, program: route.program })), (reason) => setError(formatAppError(normalizeAppError(reason))));
+    return id;
   };
 
   // Refused calls are logged too: an agent reading plugin_logs learns why the page did nothing.
@@ -198,6 +236,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       await ipc.pluginNotify(plugin.id, message);
       return true;
     }
+    if (kind === "emit") return emit(payload);
     if (kind === "tool_result") {
       const { run, ok, value, error } = (payload ?? {}) as Record<string, unknown>;
       if (!onToolResult || run !== context?.tool?.run) throw new Error("no tool is running here");
@@ -371,6 +410,37 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
           <div hidden={!rawOpen}><CallDetails item={single.item} /></div>
         </div> : <CallDetails item={single.item} />}
       </div>}
+    </ConfirmDialog>
+    <ConfirmDialog open={event !== null} busy={starting} tone="warn"
+      title={t("plugins.eventTitle", { name: plugin.name })}
+      description={t("plugins.eventDescription")}
+      confirmLabel={t("plugins.eventConfirm")}
+      onOpenChange={(open) => {
+        if (open || starting) return;
+        if (pendingEvent.current && event) {
+          lastEventDecline.current = Date.now();
+          void ipc.declinePluginEvent(event.id).catch((reason) => setError(formatAppError(normalizeAppError(reason))));
+        }
+        pendingEvent.current = false;
+        setEvent(null);
+      }}
+      onConfirm={async () => {
+        setStarting(true);
+        try {
+          await ipc.runPluginEvent(event!.id, event!.route.program, event!.route.args, remember);
+          pendingEvent.current = false;
+        } finally { setStarting(false); }
+      }}>
+      {event && <Props compact>
+        <div><dt>{t("plugins.event")}</dt><dd className="mono">{event.name}</dd></div>
+        <div><dt>{t("plugins.eventProgram")}</dt><dd className="mono wrap-anywhere">{event.route.program}</dd></div>
+        {event.route.args.length > 0 && <div><dt>{t("plugins.eventArgs")}</dt><dd className="mono wrap-anywhere"><ol>{event.route.args.map((arg, i) => <li key={i}>{arg}</li>)}</ol></dd></div>}
+        <div><dt>{t("plugins.eventData")}</dt><dd><pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap wrap-anywhere">{JSON.stringify(event.data, null, 2)}</pre></dd></div>
+      </Props>}
+      <label className="flex items-center gap-2 text-sm text-fg-2 cursor-pointer">
+        <input type="checkbox" className="accent-[var(--accent)]" checked={remember} onChange={(change) => setRemember(change.target.checked)} />
+        {t("plugins.eventRemember")}
+      </label>
     </ConfirmDialog>
     {url && <ConfirmDialog open busy={false} tone="warn"
       title={t("dashboards.openUrlTitle")}

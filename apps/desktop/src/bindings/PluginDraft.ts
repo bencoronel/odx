@@ -4,6 +4,7 @@ import type { PluginAction } from "./PluginAction";
 import type { PluginContextRule } from "./PluginContextRule";
 import type { PluginEnvironmentFact } from "./PluginEnvironmentFact";
 import type { PluginEnvironmentSource } from "./PluginEnvironmentSource";
+import type { PluginEvent } from "./PluginEvent";
 import type { PluginHealthCheck } from "./PluginHealthCheck";
 import type { PluginLink } from "./PluginLink";
 import type { PluginPermission } from "./PluginPermission";
@@ -67,4 +68,8 @@ context_rules?: Array<PluginContextRule>,
 /**
  * External links opened from environment details, Ctrl+K and Terminal tables (URL templates).
  */
-links?: Array<PluginLink>, };
+links?: Array<PluginLink>, 
+/**
+ * Events its page may emit (`odx.emit`).
+ */
+events?: Array<PluginEvent>, };

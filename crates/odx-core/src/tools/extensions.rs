@@ -9,6 +9,7 @@ use crate::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 /// `key` parsed as `T`, or its default when absent.
 fn parse<T: DeserializeOwned + Default>(
@@ -242,7 +243,7 @@ impl Core {
                 let (resources, prompts) = mcp_context_summary(p);
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": resources, "prompts": prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": resources, "prompts": prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "events": p.events, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -443,6 +444,94 @@ impl Core {
         }
     }
 
+    /// Events of the plugins this client may see, oldest first. Waits for one when there is none and the
+    /// client asks to.
+    pub(crate) async fn tool_plugin_events(
+        &self,
+        client: &ClientIdentity,
+        arguments: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        // Room for the envelope around the events.
+        const BUDGET: usize = MAX_OUTPUT / 2;
+        let mut args = Args::for_tool("plugin_events", arguments)?;
+        let wanted = args.str_opt("plugin")?;
+        let received: Vec<String> = parse(&mut args, "received")?;
+        let wait = Duration::from_secs(args.int("wait_seconds", 0, 0, 300)? as u64);
+        let until = tokio::time::Instant::now() + wait;
+        // A wrong id would otherwise wait the whole time for nothing.
+        if let Some(id) = &wanted
+            && !self.plugins().await?.iter().any(|p| p.id == *id)
+        {
+            return Err(ToolError::invalid(format!("plugin {id} not found")));
+        }
+        let mut marked = 0;
+        loop {
+            // Listening before looking, so an event emitted in between still wakes it.
+            let emitted = self.plugin_events_changed.notified();
+            tokio::pin!(emitted);
+            emitted.as_mut().enable();
+            // The grant may have changed during the wait.
+            let (environment_ids, capabilities) = self.current_grant(client).await?;
+            let client = ClientIdentity {
+                environment_ids,
+                capabilities,
+                ..client.clone()
+            };
+            let mut events = Vec::new();
+            let mut hidden = false;
+            for (event, plugin) in self.queued_plugin_events().await? {
+                if wanted.as_ref().is_some_and(|id| *id != plugin.id) {
+                    continue;
+                }
+                match self
+                    .allowed_on_plugin_environments(&client, &plugin, "plugin_events")
+                    .await
+                {
+                    Ok(()) => events.push((event, plugin.name)),
+                    // Naming the plugin says why nothing arrives; the whole queue only skips it.
+                    Err(error) if wanted.is_some() => return Err(error),
+                    Err(_) => hidden = true,
+                }
+            }
+            if marked == 0 && !received.is_empty() {
+                let done: Vec<_> = events
+                    .iter()
+                    .map(|(event, _)| event)
+                    .filter(|event| received.contains(&event.id))
+                    .collect();
+                marked = done.len();
+                self.receive_plugin_events(&done).await?;
+            }
+            events.retain(|(event, _)| !received.contains(&event.id));
+            if !events.is_empty() || tokio::time::timeout_at(until, emitted).await.is_err() {
+                let total = events.len();
+                let mut bytes = 0;
+                let shown: Vec<Value> = events
+                    .into_iter()
+                    .map(|(event, name)| {
+                        json!({"id": event.id, "plugin": {"id": event.plugin_id, "name": name},
+                               "event": event.event, "at": event.at, "data": event.data})
+                    })
+                    .take_while(|event| {
+                        bytes += event.to_string().len();
+                        bytes <= BUDGET
+                    })
+                    .collect();
+                let remaining = total - shown.len();
+                let mut out = json!({"events": shown, "received": marked});
+                if remaining > 0 {
+                    out["remaining"] = json!(remaining);
+                }
+                if hidden {
+                    out["note"] = json!(
+                        "Some plugins have events this client may not see: it needs every environment those plugins may use."
+                    );
+                }
+                return Ok(ToolOutput::compact(out));
+            }
+        }
+    }
+
     pub(crate) async fn tool_plugin_save(
         &self,
         client: &ClientIdentity,
@@ -472,6 +561,7 @@ impl Core {
             environment_facts: strict(&mut args, "environment_facts")?,
             context_rules: strict(&mut args, "context_rules")?,
             links: strict(&mut args, "links")?,
+            events: strict(&mut args, "events")?,
         };
         if let Some(id) = &draft.id {
             self.may_change_plugin(client, id, "plugin_save").await?;

@@ -101,6 +101,7 @@ export function PermissionList({ plugin, envNames = {}, open = false }: { plugin
       <Pills label={t("plugins.tableViews")} items={(plugin.table_views ?? []).map((view) => ({ key: view.model, text: `${view.label} (${view.model})` }))} />
       <Pills label={t("plugins.links")} items={(plugin.links ?? []).map((link) => ({ key: link.id, text: `${link.label}${link.model ? ` (${link.model})` : ""} → ${templateHost(link.url) ?? ownServer}` }))} />
       {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
+      <Pills label={t("plugins.events")} items={(plugin.events ?? []).map((event) => ({ key: event.name, text: event.name }))} />
       {/* Run hidden on request: by a Terminal command, or by an agent through plugin_run. */}
       <Pills label={t("plugins.tools")} items={(plugin.tools ?? []).map((tool) => ({ key: tool.name, text: tool.name }))} />
     </ul></>;

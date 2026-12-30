@@ -774,6 +774,7 @@ mod tests {
             context_rules: Vec::new(),
             table_views: Vec::new(),
             links: Vec::new(),
+            events: Vec::new(),
         }
     }
 

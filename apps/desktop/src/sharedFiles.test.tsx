@@ -23,6 +23,7 @@ type Vault = ReturnType<typeof vault>;
 const open = (db: Vault) => Object.assign(ipc, {
   environments: async () => db("environments"), themes: async () => db("themes"), saveTheme: async (draft: unknown) => db("save_theme", draft),
   plugins: async () => db("plugins"), savePlugin: async (draft: unknown) => db("save_plugin", draft),
+  pluginEvents: async () => ({ queued: 0, routes: [] }),
   dashboards: async () => db("dashboards"), saveDashboard: async (draft: unknown) => db("save_dashboard", draft),
   views: async () => db("views"), rules: async () => db("rules"), saveRule: async (draft: unknown) => db("save_rule", draft),
   tagColors: async () => ({}), setTagColor: async () => undefined,

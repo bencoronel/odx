@@ -141,6 +141,9 @@ pub struct Core {
     pub(crate) field_cache: crate::tools::nested::FieldCache,
     pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
     pub(crate) plugin_logs: crate::extensions::PluginLogs,
+    /// Wakes the agents waiting in plugin_events.
+    pub(crate) plugin_events_changed: tokio::sync::Notify,
+    pub(crate) event_programs: Arc<tokio::sync::Semaphore>,
     pub(crate) health_check_cache: crate::extensions::HealthCheckCache,
     pub(crate) fact_cache: crate::extensions::FactCache,
     /// Broadcasts vault session changes (e.g. lock) so active credential browser flows cancel immediately.
@@ -172,6 +175,10 @@ impl Core {
             field_cache: Default::default(),
             dashboard_rpc_cache: Default::default(),
             plugin_logs: Default::default(),
+            plugin_events_changed: Default::default(),
+            event_programs: Arc::new(tokio::sync::Semaphore::new(
+                crate::extensions::MAX_EVENT_PROGRAMS,
+            )),
             health_check_cache: Default::default(),
             fact_cache: Default::default(),
             session_watch,

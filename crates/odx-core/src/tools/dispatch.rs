@@ -159,6 +159,7 @@ impl Core {
             "plugins" => self.tool_plugins(&client, arguments).await,
             "plugin_save" => self.tool_plugin_save(&client, arguments).await,
             "plugin_logs" => self.tool_plugin_logs(&client, arguments).await,
+            "plugin_events" => self.tool_plugin_events(&client, arguments).await,
             "plugin_run" => self.tool_plugin_run(&client, arguments).await,
             "plugin_restore" => self.tool_plugin_restore(&client, arguments).await,
             "plugin_delete" => self.tool_plugin_delete(&client, arguments).await,

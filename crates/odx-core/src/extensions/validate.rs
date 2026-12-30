@@ -210,6 +210,7 @@ pub(super) fn is_declarative_only(draft: &PluginDraft) -> bool {
         || !draft.table_views.is_empty()
         || !draft.tools.is_empty()
         || !draft.actions.is_empty()
+        || !draft.events.is_empty()
     {
         return false;
     }
@@ -326,6 +327,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     let environment_facts =
         facts::clean_environment_facts(&draft.environment_facts, &permissions, &models)?;
     let links = links::clean_plugin_links(&draft.links)?;
+    let events = events::clean_events(&draft.events)?;
     if has_env_sources == draft.environment_sources.is_empty() {
         return Err(invalid(
             "environment_sources permission needs environment_sources, and environment_sources need environment_sources permission",
@@ -389,8 +391,25 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         environment_facts,
         context_rules,
         links,
+        events,
         ..draft
     })
+}
+
+/// The name of a tool or an event.
+pub(super) fn clean_name(name: &str, what: &str) -> Result<String> {
+    let name = name.trim();
+    let valid = name.len() <= 40
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !valid {
+        return Err(invalid(format!(
+            "{what} {name}: lowercase letters, digits and -, starting with a letter, up to 40"
+        )));
+    }
+    Ok(name.to_owned())
 }
 
 pub(super) fn clean_tools(tools: &[PluginTool]) -> Result<Vec<PluginTool>> {
@@ -403,22 +422,12 @@ pub(super) fn clean_tools(tools: &[PluginTool]) -> Result<Vec<PluginTool>> {
     tools
         .iter()
         .map(|tool| {
-            let name = tool.name.trim();
-            let valid = name.len() <= 40
-                && name.starts_with(|c: char| c.is_ascii_lowercase())
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-            if !valid {
-                return Err(invalid(format!(
-                    "tool {name}: lowercase letters, digits and -, starting with a letter, up to 40"
-                )));
-            }
-            if !seen.insert(name.to_owned()) {
+            let name = clean_name(&tool.name, "tool")?;
+            if !seen.insert(name.clone()) {
                 return Err(invalid(format!("tool {name} is listed twice")));
             }
             Ok(PluginTool {
-                name: name.to_owned(),
+                name,
                 description: clean_text(
                     &tool.description,
                     "tool description",
@@ -634,6 +643,7 @@ mod tests {
             environment_facts: Vec::new(),
             context_rules: Vec::new(),
             links: Vec::new(),
+            events: Vec::new(),
         };
         let PluginDraft {
             name,

@@ -99,6 +99,74 @@ pub async fn plugin_secrets_set(
         .await
         .map_err(AppError::from)
 }
+/// An event a plugin page emits: queued for agents. Its destination runs with `plugin_event_run`.
+#[tauri::command]
+pub async fn plugin_emit(
+    id: String,
+    name: String,
+    data: Value,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EmittedEvent, AppError> {
+    core.emit_plugin_event(&id, &name, data)
+        .await
+        .map_err(AppError::from)
+}
+/// `program` and `args` are what the user was shown: refused when the destination changed since.
+#[tauri::command]
+pub async fn plugin_event_run(
+    event_id: String,
+    program: String,
+    args: Vec<String>,
+    remember: bool,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    core.run_plugin_event(&event_id, &program, &args, remember)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_event_decline(
+    event_id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    core.decline_plugin_event(&event_id)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_events_view(
+    id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::PluginEventsView, AppError> {
+    core.plugin_events_view(&id).await.map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_events_clear(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
+    core.clear_plugin_events(&id).await.map_err(AppError::from)
+}
+/// Only the window sets where an event goes: neither plugins nor agents choose a program.
+#[tauri::command]
+pub async fn plugin_event_route_set(
+    id: String,
+    event: String,
+    program: String,
+    args: Vec<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    core.set_event_route(&id, &event, &program, args)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn plugin_event_route_delete(
+    id: String,
+    event: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), AppError> {
+    core.delete_event_route(&id, &event)
+        .await
+        .map_err(AppError::from)
+}
 /// Delete the persistent browser profile stored for a plugin's credential flow (or all flows of that plugin).
 #[tauri::command]
 pub async fn plugin_clear_credential_profile(

@@ -29,6 +29,7 @@ use uuid::Uuid;
 mod bridge;
 mod context_rules;
 mod credentials;
+mod events;
 mod facts;
 mod fetch;
 mod health;
@@ -41,6 +42,7 @@ mod validate;
 
 pub use context_rules::*;
 pub use credentials::*;
+pub use events::*;
 pub use facts::*;
 pub use health::*;
 pub use links::*;
@@ -440,6 +442,7 @@ pub(super) fn keeps_reach(plugin: &Plugin, draft: &PluginDraft, environments: &[
         && plugin.environment_facts == draft.environment_facts
         && plugin.context_rules == draft.context_rules
         && plugin.links == draft.links
+        && plugin.events == draft.events
 }
 
 fn page_only() -> Vec<PluginPlacement> {
@@ -520,6 +523,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginLink>>", optional))]
     pub links: Vec<PluginLink>,
+    /// Events its page may emit (`odx.emit`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEvent>>", optional))]
+    pub events: Vec<PluginEvent>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -608,6 +615,10 @@ pub struct PluginDraft {
     #[serde(default, deserialize_with = "strict")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginLink>>", optional))]
     pub links: Vec<PluginLink>,
+    /// Events its page may emit (`odx.emit`).
+    #[serde(default, deserialize_with = "strict")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEvent>>", optional))]
+    pub events: Vec<PluginEvent>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -773,7 +784,7 @@ pub fn decode_plugin_file(encoded: &str) -> std::result::Result<Vec<u8>, ToolErr
     crate::tools::files::decode(encoded)
 }
 
-/// Deletes `id` of `kind` (and a plugin's storage); whether it existed.
+/// Deletes `id` of `kind` (and what a plugin kept or the user set for it); whether it existed.
 fn delete(vault: &Vault, kind: &str, id: &str) -> Result<bool> {
     let deleted = crate::database::blocking(|| {
         vault.database.transaction(|tx| {
@@ -787,6 +798,7 @@ fn delete(vault: &Vault, kind: &str, id: &str) -> Result<bool> {
                     "DELETE FROM extensions WHERE (kind=?1 AND id=?2) OR (kind=?3 AND id=?4) OR (kind=?5 AND id LIKE ?6)",
                     rusqlite::params![STORAGE, storage_id(id), SECRETS, secrets_id(id), PLUGIN_REVISION, format!("{id}@%")],
                 )?;
+                events::drop_events_and_routes(tx, id)?;
             }
             Ok(deleted > 0)
         })
@@ -909,6 +921,7 @@ impl Core {
             // What it logged under its old reach must not reach a client allowed only on the new one.
             if reach_changed {
                 self.forget_plugin_logs(&id);
+                events::drop_events(v, &id)?;
             }
         }
         let plugin = Plugin {
@@ -934,6 +947,7 @@ impl Core {
             environment_facts: draft.environment_facts,
             context_rules: draft.context_rules,
             links: draft.links,
+            events: draft.events,
             enabled,
             code_updates,
             author: client.unwrap_or("user").to_owned(),
@@ -1067,6 +1081,7 @@ impl Core {
                 environment_facts: old.environment_facts,
                 context_rules: old.context_rules,
                 links: old.links,
+                events: old.events,
             },
             client,
         )

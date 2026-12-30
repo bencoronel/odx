@@ -54,16 +54,17 @@ pub use execution::{Core, SettingsView};
 pub use extensions::{
     BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, BrowserCapture,
     BrowserFlowDriver, BrowserProfile, BrowserStepOutcome, BrowserStepRequest, CredentialApply,
-    CredentialFlow, CredentialFlowOutcome, CredentialStep, DENIED_CONTEXT_KEYS, EnabledRulePack,
-    EnvironmentFactKind, EnvironmentFactValue, EnvironmentSourceApply,
+    CredentialFlow, CredentialFlowOutcome, CredentialStep, DENIED_CONTEXT_KEYS, EmittedEvent,
+    EnabledRulePack, EnvironmentFactKind, EnvironmentFactValue, EnvironmentSourceApply,
     EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft,
-    EnvironmentSourceKind, EnvironmentSourceMapping, HealthCheckKind, HealthCheckResult,
-    HealthCheckStatus, HttpCapture, MAX_CACHED_FACTS, MAX_FACT_KEY_CHARS, MAX_FACT_LABEL_CHARS,
-    MAX_FACT_VALUE_CHARS, MAX_LINK_ID, MAX_LINK_LABEL, MAX_LINK_URL, MAX_PLUGIN_FACTS,
-    MAX_PLUGIN_LINKS, MAX_PLUGIN_PROMPTS, MAX_PLUGIN_RESOURCES, MAX_PLUGIN_TABLE_VIEWS,
-    MAX_PLUGIN_TOTAL_CONTEXT_BYTES, MAX_PROMPT_BYTES, MAX_RESOURCE_BYTES, McpPromptEntry,
-    McpPromptResult, McpResourceContent, McpResourceEntry, Plugin, PluginAction, PluginContextRule,
-    PluginDraft, PluginEnvironmentFact, PluginEnvironmentSource, PluginFetch, PluginHealthCheck,
+    EnvironmentSourceKind, EnvironmentSourceMapping, EventRoute, HealthCheckKind,
+    HealthCheckResult, HealthCheckStatus, HttpCapture, MAX_CACHED_FACTS, MAX_EVENT_DATA,
+    MAX_FACT_KEY_CHARS, MAX_FACT_LABEL_CHARS, MAX_FACT_VALUE_CHARS, MAX_LINK_ID, MAX_LINK_LABEL,
+    MAX_LINK_URL, MAX_PLUGIN_FACTS, MAX_PLUGIN_LINKS, MAX_PLUGIN_PROMPTS, MAX_PLUGIN_RESOURCES,
+    MAX_PLUGIN_TABLE_VIEWS, MAX_PLUGIN_TOTAL_CONTEXT_BYTES, MAX_PROMPT_BYTES, MAX_QUEUED_EVENTS,
+    MAX_RESOURCE_BYTES, McpPromptEntry, McpPromptResult, McpResourceContent, McpResourceEntry,
+    Plugin, PluginAction, PluginContextRule, PluginDraft, PluginEnvironmentFact,
+    PluginEnvironmentSource, PluginEvent, PluginEventsView, PluginFetch, PluginHealthCheck,
     PluginLink, PluginPermission, PluginPlacement, PluginPrompt, PluginPromptArgument,
     PluginResource, PluginRulePack, PluginRuleSpec, PluginTableView, PluginTool,
     ResolvedPluginLink, RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceDiffSkipped,
@@ -72,6 +73,7 @@ pub use extensions::{
     decode_plugin_file, evaluate_thresholds, extract_expires_in_from_url, is_denied_context_key,
     render_plugin_link, url_matches_pattern,
 };
+pub use host::host_command;
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};
 pub use policy::{Authorization, Rule, RuleDraft, RuleKind, RuleTrace, RuleView};
@@ -88,3 +90,4 @@ pub use views::{
 };
 
 mod database;
+mod host;

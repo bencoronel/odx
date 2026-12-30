@@ -14,6 +14,7 @@ mod context;
 mod context_rules;
 mod contracts;
 mod credentials;
+mod events;
 mod facts;
 mod favicon;
 mod files;

@@ -9,6 +9,7 @@ review what it declares there and turn it on.
 - [Health checks](#health-checks)
 - [Environment facts](#environment-facts)
 - [Terminal table views](#terminal-table-views)
+- [Events](#events)
 - [External links](#external-links)
 - [Environment sources](#environment-sources)
 - [Agent context (MCP resources & prompts)](#agent-context-mcp-resources--prompts)
@@ -271,6 +272,64 @@ the plugin off until reviewed.
   "table_views": [{ "model": "res.partner", "label": "Contact cards" }]
 }
 ```
+
+## Events
+
+A plugin page can tell something outside Odx that something happened, for example when you press one
+of its buttons. The plugin declares up to 10 `events` (lowercase letters, digits and `-`, up to 40)
+and emits them with `odx.emit(name, data)`. It needs no permission: the plugin names the event and its
+data, and nothing else. Who receives it is your decision.
+
+```json
+{
+  "name": "Example Order Board",
+  "html": "<button onclick=\"odx.emit('order-ready', { order: 42, priority: 'high' })\">Send to my agent</button>",
+  "events": [
+    { "name": "order-ready", "description": "An order is ready: {order, priority}" }
+  ]
+}
+```
+
+`data` is up to 16 KiB of JSON. `odx.emit` answers with the event's id, works only from a page you can
+see, at most once every 1.5 seconds, and is refused while another question waits for you. Changing
+`events` turns the plugin off until reviewed, and drops the events still in its queue.
+
+### Agents read the queue
+
+Each event waits, encrypted in the vault, until an agent marks it as received: the newest 100 of each
+plugin, for 7 days. Agents call `plugin_events`:
+
+- `wait_seconds` (up to 300) waits for an event when there is none.
+- `received` takes the ids already handled, which leave the queue.
+- `plugin` limits it to one plugin.
+
+An agent only gets events of plugins that are on and whose environments it may all use.
+
+### Send an event to a program
+
+In **Settings → Plugins** you can give each event a program and fixed arguments, one per line. The
+program must be the absolute path of an executable file. Odx starts it without a shell, in your home
+directory, and writes one JSON object to its standard input:
+
+```json
+{ "id": "…", "plugin": { "id": "…", "name": "Example Order Board" }, "event": "order-ready", "at": "2026-12-01T10:00:00Z", "data": { "order": 42, "priority": "high" } }
+```
+
+For example, this script writes each order to a file (it needs `jq`):
+
+```sh
+#!/bin/sh
+jq -r '"\(.data.order): \(.data.priority)"' >> "$HOME/orders-ready.txt"
+```
+
+Odx shows you the program, its arguments and the data, and asks before it runs. You can tell it not to
+ask again; it asks again when the plugin or the destination changes. The program runs with your user's
+permissions, so treat `data` in it as text written by someone else. Only you set the program, in the
+window: plugins and agents cannot see or change it, and exported plugins and team bundles leave it out.
+
+Up to 8 programs run at once, and they keep running when Odx closes. Activity records each event, each
+run and how it ended, with the first 4 KiB of the program's errors. An event sent to a program also
+stays in the queue for agents.
 
 ## External links
 

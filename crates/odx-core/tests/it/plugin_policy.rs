@@ -788,5 +788,5 @@ async fn every_example_in_the_plugin_reference_can_be_saved() {
         }
         saved += 1;
     }
-    assert_eq!(saved, 9);
+    assert_eq!(saved, 10);
 }

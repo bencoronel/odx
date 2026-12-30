@@ -6,6 +6,7 @@ import { ipc, type Environment, type Plugin, type PluginDraft, type Theme as Sav
 import { formatAppError, normalizeAppError } from "./appError";
 import { formatDateTime, formatNumber } from "./i18n/format";
 import { bundlePlugin, environmentNames, parsePlugins, resolvePluginScopes, type BundlePlugin, type ScopeWarning } from "./pluginBundle";
+import PluginEvents from "./PluginEvents";
 import { PermissionList } from "./PluginReview";
 import { ScopeWarnings } from "./ScopeWarnings";
 import { BUILTIN_THEMES, fromSaved, swatch, themeFile, themeFromFile, type ThemeDef } from "./themes";
@@ -191,6 +192,7 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
           </Button>)}
         </div>}
         {(plugin.permissions.includes("net") || plugin.permissions.includes("credentials") || plugin.permissions.includes("environment_sources")) && <PluginSecrets plugin={plugin} />}
+        {!!plugin.events?.length && <PluginEvents plugin={plugin} />}
       </li>)}
     </ul>
     <ConfirmDialog open={enabling !== null} busy={false} tone={enabling && (enabling.permissions.includes("odoo:write") || readsAndSends(enabling)) ? "danger" : "warn"} wide

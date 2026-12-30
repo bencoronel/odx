@@ -28,6 +28,7 @@ export function bundlePlugin(plugin: Plugin, names: ReadonlyMap<string, string>)
     ...(plugin.environment_facts?.length ? { environment_facts: plugin.environment_facts } : {}),
     ...(plugin.context_rules?.length ? { context_rules: scoped(plugin.context_rules) } : {}),
     ...(plugin.links?.length ? { links: plugin.links } : {}),
+    ...(plugin.events?.length ? { events: plugin.events } : {}),
   };
 }
 
@@ -69,6 +70,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     ...(Array.isArray(p.environment_facts) ? { environment_facts: p.environment_facts as BundlePlugin["environment_facts"] } : {}),
     ...(Array.isArray(p.context_rules) ? { context_rules: scopedItems(p.context_rules) as BundlePlugin["context_rules"] } : {}),
     ...(Array.isArray(p.links) ? { links: p.links as BundlePlugin["links"] } : {}),
+    ...(Array.isArray(p.events) ? { events: p.events as BundlePlugin["events"] } : {}),
   }));
 }
 
@@ -123,7 +125,7 @@ export function pluginKey(plugin: Omit<PluginDraft, "id">, scopes = true): strin
     html: plugin.html.trim(), permissions: sorted(plugin.permissions), models: sorted(plugin.models), placements: sorted(plugin.placements), hosts: sorted(plugin.hosts),
     environments: scopes ? sorted(plugin.environments) : undefined,
     table_views: plugin.table_views, actions: plugin.actions, tools: plugin.tools, credential_flows: plugin.credential_flows, rule_packs: plugin.rule_packs,
-    health_checks: plugin.health_checks, environment_sources: plugin.environment_sources, environment_facts: plugin.environment_facts, links: plugin.links,
+    health_checks: plugin.health_checks, environment_sources: plugin.environment_sources, environment_facts: plugin.environment_facts, links: plugin.links, events: plugin.events,
     resources: scoped(plugin.resources), prompts: scoped(plugin.prompts), context_rules: scoped(plugin.context_rules),
   };
   // A contribution the file leaves out and an empty one are the same.

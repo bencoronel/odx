@@ -46,7 +46,7 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
   computer sleeps and when the screen locks; locking revokes pending requests. A forgotten password can
   only be solved by resetting the vault. An encrypted copy is saved every day, the last seven are kept, and any
   of them can be restored from the lock screen.
-- **52 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
+- **53 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
   environments and copy chosen changes from one to the other, download and upload files, create, update,
   delete and call methods, and build dashboards, saved views, plugins and themes.
 - **Notes per environment:** what an agent should know before using it ("ask before touching invoices");
@@ -242,9 +242,10 @@ reordered, and result tables can open in their own window. Agents can list tabs,
 ### Plugins
 
 Plugins add pages, tools and declarative features: sign-in flows, rule packs, health checks,
-environment metadata, links, environment sources, agent context and context rules. Your agent can
-write one with `plugin_save`, or you can import it in **Settings → Plugins**. A new plugin stays off
-until you review what it can do and turn it on, and it turns off again when that changes.
+environment metadata, links, environment sources, agent context and context rules. A page can also
+emit events that your agents wait for or that start a program you choose. Your agent can write one
+with `plugin_save`, or you can import it in **Settings → Plugins**. A new plugin stays off until you
+review what it can do and turn it on, and it turns off again when that changes.
 
 See the [plugin reference](docs/plugins.md) for every feature with an example.
 
@@ -261,7 +262,7 @@ See the [plugin reference](docs/plugins.md) for every feature with an example.
 | Show to the user | `show`, `show_table`, `open_record` |
 | Dashboards | `dashboards`, `dashboard_get`, `dashboard_run`, `dashboard_save`, `dashboard_patch_widget`, `dashboard_delete` |
 | Saved views | `views`, `view_run`, `view_save` |
-| Plugins | `plugins`, `plugin_run`, `plugin_logs`, `plugin_save`, `plugin_restore`, `plugin_delete` |
+| Plugins | `plugins`, `plugin_run`, `plugin_logs`, `plugin_events`, `plugin_save`, `plugin_restore`, `plugin_delete` |
 | Themes | `themes`, `theme_apply`, `theme_save`, `theme_delete` |
 
 Tools that call Odoo take `env`, an environment name from `envs` (`compare` takes `env_a` and

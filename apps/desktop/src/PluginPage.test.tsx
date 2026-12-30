@@ -17,6 +17,9 @@ vi.mock("./ipc", () => ({
     pluginLog: vi.fn().mockResolvedValue(undefined),
     pluginFields: vi.fn().mockResolvedValue([{ name: "name", label: "Name", type: "char", stored: true, required: true }]),
     pluginNotify: vi.fn().mockResolvedValue(undefined),
+    pluginEmit: vi.fn(),
+    runPluginEvent: vi.fn().mockResolvedValue(undefined),
+    declinePluginEvent: vi.fn().mockResolvedValue(undefined),
     pluginCall: vi.fn().mockResolvedValue({ data: 5 }),
     pluginSaveFile: vi.fn().mockResolvedValue("/home/u/Downloads/invoice.pdf"),
     diffEnvironmentSource: vi.fn(),
@@ -223,4 +226,56 @@ it("never guesses the environment of a record", () => {
   view.rerender(<PluginPage plugin={plugin} envs={two} openShell={() => undefined} context={{ environment: { id: "e1", name: "Test" } }} />);
   frame.onOpenRecord!("res.partner", 8);
   expect(ipc.openUrl).toHaveBeenLastCalledWith("e1", { model: "res.partner", id: 8 });
+});
+
+it("queues an event and runs its destination only after a yes", async () => {
+  const route = { plugin_id: "p1", event: "note", program: "/home/u/notify", args: ["--order"], approved_version: null };
+  const emitter = { ...plugin, events: [{ name: "note", description: "" }] };
+  const open = () => render(<PluginPage plugin={emitter} envs={envs} openShell={() => undefined} />);
+  const emit = (data: unknown = { order: 7 }) => frame.onRequest!("emit", { name: "note", data });
+  open();
+  await expect(frame.onRequest!("emit", { name: "other", data: 1 })).rejects.toThrow("one of the plugin's events");
+  await expect(emit("ñ".repeat(8192))).rejects.toThrow("up to 16384 bytes of JSON, not 16386");
+  expect(ipc.pluginEmit).not.toHaveBeenCalled();
+
+  // Answers at once with its id; the program waits for the user.
+  vi.mocked(ipc.pluginEmit).mockResolvedValue({ id: "ev1", route, ask: true });
+  await act(async () => expect(await emit()).toBe("ev1"));
+  expect(ipc.pluginEmit).toHaveBeenCalledWith("p1", "note", { order: 7 });
+  const dialog = await screen.findByRole("alertdialog");
+  for (const shown of ["/home/u/notify", "--order", '"order": 7']) expect(dialog.textContent).toContain(shown);
+  await expect(emit()).rejects.toThrow("another question is waiting");
+  expect(ipc.runPluginEvent).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("checkbox"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Run the program" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(ipc.runPluginEvent).toHaveBeenCalledWith("ev1", "/home/u/notify", ["--order"], true);
+  expect(ipc.declinePluginEvent).not.toHaveBeenCalled();
+  await expect(emit()).rejects.toThrow("too often");
+
+  // A no is recorded and pauses the next one.
+  cleanup();
+  open();
+  await act(async () => { await emit(); });
+  fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+  expect(ipc.declinePluginEvent).toHaveBeenCalledWith("ev1");
+  await expect(emit()).rejects.toThrow("just declined");
+  expect(ipc.runPluginEvent).toHaveBeenCalledTimes(1);
+
+  // Already allowed: no question. Without a destination: only queued.
+  cleanup();
+  open();
+  vi.mocked(ipc.pluginEmit).mockResolvedValue({ id: "ev2", route, ask: false });
+  await act(async () => { await emit(); });
+  expect(ipc.runPluginEvent).toHaveBeenLastCalledWith("ev2", "/home/u/notify", ["--order"], false);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  cleanup();
+  open();
+  vi.mocked(ipc.pluginEmit).mockResolvedValue({ id: "ev3", route: null, ask: false });
+  await act(async () => { await emit(); });
+  expect(ipc.runPluginEvent).toHaveBeenCalledTimes(2);
+
+  cleanup();
+  render(<PluginPage plugin={emitter} envs={envs} openShell={() => undefined} context={{ background: true }} />);
+  await expect(emit()).rejects.toThrow("page the user sees");
 });

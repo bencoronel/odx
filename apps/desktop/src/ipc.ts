@@ -122,12 +122,16 @@ import type { EnvironmentSourceRef } from "./bindings/EnvironmentSourceRef";
 import type { PluginEnvironmentSource } from "./bindings/PluginEnvironmentSource";
 import type { PluginContextRule } from "./bindings/PluginContextRule";
 import type { SourceDiffChanged } from "./bindings/SourceDiffChanged";
+import type { EmittedEvent } from "./bindings/EmittedEvent";
+import type { EventRoute } from "./bindings/EventRoute";
+import type { PluginEventsView } from "./bindings/PluginEventsView";
 import type { SourceDiffRemoved } from "./bindings/SourceDiffRemoved";
 import type { SourceDiffSkipped } from "./bindings/SourceDiffSkipped";
 import type { SourceHeader } from "./bindings/SourceHeader";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, BackupFile, BackupView, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline, UndoPreview };
 export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginTableView, PluginAction, PluginFetch, PluginResource, PluginPrompt, PluginPromptArgument, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, EnvironmentFactKind, EnvironmentFactValue, PluginEnvironmentFact, PluginLink, ResolvedPluginLink, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, PluginContextRule, SourceDiffChanged, SourceDiffRemoved, SourceDiffSkipped, SourceHeader };
+export type { EmittedEvent, EventRoute, PluginEventsView };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -200,6 +204,13 @@ export const ipc = {
   pluginFetch:(id:string,request:PluginFetch)=>invoke<unknown>("plugin_fetch",{id,request}),
   pluginSecretNames:(id:string)=>invoke<string[]>("plugin_secret_names",{id}),
   setPluginSecrets:(id:string,secrets:Record<string,string|null>)=>invoke<string[]>("plugin_secrets_set",{id,secrets}),
+  pluginEmit:(id:string,name:string,data:unknown)=>invoke<EmittedEvent>("plugin_emit",{id,name,data}),
+  runPluginEvent:(eventId:string,program:string,args:string[],remember:boolean)=>invoke<void>("plugin_event_run",{eventId,program,args,remember}),
+  declinePluginEvent:(eventId:string)=>invoke<void>("plugin_event_decline",{eventId}),
+  pluginEvents:(id:string)=>invoke<PluginEventsView>("plugin_events_view",{id}),
+  clearPluginEvents:(id:string)=>invoke<void>("plugin_events_clear",{id}),
+  setEventRoute:(id:string,event:string,program:string,args:string[])=>invoke<void>("plugin_event_route_set",{id,event,program,args}),
+  deleteEventRoute:(id:string,event:string)=>invoke<void>("plugin_event_route_delete",{id,event}),
   clearPluginCredentialProfile:(id:string,flowId?:string)=>invoke<boolean>("plugin_clear_credential_profile",{id,flowId:flowId ?? null}),
   reportPluginHealthCheck:(id:string,environment:string,checkId:string,status:HealthCheckStatus,label?:string,detail?:string)=>invoke<HealthCheckResult>("plugin_report_health_check",{id,environment,checkId,status,label:label ?? null,detail:detail ?? null}),
   reportPluginFact:(id:string,environment:string,key:string,value:string)=>invoke<EnvironmentFactValue>("plugin_report_fact",{id,environment,key,value}),

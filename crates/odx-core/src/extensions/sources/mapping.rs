@@ -442,6 +442,7 @@ mod tests {
             environment_facts: Vec::new(),
             context_rules: Vec::new(),
             links: Vec::new(),
+            events: Vec::new(),
             enabled: true,
             code_updates: false,
             author: "user".into(),

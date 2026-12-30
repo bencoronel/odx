@@ -143,7 +143,7 @@ impl Agent {
 
 /// Run without a shell; a CLI that hangs is killed after `AGENT_TIMEOUT`.
 pub(crate) fn run(cli: &PathBuf, args: &[impl AsRef<std::ffi::OsStr>]) -> std::io::Result<Output> {
-    let mut child = crate::files::host_command(cli)
+    let mut child = odx_core::host_command(cli)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

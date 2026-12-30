@@ -2735,6 +2735,34 @@
       ],
       "additionalProperties": false
     },
+    "plugin_events": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only the events of this plugin; its id, from plugins. Omit for all."
+        },
+        "received": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Ids of events already handled: they leave the queue."
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300,
+          "default": 0,
+          "description": "Wait up to this many seconds for an event when there is none; 0 answers at once."
+        }
+      },
+      "additionalProperties": false
+    },
     "plugin_save": {
       "type": "object",
       "properties": {
@@ -3359,6 +3387,29 @@
               "id",
               "label",
               "url"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Events its page may emit with odx.emit(name, data), up to 16384 bytes of JSON each. Agents read them with plugin_events, and the user may give each one a destination program in Settings > Plugins. Needs html; no permission.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "What it means and what its data holds, shown when the user reviews the plugin."
+              }
+            },
+            "required": [
+              "name"
             ],
             "additionalProperties": false
           }
