@@ -168,9 +168,9 @@ impl Core {
             policy::Decision::Blocked(blocks) if blocks.rule.is_some()
         );
         if blocked
-            || values.keys().any(|field| {
-                policy::field_is_blocked(&rules, &env.id, model, "read", field, now)
-            })
+            || values
+                .keys()
+                .any(|field| policy::field_is_blocked(&rules, &env.id, model, "read", field, now))
         {
             return None;
         }

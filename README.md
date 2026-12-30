@@ -44,7 +44,8 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
 - **Protocols:** XML-RPC, classic JSON-RPC and JSON-2 (Odoo 19+), detected automatically.
 - **Encrypted vault:** opened with your password, which you can change. Locks on demand, when the
   computer sleeps and when the screen locks; locking revokes pending requests. A forgotten password can
-  only be solved by resetting the vault.
+  only be solved by resetting the vault. An encrypted copy is saved every day, the last seven are kept, and any
+  of them can be restored from the lock screen.
 - **50 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
   environments, download attachments, create, update, delete and call methods, and build dashboards,
   saved views, plugins and themes.
@@ -53,7 +54,8 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
 - **Approvals:** see what will change before confirming, decide one by one or in batches (keyboard
   included), reject with a reason for the agent, get desktop notifications; unanswered requests expire.
 - **Activity:** every call with its client, environment, arguments, outcome and timing, searchable, with
-  configurable retention.
+  configurable retention. A `write` can be undone from its entry: Odx keeps the values it replaced and shows
+  what will change back first.
 - **Terminal:** an Odoo command shell, one environment per tab, saved in the vault across restarts,
   that agents can also read and drive.
 - **Settings:** global context and headers, concurrency limits, request timeout, approval validity and
@@ -99,7 +101,8 @@ On first launch, Odx asks you to create the vault password. Then add an Odoo env
 
 ## Connect an agent
 
-Odx must be running and unlocked while an agent works. Open **MCP → Local** in Odx:
+Odx must be running and unlocked while an agent works; if it locks or restarts, the agent's connection
+resumes by itself afterwards. Open **MCP → Local** in Odx:
 
 - **Claude Code or Codex:** click to add Odx to the agent. Odx detects whether the agent is installed
   and warns you if it was registered from another path, e.g. after moving the AppImage.
@@ -258,8 +261,9 @@ returning them inline.
 
 | Message or symptom | Fix |
 | --- | --- |
-| `Odx unavailable: … Odx is locked; unlock it in the app` | Unlock Odx, then reconnect the MCP server in the agent (for example `/mcp` in Claude Code). |
-| The agent reports the Odx server disconnected (its log shows `Odx closed the connection; check whether the app locked or exited`) | Odx locked or quit during the session. Unlock or start it and reconnect the MCP server. |
+| `Odx unavailable: …` | Start or unlock Odx and ask the agent to repeat the request. The connection resumes by itself and requests wait 30 seconds for it; no need to reconnect the MCP server. |
+| The agent sees no Odx tools | It was opened before Odx was running and unlocked. They appear when Odx is ready; if the agent does not refresh its tools, reconnect the MCP server (for example `/mcp` in Claude Code). |
+| `the user closed the connection from Odx` | The connection was closed in **MCP → Local**. Reconnect the MCP server in the agent. |
 | The agent cannot reach Odx at all | Start Odx. For Codex and other clients with a reduced environment, pass `XDG_RUNTIME_DIR` as shown in [Connect an agent](#connect-an-agent). |
 | `update the MCP connector together with the app` | The agent starts a different Odx version than the open app, e.g. an old copy. Restart Odx after updating, or re-add the agent in **MCP → Local**. |
 | "Runs Odx from another path" | The AppImage moved or was renamed. Click to update the registration. |

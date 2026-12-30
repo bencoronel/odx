@@ -18,6 +18,8 @@ pub const WIRE_VERSION: u8 = 2;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 32;
+/// For the replies already queued when the user closes a connection.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// $HOME, unvalidated.
@@ -248,14 +250,16 @@ async fn handle(core: Arc<Core>, stream: UnixStream) {
                 Err(_) => break,
             }
         }
+        writer
     });
     let connection = McpConnection::new(core, identity, mcp_tx);
+    let mut closed_by_user = false;
     loop {
         // Stop reading once replies can no longer be written, so no request runs unseen.
         let frame = tokio::select! {
             frame = read_frame(&mut reader) => frame,
-            _ = &mut writer_task => break,
-            _ = registered.closed() => break,
+            _ = &mut writer_task => return,
+            _ = registered.closed() => { closed_by_user = true; break }
         };
         let frame = match frame {
             Ok(Some(frame)) => frame,
@@ -271,5 +275,12 @@ async fn handle(core: Arc<Core>, stream: UnixStream) {
         connection.on_message(&raw).await;
     }
     drop(connection);
+    // Said to the connector, which otherwise would connect again.
+    if closed_by_user
+        && let Ok(Ok(mut writer)) = tokio::time::timeout(CLOSE_WAIT, &mut writer_task).await
+    {
+        let notice = connection_error("disconnected", "the user closed the connection from Odx");
+        let _ = write_frame(&mut writer, &notice).await;
+    }
     writer_task.abort();
 }

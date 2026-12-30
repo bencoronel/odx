@@ -60,6 +60,20 @@ fn legacy_result(id: &Value, body: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": body})
 }
 
+/// What `initialize` answers. `lists_change`: the connector opens the session before the app, so every list comes later.
+pub(crate) fn session_opening(lists_change: bool) -> Value {
+    json!({
+        "protocolVersion": LEGACY_PROTOCOL_VERSION,
+        "capabilities": {
+            "tools": {"listChanged": true},
+            "resources": {"listChanged": lists_change},
+            "prompts": {"listChanged": lists_change},
+        },
+        "serverInfo": {"name": "odx", "version": env!("CARGO_PKG_VERSION")},
+        "instructions": INSTRUCTIONS,
+    })
+}
+
 /// Correlation key for string or numeric JSON-RPC IDs.
 fn id_key(id: &Value) -> String {
     id.to_string()
@@ -507,19 +521,7 @@ impl McpConnection {
             error(&id, -32600, "Invalid Request: already initialized", None)
         } else {
             *legacy = Some(self.current_tools().await.unwrap_or_default());
-            legacy_result(
-                &id,
-                json!({
-                    "protocolVersion": LEGACY_PROTOCOL_VERSION,
-                    "capabilities": {
-                        "tools": {"listChanged": true},
-                        "resources": {"listChanged": false},
-                        "prompts": {"listChanged": false},
-                    },
-                    "serverInfo": {"name": "odx", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": INSTRUCTIONS,
-                }),
-            )
+            legacy_result(&id, session_opening(false))
         };
         let _ = self.out.send(reply).await;
     }

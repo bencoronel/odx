@@ -347,7 +347,7 @@ async fn cancelling_or_disconnecting_during_approval_sends_nothing() {
 }
 
 #[tokio::test]
-async fn connector_needs_no_token_and_fails_finitely_with_locked_or_absent_app() {
+async fn connector_needs_no_token_and_ends_with_the_agent_when_the_app_is_absent() {
     let app = app().await;
     let mut old = tokio::net::UnixStream::connect(&app.socket).await.unwrap();
     socket::write_frame(&mut old, &json!({"v":1,"kind":"auth","token":"ignored"}))
@@ -357,29 +357,6 @@ async fn connector_needs_no_token_and_fails_finitely_with_locked_or_absent_app()
         socket::read_frame(&mut old).await.unwrap().unwrap()["code"],
         "incompatible_connector"
     );
-    app.core.lock().await;
-    let (mut stdin, mut out, task) = connect(&app).await;
-    // The client sees the reason in its first request's error, not just a closed process.
-    send(
-        &mut stdin,
-        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
-    )
-    .await;
-    send(
-        &mut stdin,
-        r#"{"jsonrpc":"2.0","id":"i","method":"initialize","params":{}}"#,
-    )
-    .await;
-    let r = next(&mut out).await;
-    assert_eq!(
-        (r["id"].as_str(), r["error"]["code"].as_i64()),
-        (Some("i"), Some(-32000))
-    );
-    assert!(
-        r["error"]["message"].as_str().unwrap().contains("locked"),
-        "{r}"
-    );
-    assert!(task.await.unwrap().unwrap_err().contains("locked"));
     let missing = app.socket.with_file_name("other.sock");
     let (w, r) = tokio::io::duplex(64);
     drop(w); // EOF: nothing to answer.
@@ -388,6 +365,139 @@ async fn connector_needs_no_token_and_fails_finitely_with_locked_or_absent_app()
         .await
         .unwrap_err();
     assert!(err.contains("is not open"));
+    // Outside a session a request asked before leaving still gets the reason.
+    let (mut w, r) = tokio::io::duplex(256);
+    let (w2, r2) = tokio::io::duplex(1024);
+    send(&mut w, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).await;
+    drop(w);
+    let run = tokio::spawn(async move { connector::run(&missing, BufReader::new(r), w2).await });
+    let answer = next(&mut BufReader::new(r2).lines()).await;
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Odx unavailable: Odx is not open"),
+        "{message}"
+    );
+    assert!(run.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn an_agent_opened_before_odx_gets_its_tools_once_it_is_unlocked() {
+    let app = app().await;
+    app.core.lock().await;
+    let (mut stdin, mut out, _task) = connect(&app).await;
+    let request = |id: u32, method: &str, params: Value| {
+        json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string()
+    };
+    send(
+        &mut stdin,
+        &request(1, "initialize", json!({"protocolVersion":"2025-06-18"})),
+    )
+    .await;
+    assert_eq!(next(&mut out).await["result"]["serverInfo"]["name"], "odx");
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    )
+    .await;
+    send(&mut stdin, &request(2, "tools/list", json!({}))).await;
+    assert_eq!(next(&mut out).await["result"]["tools"], json!([]));
+    // A call waits for the unlock instead of failing.
+    send(
+        &mut stdin,
+        &request(3, "tools/call", json!({"name":"envs","arguments":{}})),
+    )
+    .await;
+    app.core.unlock("fictional master password").await.unwrap();
+    for list in ["tools", "resources", "prompts"] {
+        assert_eq!(
+            next(&mut out).await["method"],
+            format!("notifications/{list}/list_changed")
+        );
+    }
+    let answer = next(&mut out).await;
+    assert_eq!(
+        (&answer["id"], answer["error"].is_null()),
+        (&json!(3), true),
+        "{answer}"
+    );
+    send(&mut stdin, &request(4, "tools/list", json!({}))).await;
+    assert!(
+        !next(&mut out).await["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_session_survives_an_app_restart_without_repeating_what_was_sent() {
+    let app = app().await;
+    let socket = app.socket.with_file_name("restart.sock");
+    let serve = |listener| tokio::spawn(socket::serve(app.core.clone(), listener));
+    let first = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (stdin_w, stdin_r) = tokio::io::duplex(1 << 16);
+    let (stdout_w, stdout_r) = tokio::io::duplex(1 << 16);
+    let (mut stdin, mut out) = (stdin_w, BufReader::new(stdout_r).lines());
+    let path = socket.clone();
+    let task =
+        tokio::spawn(async move { connector::run(&path, BufReader::new(stdin_r), stdout_w).await });
+    // The first app takes a request and dies without answering it.
+    let (mut stream, _) = first.accept().await.unwrap();
+    socket::read_frame(&mut stream).await.unwrap();
+    socket::write_frame(
+        &mut stream,
+        &json!({"v":socket::WIRE_VERSION,"kind":"ready"}),
+    )
+    .await
+    .unwrap();
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":"i","method":"initialize","params":{}}"#,
+    )
+    .await;
+    socket::read_frame(&mut stream).await.unwrap();
+    let opened = json!({"v":socket::WIRE_VERSION,"kind":"notification","message":{"jsonrpc":"2.0","id":"i","result":{}}});
+    socket::write_frame(&mut stream, &opened).await.unwrap();
+    assert_eq!(next(&mut out).await["id"], "i");
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"envs","arguments":{}}}"#,
+    )
+    .await;
+    socket::read_frame(&mut stream).await.unwrap();
+    drop((stream, first));
+    std::fs::remove_file(&socket).unwrap();
+    let lost = next(&mut out).await;
+    assert_eq!(lost["id"], 7);
+    assert!(
+        lost["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("may have been applied"),
+        "{lost}"
+    );
+
+    let server = serve(tokio::net::UnixListener::bind(&socket).unwrap());
+    for _ in 0..3 {
+        assert!(
+            next(&mut out).await["method"]
+                .as_str()
+                .unwrap()
+                .ends_with("list_changed")
+        );
+    }
+    // The 2025-06-18 session is open again: no `_meta` needed, and call 7 was not sent twice.
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":8,"method":"tools/list"}"#,
+    )
+    .await;
+    let tools = next(&mut out).await;
+    assert_eq!(tools["id"], 8);
+    assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
+    drop(stdin);
+    assert!(task.await.unwrap().is_ok());
+    server.abort();
 }
 
 #[tokio::test]

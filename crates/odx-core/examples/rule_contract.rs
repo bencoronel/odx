@@ -26,7 +26,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let draft: RuleDraft = serde_json::from_value(command["draft"].clone())?;
             serde_json::to_value(core.save_rule(draft).await?)?
         }
-        Some("call") => call(&core, command["name"].as_str().unwrap_or(""), &command["arg"]).await?,
+        Some("call") => {
+            call(
+                &core,
+                command["name"].as_str().unwrap_or(""),
+                &command["arg"],
+            )
+            .await?
+        }
         Some("list") => serde_json::to_value(core.rules(None).await?)?,
         Some("verify") => {
             let sim = support::simulator().await;
@@ -72,9 +79,7 @@ async fn call(core: &Core, name: &str, arg: &Value) -> Result<Value, Box<dyn std
         "save_theme" => serde_json::to_value(core.save_theme(draft(arg)?).await?)?,
         "plugins" => serde_json::to_value(core.plugins().await?)?,
         "save_plugin" => serde_json::to_value(core.save_plugin(draft(arg)?).await?)?,
-        "enable_plugin" => {
-            serde_json::to_value(core.set_plugin_enabled(&text("id"), true).await?)?
-        }
+        "enable_plugin" => serde_json::to_value(core.set_plugin_enabled(&text("id"), true).await?)?,
         "enable_rule_pack" => serde_json::to_value(
             core.set_rule_pack_enabled(&text("plugin"), &text("pack"), None, true)
                 .await?,

@@ -426,6 +426,8 @@ mod tests {
         assert_eq!(core.backup_now().await.unwrap().files.len(), 8);
         assert!(!folder.join(&old[1]).exists());
         assert!(folder.join(&old[2]).exists());
-        assert!(folder.join("odx-vault-mine.sqlite3").exists() && folder.join("notes.txt").exists());
+        assert!(
+            folder.join("odx-vault-mine.sqlite3").exists() && folder.join("notes.txt").exists()
+        );
     }
 }

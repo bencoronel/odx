@@ -655,8 +655,7 @@ impl Core {
             && matches!(outcome, AuditOutcome::Succeeded | AuditOutcome::Uncertain)
         {
             let (log, id) = (audit.log.clone(), audit.id.clone());
-            let kept =
-                tokio::task::spawn_blocking(move || log.keep_previous(&id, &previous)).await;
+            let kept = tokio::task::spawn_blocking(move || log.keep_previous(&id, &previous)).await;
             audit.details.undoable = matches!(kept, Ok(Ok(())));
         }
         let logged = self
