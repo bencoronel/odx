@@ -144,7 +144,7 @@ impl Core {
             .map(|p| {
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": p.resources, "prompts": p.prompts, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -368,6 +368,8 @@ impl Core {
             rule_packs: parse(&mut args, "rule_packs")?,
             health_checks: parse(&mut args, "health_checks")?,
             environment_sources: parse(&mut args, "environment_sources")?,
+            resources: parse(&mut args, "resources")?,
+            prompts: parse(&mut args, "prompts")?,
         };
         if let Some(id) = &draft.id {
             self.may_change_plugin(client, id, "plugin_save").await?;

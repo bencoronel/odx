@@ -346,7 +346,15 @@ impl Core {
                     .collect();
                 rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
                 let rows: Vec<Value> = rows.into_iter().skip(offset).take(limit + 1).collect();
-                paged(Value::Array(rows), limit, offset, &mut meta)
+                let page = paged(Value::Array(rows), limit, offset, &mut meta);
+                let hints = self
+                    .plugin_model_context_hints(&target.env.id, &model)
+                    .await
+                    .unwrap_or_default();
+                if !hints.is_empty() {
+                    meta.insert("plugin_context".into(), Value::Array(hints));
+                }
+                page
             }
             ReadPlan::Models { q } => {
                 let rows = self
@@ -379,7 +387,15 @@ impl Core {
                     // Transient (wizard) models keep no data; Odoo has no flag for abstract ones.
                     .map(|r| json!({"model": r["model"], "name": r["name"], "transient": r["transient"] == true}))
                     .collect();
-                paged(Value::Array(rows), limit, offset, &mut meta)
+                let page = paged(Value::Array(rows), limit, offset, &mut meta);
+                let hints = self
+                    .plugin_model_context_map(&target.env.id)
+                    .await
+                    .unwrap_or_default();
+                if !hints.is_empty() {
+                    meta.insert("plugin_context_models".into(), Value::Object(hints));
+                }
+                page
             }
             ReadPlan::NameSearch {
                 model,

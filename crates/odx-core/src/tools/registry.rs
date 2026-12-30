@@ -242,7 +242,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugin_save",
         title: "Save plugin",
-        description: "Create or update an Odx plugin: a full page in the Odx sidebar written as one self-contained HTML document (inline style and script) that runs in the artifact sandbox, without network. Its bridge window.odx can query and read fields (odoo:read, its models only), write one call or a batch of up to 100 (odoo:write; the user confirms each write or batch, write modes and rules apply) and keep a JSON value (storage), plus copy, saveFile, notify, badge, openRecord, openUrl and openTerminal. It can also add a panel to approvals, an item to the status bar (running hidden), buttons under tables of its models, Ctrl+K commands, and tools that are Terminal commands and plugin_run tools for agents. Read plugin_logs to see its errors and console output; plugin_restore puts back an earlier version. environments limits the environments it may use. Saved turned off: the user reviews its permissions and turns it on; any later change to html, permissions or models turns it off again. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Create or update an Odx plugin: a full page in the Odx sidebar written as one self-contained HTML document (inline style and script) that runs in the artifact sandbox, without network. Its bridge window.odx can query and read fields (odoo:read, its models only), write one call or a batch of up to 100 (odoo:write; the user confirms each write or batch, write modes and rules apply) and keep a JSON value (storage), plus copy, saveFile, notify, badge, openRecord, openUrl and openTerminal. It can also add a panel to approvals, an item to the status bar (running hidden), buttons under tables of its models, Ctrl+K commands, and tools that are Terminal commands and plugin_run tools for agents. With mcp_context it can declare static MCP resources and prompt templates (resources/prompts) that agents list and read without running plugin code. Read plugin_logs to see its errors and console output; plugin_restore puts back an earlier version. environments limits the environments it may use. Saved turned off: the user reviews its permissions and turns it on; any later change to html, permissions, models, resources or prompts turns it off again. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -250,7 +250,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugins",
         title: "Plugins",
-        description: "List Odx plugins (id, name, permissions, models, whether the user turned them on); with id, one plugin including its html. Makes no Odoo calls.",
+        description: "List Odx plugins (id, name, permissions, models, resources, prompts, whether the user turned them on); with id, one plugin including its html. Makes no Odoo calls.",
         read_only: true,
         destructive: false,
         access: Access::Read,

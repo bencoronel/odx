@@ -124,7 +124,11 @@ async fn mcp_over_connector_is_stateless_scoped_and_strict() {
     assert_eq!(r["result"]["resultType"], "complete");
     assert_eq!(
         r["result"]["capabilities"],
-        json!({"tools":{"listChanged":true}})
+        json!({
+            "tools":{"listChanged":true},
+            "resources":{"listChanged":false},
+            "prompts":{"listChanged":false}
+        })
     );
     assert!(r["result"]["ttlMs"].is_number() && r["result"]["cacheScope"].is_string());
 
@@ -722,7 +726,11 @@ async fn initialize_opens_a_2025_06_18_session_with_the_same_tools_and_grant() {
     assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         r["result"]["capabilities"],
-        json!({"tools":{"listChanged":true}})
+        json!({
+            "tools":{"listChanged":true},
+            "resources":{"listChanged":false},
+            "prompts":{"listChanged":false}
+        })
     );
     assert_eq!(r["result"]["serverInfo"]["name"], "odx");
     assert!(r["result"]["instructions"].is_string());

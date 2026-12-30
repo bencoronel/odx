@@ -97,8 +97,8 @@ function pluginFromFile(data: unknown): PluginDraft | null {
   return { ...draft, id: null };
 }
 
-const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield", environment_sources: "server" } as const;
-const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules", environment_sources: "environmentSources" } as const;
+const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield", environment_sources: "server", mcp_context: "message" } as const;
+const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules", environment_sources: "environmentSources", mcp_context: "mcpContext" } as const;
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
 
@@ -122,6 +122,8 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.rule_packs && plugin.rule_packs.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.rulePacks")}:</span>{plugin.rule_packs.map((pack) => <code key={pack.id} className={metaPill}>{pack.name} ({t("rules.count", { count: pack.rules.length })})</code>)}</li>}
     {plugin.health_checks && plugin.health_checks.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.healthChecks")}:</span>{plugin.health_checks.map((check) => <code key={check.id} className={metaPill}>{check.label} ({check.kind})</code>)}</li>}
     {plugin.environment_sources && plugin.environment_sources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentSources")}:</span>{plugin.environment_sources.map((src) => <code key={src.id} className={metaPill}>{src.label} ({src.kind})</code>)}</li>}
+    {plugin.resources && plugin.resources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.resources")} ({plugin.resources.length}):</span>{plugin.resources.map((resource) => <code key={resource.slug} className={metaPill}>{resource.slug}</code>)}</li>}
+    {plugin.prompts && plugin.prompts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.prompts")} ({plugin.prompts.length}):</span>{plugin.prompts.map((prompt) => <code key={prompt.name} className={metaPill}>{prompt.name}</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;

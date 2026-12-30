@@ -196,7 +196,15 @@ impl McpConnection {
         }
         let legacy = self.legacy.lock().await.is_some();
         if legacy {
-            if !matches!(method.as_str(), "tools/list" | "tools/call") {
+            if !matches!(
+                method.as_str(),
+                "tools/list"
+                    | "tools/call"
+                    | "resources/list"
+                    | "resources/read"
+                    | "prompts/list"
+                    | "prompts/get"
+            ) {
                 let _ = self
                     .out
                     .send(error(&id, -32601, "Method not found", None))
@@ -225,7 +233,11 @@ impl McpConnection {
             "server/discover" => {
                 let body = json!({
                     "supportedVersions": [PROTOCOL_VERSION],
-                    "capabilities": {"tools": {"listChanged": true}},
+                    "capabilities": {
+                        "tools": {"listChanged": true},
+                        "resources": {"listChanged": false},
+                        "prompts": {"listChanged": false},
+                    },
                     "instructions": INSTRUCTIONS,
                     "ttlMs": LIST_TTL_MS,
                     "cacheScope": "public",
@@ -281,6 +293,167 @@ impl McpConnection {
                 let _ = self.out.send(reply).await;
             }
             "tools/call" => self.spawn_call(id, key, params, legacy),
+            "resources/list" => {
+                if params.get("cursor").is_some() {
+                    let _ = self
+                        .out
+                        .send(error(&id, -32602, "Invalid params: invalid cursor", None))
+                        .await;
+                    return;
+                }
+                match self.core.mcp_resources(&self.identity).await {
+                    Ok(entries) => {
+                        let resources: Vec<Value> = entries
+                            .iter()
+                            .map(|entry| {
+                                json!({
+                                    "uri": &entry.uri,
+                                    "name": &entry.name,
+                                    "description": &entry.description,
+                                    "mimeType": &entry.mime_type,
+                                })
+                            })
+                            .collect();
+                        let body = json!({"resources": resources});
+                        let reply = if legacy {
+                            legacy_result(&id, body)
+                        } else {
+                            result(&id, body)
+                        };
+                        let _ = self.out.send(reply).await;
+                    }
+                    Err(err) => {
+                        let _ = self.out.send(context_error(&id, &err)).await;
+                    }
+                }
+            }
+            "resources/read" => {
+                let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+                    let _ = self
+                        .out
+                        .send(error(&id, -32602, "Invalid params: uri must be text", None))
+                        .await;
+                    return;
+                };
+                match self.core.mcp_read_resource(&self.identity, uri).await {
+                    Ok(content) => {
+                        let body = json!({
+                            "contents": [{
+                                "uri": content.uri,
+                                "mimeType": content.mime_type,
+                                "text": content.text,
+                            }],
+                        });
+                        let reply = if legacy {
+                            legacy_result(&id, body)
+                        } else {
+                            result(&id, body)
+                        };
+                        let _ = self.out.send(reply).await;
+                    }
+                    Err(err) => {
+                        let _ = self.out.send(context_error(&id, &err)).await;
+                    }
+                }
+            }
+            "prompts/list" => {
+                if params.get("cursor").is_some() {
+                    let _ = self
+                        .out
+                        .send(error(&id, -32602, "Invalid params: invalid cursor", None))
+                        .await;
+                    return;
+                }
+                match self.core.mcp_prompts(&self.identity).await {
+                    Ok(entries) => {
+                        let prompts: Vec<Value> = entries
+                            .iter()
+                            .map(|entry| {
+                                let arguments: Vec<Value> = entry
+                                    .arguments
+                                    .iter()
+                                    .map(|argument| {
+                                        json!({
+                                            "name": &argument.name,
+                                            "description": &argument.description,
+                                            "required": argument.required,
+                                        })
+                                    })
+                                    .collect();
+                                json!({
+                                    "name": &entry.name,
+                                    "description": &entry.description,
+                                    "arguments": arguments,
+                                })
+                            })
+                            .collect();
+                        let body = json!({"prompts": prompts});
+                        let reply = if legacy {
+                            legacy_result(&id, body)
+                        } else {
+                            result(&id, body)
+                        };
+                        let _ = self.out.send(reply).await;
+                    }
+                    Err(err) => {
+                        let _ = self.out.send(context_error(&id, &err)).await;
+                    }
+                }
+            }
+            "prompts/get" => {
+                let Some(name) = params.get("name").and_then(Value::as_str) else {
+                    let _ = self
+                        .out
+                        .send(error(
+                            &id,
+                            -32602,
+                            "Invalid params: name must be text",
+                            None,
+                        ))
+                        .await;
+                    return;
+                };
+                let arguments = match params.get("arguments") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Object(arguments)) => Some(arguments.clone()),
+                    Some(_) => {
+                        let _ = self
+                            .out
+                            .send(error(
+                                &id,
+                                -32602,
+                                "Invalid params: arguments must be an object",
+                                None,
+                            ))
+                            .await;
+                        return;
+                    }
+                };
+                match self
+                    .core
+                    .mcp_get_prompt(&self.identity, name, arguments)
+                    .await
+                {
+                    Ok(rendered) => {
+                        let body = json!({
+                            "description": rendered.description,
+                            "messages": [{
+                                "role": "user",
+                                "content": {"type": "text", "text": rendered.text},
+                            }],
+                        });
+                        let reply = if legacy {
+                            legacy_result(&id, body)
+                        } else {
+                            result(&id, body)
+                        };
+                        let _ = self.out.send(reply).await;
+                    }
+                    Err(err) => {
+                        let _ = self.out.send(context_error(&id, &err)).await;
+                    }
+                }
+            }
             "subscriptions/listen" => {
                 // Accept only toolsListChanged; keep the request open until cancellation or disconnect.
                 let mut subscriptions = self.subscriptions.lock().await;
@@ -336,7 +509,11 @@ impl McpConnection {
                 &id,
                 json!({
                     "protocolVersion": LEGACY_PROTOCOL_VERSION,
-                    "capabilities": {"tools": {"listChanged": true}},
+                    "capabilities": {
+                        "tools": {"listChanged": true},
+                        "resources": {"listChanged": false},
+                        "prompts": {"listChanged": false},
+                    },
                     "serverInfo": {"name": "odx", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": INSTRUCTIONS,
                 }),
@@ -459,6 +636,23 @@ impl Drop for McpConnection {
             handle.abort();
         }
     }
+}
+
+/// JSON-RPC error for a failed static MCP context request; hidden/forbidden resources look missing.
+fn context_error(id: &Value, err: &crate::error::OdxError) -> Value {
+    use crate::error::OdxError;
+    let code = match err {
+        OdxError::Invalid(_) | OdxError::Validation { .. } | OdxError::EnvironmentNotFound => {
+            -32002
+        }
+        OdxError::Unauthorized => -32001,
+        _ => -32603,
+    };
+    let message = match err {
+        OdxError::Invalid(message) | OdxError::Validation { message, .. } => message.clone(),
+        other => other.to_string(),
+    };
+    error(id, code, &message, None)
 }
 
 fn call_error(

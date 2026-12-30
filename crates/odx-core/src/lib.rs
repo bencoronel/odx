@@ -54,12 +54,15 @@ pub use extensions::{
     CredentialFlow, CredentialFlowOutcome, CredentialStep, EnabledRulePack, EnvironmentSourceApply,
     EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft,
     EnvironmentSourceKind, EnvironmentSourceMapping, HealthCheckKind, HealthCheckResult,
-    HealthCheckStatus, HttpCapture, Plugin, PluginAction, PluginDraft, PluginEnvironmentSource,
-    PluginFetch, PluginHealthCheck, PluginPermission, PluginPlacement, PluginRulePack,
-    PluginRuleSpec, PluginTool, RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceHeader,
-    Theme, ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft, browser_capture_url_allowed,
-    capture_from_cookies, capture_from_fragment, capture_from_query, decode_plugin_file,
-    evaluate_thresholds, extract_expires_in_from_url, url_matches_pattern,
+    HealthCheckStatus, HttpCapture, MAX_PLUGIN_PROMPTS, MAX_PLUGIN_RESOURCES,
+    MAX_PLUGIN_TOTAL_CONTEXT_BYTES, MAX_PROMPT_BYTES, MAX_RESOURCE_BYTES, McpPromptEntry,
+    McpPromptResult, McpResourceContent, McpResourceEntry, Plugin, PluginAction, PluginDraft,
+    PluginEnvironmentSource, PluginFetch, PluginHealthCheck, PluginPermission, PluginPlacement,
+    PluginPrompt, PluginPromptArgument, PluginResource, PluginRulePack, PluginRuleSpec, PluginTool,
+    RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceHeader, Theme, ThemeAnimation,
+    ThemeBackground, ThemeBase, ThemeDraft, browser_capture_url_allowed, capture_from_cookies,
+    capture_from_fragment, capture_from_query, decode_plugin_file, evaluate_thresholds,
+    extract_expires_in_from_url, url_matches_pattern,
 };
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};

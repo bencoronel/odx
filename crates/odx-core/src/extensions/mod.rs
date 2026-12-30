@@ -27,12 +27,14 @@ mod bridge;
 mod credentials;
 mod fetch;
 mod health;
+mod mcp_context;
 mod rules;
 mod sources;
 mod validate;
 
 pub use credentials::*;
 pub use health::*;
+pub use mcp_context::*;
 pub use rules::*;
 pub use sources::*;
 pub(crate) use validate::clean_css;
@@ -291,6 +293,10 @@ pub enum PluginPermission {
     /// Declare environment sources (`environment_sources`) that propose drafts for user-reviewed import.
     #[serde(rename = "environment_sources")]
     EnvironmentSources,
+    /// Declare static MCP context (`resources` and `prompts`) that MCP agents can list and read.
+    /// Odx serves the declared text directly; reading it never executes the plugin.
+    #[serde(rename = "mcp_context")]
+    McpContext,
 }
 
 /// Where a plugin shows up.
@@ -435,6 +441,14 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentSource>>", optional))]
     pub environment_sources: Vec<PluginEnvironmentSource>,
+    /// Static MCP resources offered by this plugin when it holds the `mcp_context` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginResource>>", optional))]
+    pub resources: Vec<PluginResource>,
+    /// Static MCP prompt templates offered by this plugin when it holds the `mcp_context` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginPrompt>>", optional))]
+    pub prompts: Vec<PluginPrompt>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -496,6 +510,14 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentSource>>", optional))]
     pub environment_sources: Vec<PluginEnvironmentSource>,
+    /// Static MCP resources offered when the plugin declares the `mcp_context` permission.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginResource>>", optional))]
+    pub resources: Vec<PluginResource>,
+    /// Static MCP prompt templates offered when the plugin declares the `mcp_context` permission.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginPrompt>>", optional))]
+    pub prompts: Vec<PluginPrompt>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -694,13 +716,15 @@ impl Core {
         self.save_plugin_as(draft, "user").await
     }
     pub(crate) async fn save_plugin_as(&self, draft: PluginDraft, author: &str) -> Result<Plugin> {
-        let draft = clean_plugin(draft)?;
+        let mut draft = clean_plugin(draft)?;
         let mut s = self.inner.lock().await;
         let v = s.vault()?;
         let existing: Vec<Plugin> = list(v, PLUGIN)?;
         let ids: Vec<&str> = existing.iter().map(|p| p.id.as_str()).collect();
         let id = save_id(draft.id.as_deref(), &ids, MAX_PLUGINS, "plugin")?;
         let environments = scope_ids(v, &draft.environments)?;
+        draft.resources = mcp_context::resolve_resources(v, draft.resources, &environments)?;
+        draft.prompts = mcp_context::resolve_prompts(v, draft.prompts, &environments)?;
         let previous = existing.iter().find(|p| p.id == id);
         let same_reach = |p: &Plugin| {
             p.permissions == draft.permissions
@@ -713,6 +737,8 @@ impl Core {
                 && p.rule_packs == draft.rule_packs
                 && p.health_checks == draft.health_checks
                 && p.environment_sources == draft.environment_sources
+                && p.resources == draft.resources
+                && p.prompts == draft.prompts
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -745,6 +771,8 @@ impl Core {
             rule_packs: draft.rule_packs,
             health_checks: draft.health_checks,
             environment_sources: draft.environment_sources,
+            resources: draft.resources,
+            prompts: draft.prompts,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -856,6 +884,8 @@ impl Core {
                 rule_packs: old.rule_packs,
                 health_checks: old.health_checks,
                 environment_sources: old.environment_sources,
+                resources: old.resources,
+                prompts: old.prompts,
             },
             author,
         )

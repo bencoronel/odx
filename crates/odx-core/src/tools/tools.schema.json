@@ -2615,11 +2615,12 @@
               "net",
               "credentials",
               "rules",
-              "environment_sources"
+              "environment_sources",
+              "mcp_context"
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets); mcp_context: declare static resources and prompts that MCP agents can list and read without running the plugin. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2829,6 +2830,57 @@
               "credential_flow_id": { "type": "string" }
             },
             "required": ["id", "label", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "resources": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "With mcp_context permission: static text-only MCP resources served at odx://plugin/<id>/<slug> on resources/list and resources/read without running plugin code. Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slug": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[A-Za-z0-9._/-]+$", "description": "Path segment after odx://plugin/<id>/: 1 to 60 letters, digits, ., _, / or -, without .. or leading/trailing /, unique within the plugin." },
+              "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Display name shown to MCP clients." },
+              "description": { "type": "string", "maxLength": 300, "description": "What the resource documents (optional)." },
+              "mime_type": { "enum": ["text/plain", "text/markdown", "application/json"], "default": "text/markdown", "description": "Plain text MIME type (default text/markdown)." },
+              "model": { "type": "string", "description": "Optional Odoo model it documents, such as res.partner; surfaced as a hint by the fields and models tools." },
+              "environments": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Optional environment ids or names within the plugin's scope; empty means every environment in the plugin scope." },
+              "content": { "type": "string", "minLength": 1, "description": "Plain text content, 1 to 65536 bytes." }
+            },
+            "required": ["slug", "name", "content"],
+            "additionalProperties": false
+          }
+        },
+        "prompts": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "With mcp_context permission: static text-only MCP prompt templates exposed as prompts/list and prompts/get ({{arg_name}} placeholders substituted on read) without running plugin code. Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-z0-9_-]+$", "description": "Prompt name (1 to 60 lowercase letters, digits, _ or -), unique within the plugin." },
+              "description": { "type": "string", "maxLength": 300, "description": "What the prompt asks for (optional)." },
+              "model": { "type": "string", "description": "Optional Odoo model the prompt is about, such as sale.order." },
+              "environments": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Optional environment ids or names within the plugin's scope; empty means every environment in the plugin scope." },
+              "arguments": {
+                "type": "array",
+                "maxItems": 10,
+                "description": "Prompt arguments (up to 10).",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[a-z0-9_-]+$", "description": "Argument placeholder name used as {{name}}." },
+                    "description": { "type": "string", "maxLength": 300, "description": "What the argument means (optional)." },
+                    "required": { "type": "boolean", "default": false, "description": "Whether prompts/get must receive it." }
+                  },
+                  "required": ["name"],
+                  "additionalProperties": false
+                }
+              },
+              "template": { "type": "string", "minLength": 1, "description": "Plain text template, 1 to 32768 bytes." }
+            },
+            "required": ["name", "template"],
             "additionalProperties": false
           }
         }

@@ -399,6 +399,51 @@ unchanged and missing) and applies only what you select. Sources can never suppl
 headers, and newly imported environments always start read-only with provenance recorded for future
 syncs.
 
+## Plugins: agent context (MCP resources & prompts)
+
+A plugin with the `mcp_context` permission can declare static, text-only MCP `resources` (served at
+`odx://plugin/<plugin_id>/<slug>`) and optional `prompts` (placeholders such as `{{environment}}`
+are substituted when a client calls `prompts/get`). Odx serves the declared text directly and never
+runs the plugin page to read a resource or render a prompt.
+
+```json
+{
+  "name": "Example Sales Guide",
+  "html": "<p>Reference notes for sales agents.</p>",
+  "permissions": ["mcp_context"],
+  "resources": [
+    {
+      "slug": "models/res.partner",
+      "name": "Contact guide",
+      "description": "How contacts, companies and addresses fit together",
+      "mime_type": "text/markdown",
+      "model": "res.partner",
+      "environments": ["Production"],
+      "content": "# res.partner\n\nContacts and companies for example.test customers."
+    }
+  ],
+  "prompts": [
+    {
+      "name": "review_order",
+      "description": "Prepare a sale.order review",
+      "model": "sale.order",
+      "arguments": [
+        { "name": "environment", "description": "Environment name", "required": true }
+      ],
+      "template": "Review open sale.order records in {{environment}} and list risks."
+    }
+  ]
+}
+```
+
+Resources can be `text/plain`, `text/markdown` (default) or `application/json`, up to 64 KiB each
+and 256 KiB total per plugin (20 resources and 10 prompts, templates up to 32 KiB). A resource or
+prompt is visible only to clients whose granted environments intersect its effective scope (the
+plugin's `environments` intersected with the resource's or prompt's `environments`, empty meaning all). Disabling the
+plugin hides its resources and prompts immediately. When a resource names a `model`, the MCP
+`fields` tool adds `plugin_context` hints and `models` adds `plugin_context_models` for that model
+on environments it covers. Changing `resources` or `prompts` turns the plugin off until reviewed.
+
 ## MCP tools
 
 | Group | Tools |

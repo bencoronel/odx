@@ -285,6 +285,22 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         &credential_flows,
         has_credentials,
     )?;
+    let has_mcp_context = permissions.contains(&PluginPermission::McpContext);
+    let resources = mcp_context::clean_resources(&draft.resources)?;
+    let prompts = mcp_context::clean_prompts(&draft.prompts)?;
+    if has_mcp_context != (!resources.is_empty() || !prompts.is_empty()) {
+        return Err(invalid(
+            "mcp_context permission needs resources or prompts, and resources or prompts need mcp_context",
+        ));
+    }
+    if mcp_context::total_context_bytes(&resources, &prompts)
+        > mcp_context::MAX_PLUGIN_TOTAL_CONTEXT_BYTES
+    {
+        return Err(invalid(format!(
+            "resources and prompts total at most {} bytes per plugin",
+            mcp_context::MAX_PLUGIN_TOTAL_CONTEXT_BYTES
+        )));
+    }
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -303,6 +319,8 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         rule_packs,
         health_checks,
         environment_sources,
+        resources,
+        prompts,
         ..draft
     })
 }
@@ -509,6 +527,8 @@ mod tests {
             rule_packs: Vec::new(),
             health_checks: Vec::new(),
             environment_sources: Vec::new(),
+            resources: Vec::new(),
+            prompts: Vec::new(),
         };
         let PluginDraft {
             name,

@@ -5,6 +5,8 @@ import type { PluginEnvironmentSource } from "./PluginEnvironmentSource";
 import type { PluginHealthCheck } from "./PluginHealthCheck";
 import type { PluginPermission } from "./PluginPermission";
 import type { PluginPlacement } from "./PluginPlacement";
+import type { PluginPrompt } from "./PluginPrompt";
+import type { PluginResource } from "./PluginResource";
 import type { PluginRulePack } from "./PluginRulePack";
 import type { PluginTool } from "./PluginTool";
 
@@ -41,6 +43,14 @@ health_checks?: Array<PluginHealthCheck>,
  * Environment sources offered by this plugin when it holds the `environment_sources` permission.
  */
 environment_sources?: Array<PluginEnvironmentSource>, 
+/**
+ * Static MCP resources offered by this plugin when it holds the `mcp_context` permission.
+ */
+resources?: Array<PluginResource>, 
+/**
+ * Static MCP prompt templates offered by this plugin when it holds the `mcp_context` permission.
+ */
+prompts?: Array<PluginPrompt>, 
 /**
  * Only the user turns a plugin on, after reviewing its permissions.
  */
