@@ -53,6 +53,22 @@ impl DashboardRpcCache {
 pub(super) struct InflightGuard<'a> {
     cache: &'a DashboardRpcCache,
     key: Option<CacheKey>,
+    /// This leader's own entry: after a clear, another call may lead the same key.
+    rx: InflightRx,
+}
+
+impl CacheState {
+    /// Remove the in-flight entry if it is still `rx`'s; whether it was.
+    fn finish(&mut self, key: &CacheKey, rx: &InflightRx) -> bool {
+        let own = self
+            .inflight
+            .get(key)
+            .is_some_and(|current| current.same_channel(rx));
+        if own {
+            self.inflight.remove(key);
+        }
+        own
+    }
 }
 
 impl Drop for InflightGuard<'_> {
@@ -63,7 +79,7 @@ impl Drop for InflightGuard<'_> {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.inflight.remove(&key);
+            state.finish(&key, &self.rx);
         }
     }
 }
@@ -216,6 +232,7 @@ impl Core {
                 let mut guard = InflightGuard {
                     cache: &self.dashboard_rpc_cache,
                     key: Some(key.clone()),
+                    rx: tx.subscribe(),
                 };
                 let res = self.shell_call(call).await;
                 {
@@ -225,7 +242,7 @@ impl Core {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     guard.key = None;
-                    let still_inflight = state.inflight.remove(&key).is_some();
+                    let still_inflight = state.finish(&key, &guard.rx);
                     if still_inflight && let Ok(ref ok) = res {
                         state
                             .entries
@@ -260,6 +277,31 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_call_does_not_end_a_newer_one_with_the_same_key() {
+        let key = CacheKey {
+            session: 1,
+            vault_generation: 1,
+            environment_id: "e".into(),
+            environment_revision: 1,
+            client_id: None,
+            client_revision: None,
+            model: "res.partner".into(),
+            method: "search_count".into(),
+            canonical_args_json: "[]".into(),
+            canonical_kwargs_json: "{}".into(),
+        };
+        let (_old, old) = tokio::sync::watch::channel(None);
+        let (_new, new) = tokio::sync::watch::channel(None);
+        let mut state = CacheState::default();
+        // A write cleared the cache after the old read started, and a new identical read took its place.
+        state.inflight.insert(key.clone(), new.clone());
+        assert!(!state.finish(&key, &old));
+        assert!(state.inflight.contains_key(&key));
+        assert!(state.finish(&key, &new));
+        assert!(state.inflight.is_empty());
+    }
 
     #[test]
     fn canonical_json_normalizes_object_key_order() {

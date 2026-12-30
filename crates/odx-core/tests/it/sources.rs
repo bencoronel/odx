@@ -1076,3 +1076,35 @@ async fn an_imported_environment_without_a_key_can_be_edited_but_not_retargeted(
     let draft = support::draft_with_secret("New", "https://new.example.test", "");
     assert!(core.save_environment(draft).await.is_err());
 }
+
+#[tokio::test]
+async fn a_plugin_with_only_sources_keeps_its_secrets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = support::unlocked_core(&tmp).await;
+    let draft: PluginDraft = serde_json::from_value(json!({
+        "name": "Only sources",
+        "permissions": ["environment_sources"],
+        "hosts": ["catalog.example.test"],
+        "environment_sources": [{
+            "id": "catalog",
+            "label": "Catalog",
+            "kind": "http",
+            "url": "https://catalog.example.test/instances",
+            "headers": { "Authorization": "Bearer {{secret:API_TOKEN}}" },
+            "mapping": {
+                "external_key": "id", "name": "title", "url": "url",
+                "database": "db", "login": "user"
+            }
+        }]
+    }))
+    .unwrap();
+    let plugin = core.save_plugin(draft).await.unwrap();
+    let names = core
+        .set_plugin_secrets(
+            &plugin.id,
+            BTreeMap::from([("API_TOKEN".into(), Some("fixture-token".into()))]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(names, ["API_TOKEN"]);
+}

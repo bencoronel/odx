@@ -5,7 +5,7 @@ use odx_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -143,7 +143,7 @@ impl Agent {
 
 /// Run without a shell; a CLI that hangs is killed after `AGENT_TIMEOUT`.
 pub(crate) fn run(cli: &PathBuf, args: &[impl AsRef<std::ffi::OsStr>]) -> std::io::Result<Output> {
-    let mut child = Command::new(cli)
+    let mut child = crate::files::host_command(cli)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

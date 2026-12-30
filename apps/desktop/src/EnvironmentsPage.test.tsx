@@ -841,3 +841,41 @@ it("loads facts when their plugin is turned on, shows a page's report at once an
   expect(panel.getByText("release")).toBeTruthy();
   vi.mocked(ipc.environmentFactsGet).mockResolvedValue([]);
 });
+
+it("asks before another environment replaces unsaved edits, and only then", () => {
+  const other: Environment = { ...env, id: "other", name: "Other" };
+  render(withProps({ envs: [env, other], focusId: env.id }));
+  const row = (name: string) => screen.getByRole("option", { name: new RegExp(name) });
+  fireEvent.click(screen.getByRole("button", { name: "Expand Connection" }));
+  fireEvent.click(within(screen.getByRole("form", { name: "Connection" })).getByRole("button", { name: "Edit" }));
+  const user = () => within(screen.getByRole("form", { name: "Connection" })).getByRole("textbox", { name: "User" });
+  fireEvent.change(user(), { target: { value: "someone.else" } });
+  fireEvent.click(row("Other"));
+  expect(dialog().textContent).toContain("Discard changes?");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Back" }));
+  expect((user() as HTMLInputElement).value).toBe("someone.else");
+  fireEvent.click(row("Other"));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Discard changes" }));
+  return waitFor(() => {
+    expect(row("Other").getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});
+
+it("asks before dropping a new environment that was being typed", () => {
+  const setCreating = vi.fn();
+  render(withProps({ creating: true, setCreating }));
+  fireEvent.click(screen.getByRole("option", { name: new RegExp(env.name) }));
+  expect(setCreating, "nothing typed yet").toHaveBeenCalledWith(false);
+  setCreating.mockClear();
+  fireEvent.change(screen.getByLabelText(/^Odoo URL/), { target: { value: "https://new.example.test" } });
+  fireEvent.click(screen.getByRole("option", { name: new RegExp(env.name) }));
+  expect(setCreating).not.toHaveBeenCalled();
+  expect(dialog()).toBeTruthy();
+});
+
+it("shows the environments with open writes also when the request is what opens the page", () => {
+  const open: Environment = { ...env, id: "open", name: "Open one", write_mode: "permanent" };
+  render(withProps({ envs: [env, open], openWritesSignal: 1 }));
+  expect(screen.getAllByRole("option").map((option) => option.getAttribute("data-id"))).toEqual(["open"]);
+});

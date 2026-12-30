@@ -250,3 +250,12 @@ it("holds refreshed events behind a notice while the list is scrolled", async ()
   fireEvent.click(await screen.findByRole("button", { name: "1 new event" }));
   await waitFor(() => expect(listed()).toEqual(["two", "one"]));
 });
+
+it("asks the core for the environments of a stage, so older matches are not missed", async () => {
+  const calls = vi.spyOn(ipc, "activity").mockResolvedValue({ events: [at("A", "res.partner")], next_cursor: null });
+  render(<ActivityPage envs={[{ ...envs[0], stage: "pro" }, { ...envs[1], stage: "test" }]} refreshKey={0} />);
+  await screen.findAllByText("res.partner");
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^PRO/ }));
+  await waitFor(() => expect(calls).toHaveBeenLastCalledWith(null, { environment_ids: ["env-A"] }));
+});

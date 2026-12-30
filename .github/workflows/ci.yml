@@ -27,7 +27,7 @@ jobs:
         run: rustup show active-toolchain
 
       # Shares compiled dependencies with release.yml's test job.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
 
@@ -53,7 +53,7 @@ jobs:
       # pre-building it with the shared Rust cache avoids compiling odx-core inside the Vitest timeout.
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
       - run: npm ci --prefix apps/desktop

@@ -17,6 +17,10 @@ pub struct ActivityFilter {
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub environment_id: Option<String>,
+    /// Only these environments; an empty list matches nothing.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub environment_ids: Option<Vec<String>>,
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub client_id: Option<String>,

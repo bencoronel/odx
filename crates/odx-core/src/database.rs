@@ -225,6 +225,21 @@ impl Database {
     ) -> Result<()> {
         self.transaction(|tx| sync_dashboards_tx(tx, dashboards, revisions))
     }
+    /// Rewrite one stored dashboard; the others and every revision stay as they are.
+    pub(crate) fn update_dashboard(&self, dashboard: &crate::dashboards::Dashboard) -> Result<()> {
+        let data = serde_json::to_vec(dashboard)?;
+        self.transaction(|tx| {
+            tx.execute(
+                "UPDATE dashboards SET updated_at=?2, data=?3 WHERE id=?1",
+                rusqlite::params![
+                    dashboard.id,
+                    dashboard.updated_at.to_rfc3339(),
+                    data.as_slice()
+                ],
+            )?;
+            Ok(())
+        })
+    }
     pub fn rekey(&self, current: &str, new: &str) -> Result<()> {
         if new.is_empty() {
             return Err(OdxError::validation(

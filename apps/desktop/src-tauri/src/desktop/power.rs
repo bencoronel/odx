@@ -23,10 +23,22 @@ pub(super) fn watch_sleep(app: &AppHandle) -> zbus::Result<()> {
         "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager",
     )?;
-    for signal in manager.receive_signal("PrepareForSleep")? {
+    // Held while awake, it makes logind wait (5 s by default) for the lock before suspending.
+    let delay = || -> Option<zbus::zvariant::OwnedFd> {
+        manager
+            .call("Inhibit", &("sleep", "Odx", "Lock the vault", "delay"))
+            .inspect_err(|error| eprintln!("odx: sleep will not wait for the vault lock: {error}"))
+            .ok()
+    };
+    let signals = manager.receive_signal("PrepareForSleep")?;
+    let mut inhibitor = delay();
+    for signal in signals {
         // true before sleeping, false after waking.
         if signal.body().deserialize::<bool>()? {
             tauri::async_runtime::block_on(lock_if_unlocked(app));
+            drop(inhibitor.take());
+        } else {
+            inhibitor = delay();
         }
     }
     Ok(())

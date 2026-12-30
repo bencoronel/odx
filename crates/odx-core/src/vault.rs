@@ -167,6 +167,29 @@ impl Vault {
         }
         result
     }
+    /// Store a monitor's last results, writing only that dashboard's row.
+    pub(crate) fn record_monitor_run(
+        &mut self,
+        id: &str,
+        at: chrono::DateTime<chrono::Utc>,
+        runs: Vec<crate::views::ViewRunSummary>,
+    ) -> Result<()> {
+        let Some(dashboard) = self.data.dashboards.iter_mut().find(|d| d.id == id) else {
+            return Ok(());
+        };
+        let Some(schedule) = dashboard.schedule.as_mut() else {
+            return Ok(());
+        };
+        let before = schedule.clone();
+        schedule.last_run_at = Some(at);
+        schedule.last_runs = runs;
+        let saved = crate::database::blocking(|| self.database.update_dashboard(dashboard));
+        match saved {
+            Ok(()) => self.generation = self.generation.wrapping_add(1),
+            Err(_) => dashboard.schedule = Some(before),
+        }
+        saved
+    }
     /// Nondecreasing expiry clock for temporary modes and rules.
     pub(crate) fn now(&self) -> chrono::DateTime<chrono::Utc> {
         self.clock.now()

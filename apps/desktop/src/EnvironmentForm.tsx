@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useChanged, useUnsaved } from "./unsaved";
 import { ipc, type CredentialFlow, type CredentialProvider, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
 import { i18n } from "./i18n";
 import HeaderInput from "./HeaderInput";
@@ -205,6 +206,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
   const [proxies, setProxies] = useState<ProxiesView | null>(null);
   useEffect(() => { ipc.proxies().then(setProxies, () => setProxies({ proxies: [], default: null })); }, []);
   useEffect(() => { if (draftRef) draftRef.current = { values, tags, proxy, project, stage }; }, [draftRef, values, tags, proxy, project, stage]);
+  useUnsaved(useChanged({ values, tags, proxy, project, stage })());
   const [error, setError] = useState<ErrorState>("");
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<Health | null>(null);
@@ -227,7 +229,8 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
   const change = (next: ConnectionValues) => {
     setValues(next);
     setTest(null);
-    if (next.url.trim() !== values.url.trim()) setDatabases([]);
+    // A list still loading is for the old URL; its answer is dropped and would leave the button waiting.
+    if (next.url.trim() !== values.url.trim()) { setDatabases([]); setLoadingDatabases(false); }
   };
   // Only on request: it sends the global headers to the typed URL. Late answers for an older URL are dropped.
   function loadDatabases() {

@@ -9,7 +9,7 @@ import { MoreMenu } from "../Menu";
 import { ArtifactFrame, artifactExportHtml, type ArtifactToastTone } from "./ArtifactFrame";
 import { useTheme } from "./theme";
 import { scopeCss } from "./scopedCss";
-import { PluginRecordActions } from "../pluginHost";
+import { PluginRecordActions, covers } from "../pluginHost";
 import { rowsTable, saveTable, type ExportFormat } from "../table";
 import { shellCommand } from "../shell/commands";
 import { formatDateTime, formatNumber } from "../i18n/format";
@@ -620,7 +620,7 @@ export const WidgetCard = memo(function WidgetCard({
                   <Icon name="terminal" /> {t("dashboards.openInTerminal")}
                 </Button>
               )}
-              {rows.length > 0 && widgetEnvs.length === 1 && pluginActions.filter((action) => action.model === spec.model).map((action) => (
+              {rows.length > 0 && widgetEnvs.length === 1 && pluginActions.filter((action) => action.model === spec.model && covers(action, targetEnv.id)).map((action) => (
                 <Button key={action.key} size="sm" data-tip={action.label}
                   onClick={() => action.run({ environment: { id: targetEnv.id, name: targetEnv.name }, model: spec.model, ids: rows.map((row) => row.id).filter((id): id is number => Number.isInteger(id)) })}>
                   <Icon name={isIconName(action.icon) ? action.icon : "code"} /> {action.label}

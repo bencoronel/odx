@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useChanged, useDiscardConfirm } from "../unsaved";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -391,6 +392,7 @@ export function DashboardSettingsDialog({
   const [paramsJsonError, setParamsJsonError] = useState("");
 
   const [error, setError] = useState<ErrorState>("");
+  const { leave, dialog: discardDialog } = useDiscardConfirm(useChanged({ name, description, tagsText, monitorEnabled, monitorWidgetId, intervalMinutes, alertKind, threshold, monitorEnvIds, pages, pagesJsonText, params, paramsJsonText }));
 
   const toggleMonitorEnv = (id: string) => {
     setMonitorEnvIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -512,7 +514,8 @@ export function DashboardSettingsDialog({
   );
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) leave(onClose); }}>
+      {discardDialog}
       <Dialog.Portal>
         <Dialog.Overlay className={dialogOverlay} />
         <Dialog.Content className={`${dialogContent} w-[min(640px,calc(100%-32px))] p-0`}>
@@ -521,7 +524,7 @@ export function DashboardSettingsDialog({
               <Dialog.Title className="m-0 text-base font-semibold">
                 {initial ? t("dashboards.editDashboard") : t("dashboards.newDashboard")}
               </Dialog.Title>
-              <IconButton aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
+              <IconButton aria-label={t("common.close")} onClick={() => leave(onClose)}><Icon name="x" /></IconButton>
             </div>
             <Dialog.Description className="sr-only">{t("dashboards.settingsDescription")}</Dialog.Description>
             <div className="p-4 overflow-y-auto grid gap-3">

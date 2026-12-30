@@ -494,6 +494,15 @@ impl Core {
         let started_env = env.clone();
         let (value, bytes) = self
             .audited_call(audit, call, upstream, || async {
+                if write {
+                    // The wait for a slot and the login may outlast a change of write mode.
+                    self.assert_environment_current(
+                        &started_env.id,
+                        started_env.revision,
+                        target.session,
+                    )
+                    .await?;
+                }
                 let (current_rules, current_time) = self.policy_snapshot(&started_env.id).await?;
                 let Some(policy_args) = policy_args.as_array() else {
                     return Err(OdxError::Denied);
@@ -524,6 +533,8 @@ impl Core {
                             })
                         })
                     }
+                    // The temporary mode may have expired during that wait.
+                    policy::Decision::ReadOnly => return Err(OdxError::Denied),
                     _ => None,
                 };
                 if let Some(rule) = block_rule {

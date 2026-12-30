@@ -477,9 +477,8 @@ pub fn on_destroyed(app: &AppHandle) {
             }
             failed
         };
-        for reply in failed {
-            let _ = reply.send(Err("The Odx window closed before answering: the command may not have run. Call show, check the terminal, then run it again if needed.".into()));
-        }
+        // Dropping a reply tells the tool the window closed: a write it was running may have been sent.
+        drop(failed);
         reopen
     };
     if reopen {

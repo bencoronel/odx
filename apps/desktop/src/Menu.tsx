@@ -31,10 +31,16 @@ export function FloatingMenu({ at, label, close, className = contextMenu, alignE
   onKey?: (event: KeyboardEvent<HTMLDivElement>) => void; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Before the effect that takes the focus: closing gives it back, unless something else has it by then.
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const before = document.activeElement as HTMLElement | null;
+    return () => { if (el.contains(document.activeElement) || document.activeElement === document.body) before?.focus({ preventScroll: true }); };
+  }, []);
   useLayoutEffect(() => {
     const el = ref.current!;
     placeInWindow(el, alignEnd ? at.left - el.offsetWidth : at.left, at.top);
-    el.querySelector<HTMLElement>("input, [role=menuitem]:not(:disabled)")?.focus();
+    el.querySelector<HTMLElement>("input, [role^=menuitem]:not(:disabled)")?.focus();
   }, [at.left, at.top, alignEnd]);
   useEffect(() => {
     const inside = (event: Event) => !!ref.current?.contains(event.target as Node);
@@ -58,7 +64,7 @@ export function FloatingMenu({ at, label, close, className = contextMenu, alignE
   return createPortal(<div ref={ref} className={cx(className, "pointer-events-auto")} role="menu" aria-label={label} style={{ left: at.left, top: at.top }} onKeyDown={(event) => {
     if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); event.stopPropagation(); close(); return; }
     onKey?.(event);
-    if (!event.defaultPrevented) cycleFocus(event, [...ref.current!.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)")]);
+    if (!event.defaultPrevented) cycleFocus(event, [...ref.current!.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")]);
   }}>{children}</div>, document.body);
 }
 

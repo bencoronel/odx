@@ -121,6 +121,7 @@ it("keeps the request that took the decided one's place when a new one arrives b
   fireEvent.click(screen.getAllByRole("option")[1], { detail: 1 });
   const props = { envs: [], deciding: new Set<string>(), decide, decideMany: vi.fn(), openInShell: vi.fn() };
   // b decided: c takes row 1; then z arrives first and c moves to row 2.
+  view.rerender(<Harness {...props} deciding={new Set(["b"])} pending={pending} />);
   view.rerender(<Harness {...props} pending={[pending[0], pending[2]]} />);
   view.rerender(<Harness {...props} pending={[request("z", "write", []), pending[0], pending[2]]} />);
   fireEvent.keyDown(document.body, { key: "a", repeat: true });
@@ -426,4 +427,29 @@ it("collapses a decided row before removing it", async () => {
   expect(document.querySelectorAll("li[aria-hidden=true]")).toHaveLength(1);
   expect(screen.getAllByRole("option")).toHaveLength(1);
   await vi.waitFor(() => expect(document.querySelectorAll("li[aria-hidden=true]")).toHaveLength(0));
+});
+
+it("decides nothing by key when the request shown replaced one that expired, until the user picks it", () => {
+  const pending = [request("a", "write", []), request("b", "write", []), request("c", "write", [])];
+  const decide = vi.fn();
+  const view = page(pending, new Set(), decide);
+  fireEvent.click(screen.getAllByRole("option")[1], { detail: 1 });
+  const props = { envs: [], deciding: new Set<string>(), decide, decideMany: vi.fn(), openInShell: vi.fn() };
+  view.rerender(<Harness {...props} pending={[pending[0], pending[2]]} />);
+  for (const key of ["a", "r"]) fireEvent.keyDown(document.body, { key });
+  expect(decide).not.toHaveBeenCalled();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Approve" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Review this one" }));
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(decide).toHaveBeenCalledWith(pending[2], true);
+});
+
+it("clears a filter that hides the request a notification asks for", () => {
+  const sale = { ...request("s", "write", []), model: "sale.order" };
+  const pending = [request("a", "write", []), sale];
+  const view = page(pending);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "partner" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  view.rerender(<Harness envs={[]} deciding={new Set()} decide={vi.fn()} decideMany={vi.fn()} openInShell={vi.fn()} pending={pending} focusId="s" />);
+  expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
 });

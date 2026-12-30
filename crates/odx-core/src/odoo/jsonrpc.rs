@@ -230,7 +230,7 @@ impl OdooClient {
         }
         let bytes = read_limited(response, env, max_response).await?;
         let size = bytes.len();
-        let value = parse_json(bytes)
+        let mut value = parse_json(bytes)
             .await
             .ok_or_else(|| OdxError::Upstream("invalid JSON-RPC response".into()))?;
         if let Some(err) = value.get("error") {
@@ -244,11 +244,12 @@ impl OdooClient {
                 env,
             )));
         }
-        value
-            .get("result")
-            .cloned()
-            .map(|v| (v, size))
-            .ok_or_else(|| OdxError::Upstream("incomplete JSON-RPC response".into()))
+        match value.get_mut("result").map(Value::take) {
+            Some(result) => Ok((result, size)),
+            // Odoo leaves `result` out when a method returns None.
+            None if value.get("jsonrpc").is_some_and(|v| v == "2.0") => Ok((Value::Null, size)),
+            None => Err(OdxError::Upstream("incomplete JSON-RPC response".into())),
+        }
     }
     pub(crate) async fn favicon_page(
         &self,
@@ -469,6 +470,13 @@ impl OdooClient {
             .collect())
     }
     /// Discover using version/authentication probes only. Only 404/405, or a redirect from the credential-less `/web/version` probe (Odoo ≤18), allow another endpoint; JSON-2 401 requires successful RPC authentication with the same credential before accepting legacy RPC.
+    /// The protocol already detected for this environment revision, without asking Odoo.
+    pub(crate) async fn detected_protocol(&self, env: &Environment) -> Option<Protocol> {
+        let cache = self.detected.lock().await;
+        cache
+            .get(&(env.id.clone(), env.revision))
+            .and_then(|cell| cell.get().copied())
+    }
     pub(crate) async fn detect_protocol<F, Fut>(
         &self,
         env: &Environment,
@@ -857,32 +865,39 @@ fn proxy_rejected(response: reqwest::Response, env: &Environment) -> Result<reqw
 fn network_error(e: &reqwest::Error, env: &Environment) -> OdxError {
     // Include the cause chain, such as DNS or certificate errors.
     let mut detail = e.to_string();
+    // Classify by the causes alone: the first line has the URL, and a host such as x.duckdns.org
+    // would pass for a DNS failure.
+    let mut lower = String::new();
     let mut source = std::error::Error::source(e);
     while let Some(cause) = source {
+        let cause_text = cause.to_string();
         detail.push_str(": ");
-        detail.push_str(&cause.to_string());
+        detail.push_str(&cause_text);
+        lower.push_str(&cause_text.to_lowercase());
+        lower.push(' ');
         source = cause.source();
     }
-    let lower = detail.to_lowercase();
+    // Only a failed connection never reached Odoo; later failures may follow a write it applied.
+    let connect = e.is_connect();
     let in_proxy = lower.contains("tunnel error") || lower.contains("socks error");
-    // Only a failed connection is a TLS setup error: "peer closed connection without sending TLS
-    // close_notify" arrives after the request was sent, and may follow a write Odoo applied.
-    let tls = e.is_connect()
+    // "peer closed connection without sending TLS close_notify" arrives after the request was sent.
+    let tls = connect
         && (lower.contains("certificate") || lower.contains("tls") || lower.contains("handshake"));
-    let kind = if env.proxied() && e.is_connect() && (in_proxy || !tls) {
+    let kind = if env.proxied() && connect && (in_proxy || !tls) {
         "proxy"
     } else if e.is_timeout() || lower.contains("timed out") {
         "timeout"
-    } else if lower.contains("dns")
-        || lower.contains("failed to lookup")
-        || lower.contains("name or service")
+    } else if connect
+        && (lower.contains("dns")
+            || lower.contains("failed to lookup")
+            || lower.contains("name or service"))
     {
         "dns"
     } else if tls {
         "tls"
-    } else if lower.contains("refused") {
+    } else if connect && lower.contains("refused") {
         "refused"
-    } else if lower.contains("unreachable") || lower.contains("no route") {
+    } else if connect && (lower.contains("unreachable") || lower.contains("no route")) {
         "unreachable"
     } else if lower.contains("reset") || lower.contains("closed") || lower.contains("broken pipe") {
         "reset"
@@ -957,6 +972,45 @@ mod sent_error_tests {
         assert!(matches!(
             sent_error(OdxError::Remote("ValidationError".into())),
             OdxError::Remote(_)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod network_error_tests {
+    use super::*;
+    #[tokio::test]
+    async fn a_dropped_reply_is_uncertain_whatever_the_url_says() {
+        let env = Environment::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // The words network_error looks for, as a host such as x.duckdns.org has them.
+        let url = format!(
+            "http://{}/dns-refused-unreachable-certificate",
+            listener.local_addr().unwrap()
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            // Odoo got the request, then the connection drops without an answer.
+            tokio::io::AsyncReadExt::read(&mut stream, &mut request)
+                .await
+                .unwrap()
+        });
+        let http = build_client(None).unwrap();
+        let dropped = http.post(&url).send().await.unwrap_err();
+        assert!(server.await.unwrap() > 0);
+        assert!(matches!(
+            sent_error(network_error(&dropped, &env)),
+            OdxError::Uncertain(_)
+        ));
+        // Nothing listens there any more: the write was never sent.
+        let refused = http.post(&url).send().await.unwrap_err();
+        assert!(matches!(
+            sent_error(network_error(&refused, &env)),
+            OdxError::Network {
+                kind: "refused",
+                ..
+            }
         ));
     }
 }

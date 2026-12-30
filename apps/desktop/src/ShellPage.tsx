@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ContextType, type ClipboardEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { currentShellFlush, registerShellFlush } from "./shellFlush";
-import { ipc, type AgentRequest, type Environment, type HistoryEntry, type Plugin, type SavedViewDraft, type ShellCall } from "./ipc";
+import { ipc, type AgentRequest, type Environment, type HistoryEntry, type Plugin, type TerminalViewDraft, type ShellCall } from "./ipc";
 import { highlight } from "./shell/highlight";
 import { ContextPanel, EnvironmentMenu, HelpPanel, PANEL_HEAD, PANEL_TITLE, SearchMatch, SnippetsPanel, WritePreview } from "./shell/panels";
 import { clampShellFont, isShellFont, readShellFont, SHELL_FONT, writeShellFont } from "./prefs";
@@ -50,7 +50,7 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
   envs: Environment[]; connectTo?: string | null; command?: string | null; onConnectHandled?: () => void; visible?: boolean;
   /** Requests from MCP agents (terminal_run, show); each is answered through ipc.agentReply and then reported handled. */
   agentRequests?: AgentRequest[]; onAgentHandled?: (id: number) => void;
-  onSaveAsView?: (draft: SavedViewDraft) => void;
+  onSaveAsView?: (draft: TerminalViewDraft) => void;
   /** Plugin actions under tables; each gets the tab's environment with the rows' ids. */
   recordActions?: ShellRecordAction[];
   /** Plugin external links under tables of their model; each opens for the selected/first row. */
@@ -249,18 +249,8 @@ function ShellPage({ envs, connectTo, command, onConnectHandled, visible = true,
       if (request.kind === "table") {
         const target = all.find((tab) => tab.id === request.terminal);
         if (!target) { void ipc.agentReply(request.id, undefined, `no terminal ${request.terminal}`); continue; }
-        const maxId = target.session.entries.reduce((max, entry) => Math.max(max, entry.id), 0);
-        const table: Table = { columns: request.columns, rows: request.rows, ...(request.model ? { model: request.model } : {}) };
-        target.session = {
-          ...target.session,
-          entries: [
-            ...target.session.entries,
-            { id: maxId + 1, kind: "input", prompt: `${target.envName}>`, text: request.title, command: false, agent: request.clientLabel },
-            { id: maxId + 2, kind: "table", expanded: false, table, footer: request.footer ?? t("shell.row", { count: request.rows.length }) },
-          ],
-        };
+        target.runs = [...target.runs ?? [], { table: request }];
         setActiveId(target.id);
-        void ipc.agentReply(request.id, { terminal: target.id, rows: request.rows.length, columns: request.columns.length });
         continue;
       }
       const env = envs.find((e) => e.id === request.envId);
@@ -425,7 +415,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
   queued: number;
   fontSize: number; setFontSize: (size: number) => void;
   aliases: Record<string, string>; setAliases: (update: (aliases: Record<string, string>) => Record<string, string>) => void;
-  onSaveAsView?: (draft: SavedViewDraft) => void;
+  onSaveAsView?: (draft: TerminalViewDraft) => void;
   recordActions?: ShellRecordAction[];
   recordLinks?: ShellRecordLink[];
   pluginCommands?: PluginCommand[];
@@ -567,7 +557,15 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queued]);
   /** A command from another page replaces a pending confirmation, as the user asked for it; an agent waits its turn. */
-  async function serveRun({ command, agent }: QueuedRun) {
+  async function serveRun(queuedRun: QueuedRun) {
+    if ("table" in queuedRun) {
+      const { id, title, clientLabel, columns, rows, model, footer } = queuedRun.table;
+      print({ kind: "input", prompt: `${tab.envName}>`, text: title, command: false, agent: clientLabel },
+        { kind: "table", expanded: false, table: { columns, rows, ...(model ? { model } : {}) }, footer: footer ?? t("shell.row", { count: rows.length }) });
+      void ipc.agentReply(id, { terminal: tab.id, rows: rows.length, columns: columns.length }).catch(() => undefined);
+      return;
+    }
+    const { command, agent } = queuedRun;
     const until = async (done: () => boolean) => { while (mounted.current && !done()) await new Promise((resolve) => setTimeout(resolve, 50)); };
     const idle = () => !tab.busy && !confirmingNow.current;
     const reply = (result?: unknown, error?: string) => { if (agent) void ipc.agentReply(agent.id, result, error).catch(() => undefined); };
@@ -1266,7 +1264,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     const title = [where, source?.text ?? table.model].filter(Boolean).join(" - ");
     // With the environment and session context, the window can repeat the read to add a column, and nothing more.
     // The window can only ask the main window to open these plugins on rows of this model.
-    const actions = recordActions?.filter((action) => action.model === table.model).map(({ plugin, action, label, icon, model }) => ({ plugin, action, label, icon, model }));
+    const actions = recordActions?.filter((action) => action.model === table.model && covers(action, tab.envId)).map(({ plugin, action, label, icon, model }) => ({ plugin, action, label, icon, model }));
     void ipc.openTableWindow({ table, footer, fields: table.model ? tableFields(table.model) : undefined, title, envId: tab.envId, context: tab.session.context, actions }, title).catch(() => undefined);
   } };
   const aliasNames = useMemo(() => Object.keys(aliases), [aliases]);
@@ -1293,6 +1291,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
         order,
         limit,
         schedule: null,
+        environment_id: latest.current.tabEnv?.id,
       });
     } : undefined,
     fields: (model) => latest.current.tableFields(model),
@@ -1300,7 +1299,7 @@ const ShellSession = memo(function ShellSession({ tab, envs, active, onChange, o
     insert: (command) => latest.current.insert(command),
     // The window gets the table with what describes it (field labels and types); it shares nothing else with the session.
     popOut: (table, footer) => latest.current.popOut(table, footer), aliases: aliasNames,
-    recordActions: recordActions?.map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
+    recordActions: recordActions?.filter((action) => covers(action, tab.envId)).map((action) => ({ ...action, run: (ids: number[]) => action.run({ environment: latest.current.tabEnv, model: action.model, ids }) })),
     tableViews: tableViewActions,
     recordLinks: recordLinks?.filter((link) => tabEnv && covers(link, tabEnv.id)).map((link) => ({ ...link, run: (id: number) => link.run({ environment: latest.current.tabEnv, model: link.model, id }) })),
     // eslint-disable-next-line react-hooks/exhaustive-deps

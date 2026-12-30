@@ -1049,6 +1049,14 @@ async fn persistent_browser_profile_reach_and_lifecycle_cleanup() {
             .unwrap()
     );
 
+    // WebKit keeps the cleared session by directory until Odx quits: the next profile gets another one.
+    let next = core.credential_profile_dir(&updated.id, "sign-in").unwrap();
+    assert_ne!(next, dir);
+    assert_eq!(
+        core.credential_profile_dir(&updated.id, "sign-in").unwrap(),
+        next
+    );
+
     // Deleting the plugin cleans up its profile directory.
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("cookies"), "session").unwrap();

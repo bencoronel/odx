@@ -159,6 +159,27 @@ describe("ViewsPage (Dashboards)", () => {
     expect(draft.widgets.some((w) => w.spec.kind === "table")).toBe(true);
   });
 
+  it("keeps a Terminal view on the environment it was read from", async () => {
+    render(<ViewsPage envs={envs} initialDraft={{ name: "Partners", description: "", model: "res.partner", domain: [], fields: ["id"], limit: 50, environment_id: "env-1" }} />);
+    await waitFor(() => expect(mocks.saveDashboard).toHaveBeenCalledOnce());
+    expect(mocks.saveDashboard.mock.calls[0][0].widgets[0].environment_ids).toEqual(["env-1"]);
+  });
+
+  it("asks before Escape closes dashboard settings with changes", async () => {
+    render(<ViewsPage envs={envs} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "New dashboard" }))[0]);
+    const settings = await screen.findByRole("dialog");
+    fireEvent.change(within(settings).getAllByRole("textbox")[0], { target: { value: "Sales" } });
+    fireEvent.keyDown(settings, { key: "Escape" });
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // Unchanged: closes at once.
+    fireEvent.click(screen.getAllByRole("button", { name: "New dashboard" })[0]);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
   it("opens the only dashboard on the first load", async () => {
     mocks.dashboards.mockResolvedValue([sampleDashboard]);
     mocks.runDashboardWidget.mockResolvedValue({ widget_id: "kpi-1", environments: [], duration_ms: 1, at: "", data: { kind: "kpi", values: [] } });

@@ -2,9 +2,11 @@
 use crate::ErrorCode;
 use crate::policed::CallSpec;
 use crate::{
+    audit::{AuditDetails, AuditOutcome},
     clients::{Capability, ClientIdentity},
     execution::{Core, Upstream},
     output::{Format, Outcome, ToolError, ToolOutput, not_found, page_of},
+    policy,
     tools::{
         args::{Args, common, domain, is_identifier, kw, model, paged, record_id},
         files::OutputKind,
@@ -524,6 +526,22 @@ impl Core {
         let offset = args.int("offset", 0, 0, i64::MAX)? as usize;
         let to_file = args.bool("to_file")?;
         let target = self.target(client, &env_name, Capability::OdooRead).await?;
+        // The messages are mail.message rows: the rules of the record's own model are checked here.
+        let (rules, now) = self.policy_snapshot(&target.env.id).await?;
+        if let Some(rule) =
+            policy::first_read_model_block(&rules, &target.env.id, &model, "read", now)
+        {
+            let traces = vec![policy::trace_rule(rule)];
+            self.log_as(
+                Some(&client.client_id),
+                &target.env.id,
+                &format!("history:{model}"),
+                AuditOutcome::Denied,
+                AuditDetails::denied(traces.clone()),
+            )
+            .await?;
+            return Err(ToolError::blocked("operation blocked", traces));
+        }
         let mut up = Upstream::start();
         let mut warnings: Warnings = Vec::new();
         let messages = self
@@ -566,7 +584,7 @@ impl Core {
             ));
         }
         let message_ids: Vec<i64> = messages.iter().filter_map(|m| m["id"].as_i64()).collect();
-        let changes = if message_ids.is_empty() {
+        let mut changes = if message_ids.is_empty() {
             Some(HashMap::new())
         } else {
             self.tracking(
@@ -579,6 +597,32 @@ impl Core {
             )
             .await?
         };
+        if policy::has_field_block(&rules, &target.env.id, &model, "read", now) {
+            let mut hidden = 0;
+            for list in changes.iter_mut().flat_map(HashMap::values_mut) {
+                let all = list.len();
+                // A change whose field is unknown may be a protected one.
+                list.retain(|change| {
+                    change["field"].as_str().is_some_and(|field| {
+                        !policy::field_is_blocked(
+                            &rules,
+                            &target.env.id,
+                            &model,
+                            "read",
+                            field,
+                            now,
+                        )
+                    })
+                });
+                hidden += all - list.len();
+            }
+            if hidden > 0 {
+                warnings.push((
+                    "changes_protected",
+                    format!("{hidden} changes of protected fields are hidden by a rule"),
+                ));
+            }
+        }
         let rows: Vec<Value> = messages
             .iter()
             .map(|m| {

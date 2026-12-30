@@ -432,7 +432,17 @@ impl Core {
             return Ok((json!({"status":"rejected"}), up));
         }
         let session = self.inner.lock().await.session;
-        let env = self.resolve_protocol(env, session).await?;
+        let env = match self.resolve_protocol(env.clone(), session).await {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let mut audit = audit;
+                audit.finish_odx_error(&env, &error);
+                let _ = self
+                    .log_outcome_as(audit, client, &env.id, &operation, AuditOutcome::NotSent)
+                    .await;
+                return Err(error);
+            }
+        };
         let (args, kwargs) = (call.args.clone(), call.kwargs.clone());
         let audited = AuditedCall {
             actor: client,

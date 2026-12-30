@@ -157,6 +157,8 @@ export type ShellCall = Omit<ShellCallBinding, "confirmed"> & { confirmed?: bool
 type RuleDraftDefaults = "action" | "scope" | "name" | "operations" | "field_selectors";
 export type RuleDraft = Omit<RuleDraftBinding, RuleDraftDefaults> & Partial<Pick<RuleDraftBinding, RuleDraftDefaults>>;
 export type SavedViewDraft = SavedViewDraftBinding;
+/** A Terminal result to keep as a dashboard, on the environment it was read from. */
+export type TerminalViewDraft = SavedViewDraft & { environment_id?: string };
 /** `bounds` is keyed by every setting. */
 export type SettingsView = Omit<SettingsViewBinding, "bounds"> & { bounds: Record<keyof Settings, Bound> };
 

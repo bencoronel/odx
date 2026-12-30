@@ -498,7 +498,11 @@ async fn jsonrpc(
     } else {
         Value::Null
     };
-    let response = json!({"jsonrpc":"2.0","id":body["id"],"result":result});
+    let mut response = json!({"jsonrpc":"2.0","id":body["id"],"result":result});
+    // As Odoo: a method that returns None gets a reply without `result`.
+    if response["result"].is_null() {
+        response.as_object_mut().unwrap().remove("result");
+    }
     counts.response_bytes.fetch_add(
         serde_json::to_vec(&response).map_or(0, |bytes| bytes.len()),
         Ordering::SeqCst,

@@ -47,6 +47,10 @@ pub struct ViewRunSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub error: Option<String>,
+    /// The last successful count, kept through failed runs so "changed" still compares with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
+    pub previous_count: Option<u64>,
     #[cfg_attr(test, ts(as = "u32"))]
     pub duration_ms: u64,
 }
@@ -378,6 +382,16 @@ impl Core {
 
     /// Execute a saved view in read-only mode against one environment.
     pub async fn run_view(&self, view_id: &str, environment_id: &str) -> Result<ViewRunResult> {
+        self.run_view_as(view_id, environment_id, None).await
+    }
+
+    /// `run_view` for an MCP client: its reads are audited as its own and never come from the desktop's cache.
+    pub(crate) async fn run_view_as(
+        &self,
+        view_id: &str,
+        environment_id: &str,
+        client: Option<&crate::clients::ClientIdentity>,
+    ) -> Result<ViewRunResult> {
         let (view, env_name) = {
             let s = self.inner.lock().await;
             let data = s.vault()?.data();
@@ -405,7 +419,7 @@ impl Core {
                 },
                 today,
                 now,
-                None,
+                client,
             )
             .await
             .map_err(OdxError::Invalid)?;
@@ -475,8 +489,11 @@ impl Core {
                 let prev = sched
                     .last_runs
                     .iter()
-                    .find(|r| r.environment_id == env_id && r.error.is_none())
-                    .map(|r| r.count);
+                    .find(|r| r.environment_id == env_id)
+                    .and_then(|r| match r.error {
+                        None => Some(r.count),
+                        Some(_) => r.previous_count,
+                    });
                 let env = crate::dashboards::WidgetEnvironment {
                     id: env_id.clone(),
                     name: env_name.clone(),
@@ -503,6 +520,7 @@ impl Core {
                         count: 0,
                         triggered: true,
                         error: Some(msg),
+                        previous_count: prev,
                         duration_ms: run.duration_ms,
                     });
                 } else {
@@ -542,21 +560,19 @@ impl Core {
                         count,
                         triggered,
                         error: None,
+                        previous_count: None,
                         duration_ms: run.duration_ms,
                     });
                 }
             }
             let mut s = self.inner.lock().await;
-            if let Ok(v) = s.vault_mut() {
-                let _ = v.update_dashboards(|data| {
-                    if let Some(target) = data.dashboards.iter_mut().find(|v| v.id == dash.id)
-                        && let Some(target_sched) = target.schedule.as_mut()
-                    {
-                        target_sched.last_run_at = Some(now);
-                        target_sched.last_runs = summaries.clone();
-                    }
-                    Ok(())
-                });
+            if let Ok(v) = s.vault_mut()
+                && let Err(error) = v.record_monitor_run(&dash.id, now, summaries)
+            {
+                eprintln!(
+                    "odx: the results of monitor {} were not saved: {error}",
+                    dash.id
+                );
             }
         }
         Ok(alerts)

@@ -118,10 +118,11 @@ impl StepWatch {
     /// `url` finished loading; the cookie to look for now, if that is what the step captures.
     fn loaded(&self, url: &tauri::Url) -> Option<String> {
         let mut progress = self.progress.lock().unwrap();
-        if self.is_finish(url) {
+        self.capture(&mut progress, url);
+        // As in navigate: a page loaded before the capture page is not the finish, even if it matches.
+        if (progress.captured.is_some() || progress.cookie_pending) && self.is_finish(url) {
             progress.finish_matched = true;
         }
-        self.capture(&mut progress, url);
         if progress.captured.is_none()
             && progress.cookie_pending
             && let BrowserCapture::Cookie { name } = &self.request.capture
@@ -515,6 +516,15 @@ mod tests {
         assert!(watch.navigate(&captured));
         watch.loaded(&captured);
         assert_eq!(value(&mut rx), None, "waits for finish_url");
+        watch.loaded(&url("https://odoo.example.test/web"));
+        assert_eq!(value(&mut rx).as_deref(), Some("abc"));
+
+        // The first page may match finish_url too; only one after the capture counts.
+        let (watch, mut rx) = step(query(), Some("https://odoo.example.test/web*"), false);
+        watch.loaded(&url("https://odoo.example.test/web/login"));
+        assert!(watch.navigate(&captured));
+        watch.loaded(&captured);
+        assert_eq!(value(&mut rx), None, "still waits for finish_url");
         watch.loaded(&url("https://odoo.example.test/web"));
         assert_eq!(value(&mut rx).as_deref(), Some("abc"));
     }

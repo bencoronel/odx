@@ -145,6 +145,8 @@ pub struct Core {
     pub(crate) fact_cache: crate::extensions::FactCache,
     /// Broadcasts vault session changes (e.g. lock) so active credential browser flows cancel immediately.
     pub(crate) session_watch: tokio::sync::watch::Sender<u64>,
+    /// Added to the name of browser profiles created after one was cleared; see `credential_profile_dir`.
+    pub(crate) profile_suffix: std::sync::Mutex<String>,
 }
 impl Core {
     pub fn new(path: impl AsRef<Path>) -> Result<Arc<Self>> {
@@ -172,6 +174,7 @@ impl Core {
             health_check_cache: Default::default(),
             fact_cache: Default::default(),
             session_watch,
+            profile_suffix: Default::default(),
         }))
     }
     /// Managed `download`/`to_file` directory beside the vault.
@@ -337,6 +340,8 @@ impl Core {
         let ended = s.end(ids, AuditOutcome::Revoked);
         s.audit = None;
         s.vault = None;
+        // Results of detached writes are Odoo data.
+        s.detached.clear();
         s.session = s.session.wrapping_add(1);
         // send_replace: send() drops the value while no flow is subscribed.
         self.session_watch.send_replace(s.session);
@@ -767,306 +772,8 @@ mod client_revocation_tests {
 }
 
 #[cfg(test)]
-mod approval_end_tests {
-    use super::mode_test_support as support;
-    use super::*;
-    use crate::{
-        clients::{Capability, ClientIdentity},
-        config::{EnvironmentDraft, WriteMode},
-    };
-
-    use crate::{ActivityFilter, Protocol, approval::TTL};
-    use std::time::Duration;
-
-    struct Fixture {
-        sim: support::Simulator,
-        core: Arc<Core>,
-        env: String,
-        client: ClientIdentity,
-        _tmp: tempfile::TempDir,
-    }
-    async fn fixture(mode: WriteMode) -> Fixture {
-        let tmp = tempfile::tempdir().unwrap();
-        let sim = support::simulator().await;
-        let core = Core::new(tmp.path().join("vault.sqlite3")).unwrap();
-        core.create("fictional master password").await.unwrap();
-        let env = core
-            .save_environment(EnvironmentDraft {
-                name: "A".into(),
-                url: sim.url.clone(),
-                database: "base-a".into(),
-                login: "fixture-user".into(),
-                protocol: Protocol::LegacyJsonrpc,
-                context: json!({}),
-                secret: "fixture-secret".into(),
-                credential_provider: None,
-            })
-            .await
-            .unwrap()
-            .id;
-        if mode != WriteMode::ReadOnly {
-            core.set_write_mode(&env, mode, None).await.unwrap();
-        }
-        let issued = core
-            .create_client(
-                "fixture-client",
-                crate::ClientScope::All,
-                vec![Capability::OdooRead, Capability::OdooWriteRequest],
-            )
-            .await
-            .unwrap();
-        let client = core.authenticate_client(&issued.token).await.unwrap();
-        Fixture {
-            sim,
-            core,
-            env,
-            client,
-            _tmp: tmp,
-        }
-    }
-    fn spawn_tool(
-        core: &Arc<Core>,
-        client: &ClientIdentity,
-        tool: &'static str,
-        arguments: Value,
-    ) -> tokio::task::JoinHandle<std::result::Result<crate::ToolOutput, crate::ToolError>> {
-        let (core, client) = (core.clone(), client.clone());
-        tokio::spawn(async move { core.run_tool(&client, tool, arguments).await })
-    }
-    fn write() -> Value {
-        json!({"env":"A","model":"res.partner","ids":[1],"values":{"name":"fixture"}})
-    }
-    fn read() -> Value {
-        json!({"env":"A","model":"res.partner"})
-    }
-    async fn pending(core: &Core) -> String {
-        for _ in 0..200 {
-            if let Some(p) = core.approvals().await.unwrap().into_iter().next() {
-                return p.id;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("pending approval did not appear");
-    }
-    async fn outcomes(core: &Core) -> Vec<(Option<String>, String)> {
-        core.activity(None, ActivityFilter::default())
-            .await
-            .unwrap()
-            .events
-            .into_iter()
-            .map(|e| (e.request_id, e.outcome))
-            .collect()
-    }
-    async fn outcome(core: &Core, id: &str) -> String {
-        outcomes(core)
-            .await
-            .into_iter()
-            .find(|(r, _)| r.as_deref() == Some(id))
-            .unwrap()
-            .1
-    }
-    async fn audit_queue(core: &Core, queued: usize) {
-        let audit = core.inner.lock().await.audit.clone().unwrap();
-        audit
-            .queued()
-            .store(queued, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    #[tokio::test]
-    async fn expiry_during_the_send_still_returns_the_real_result() {
-        let f = fixture(WriteMode::Approval).await;
-        TTL.with(|t| t.set(chrono::Duration::seconds(1)));
-        let call = spawn_tool(&f.core, &f.client, "write", write());
-        let id = pending(&f.core).await;
-        f.sim.counts.pause_next_write();
-        let decision = {
-            let (core, id) = (f.core.clone(), id.clone());
-            tokio::spawn(async move { core.decide(&id, true).await })
-        };
-        f.sim.counts.wait_for_write().await;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        f.sim.counts.release_write();
-        assert_eq!(decision.await.unwrap().unwrap(), json!(true));
-        assert_eq!(call.await.unwrap().unwrap().data, json!(true));
-        assert_eq!(f.sim.counts.writes(), 1);
-        assert_eq!(outcome(&f.core, &id).await, "succeeded");
-    }
-
-    #[tokio::test]
-    async fn an_expired_request_is_recorded_as_expired() {
-        let f = fixture(WriteMode::Approval).await;
-        TTL.with(|t| t.set(chrono::Duration::milliseconds(300)));
-        let call = spawn_tool(&f.core, &f.client, "write", write());
-        let id = pending(&f.core).await;
-        assert_eq!(call.await.unwrap().unwrap_err().code, "approval_expired");
-        assert_eq!(outcome(&f.core, &id).await, "expired");
-        assert!(f.core.inner.lock().await.pending.is_empty());
-    }
-
-    #[tokio::test]
-    async fn an_external_cancellation_wakes_the_waiting_client() {
-        let f = fixture(WriteMode::Approval).await;
-        let call = spawn_tool(&f.core, &f.client, "write", write());
-        let id = pending(&f.core).await;
-        f.core.cancel_approval(&id).await.unwrap();
-        let ended = tokio::time::timeout(Duration::from_secs(2), call).await;
-        assert_eq!(ended.unwrap().unwrap().unwrap_err().code, "cancelled");
-        assert_eq!(outcome(&f.core, &id).await, "cancelled");
-    }
-
-    #[tokio::test]
-    async fn a_full_audit_queue_is_a_capacity_error_not_an_audit_failure() {
-        let f = fixture(WriteMode::ReadOnly).await;
-        audit_queue(&f.core, 128).await;
-        let error = f
-            .core
-            .run_tool(&f.client, "search_read", read())
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "capacity_exceeded");
-        audit_queue(&f.core, 0).await;
-        assert!(
-            f.core
-                .run_tool(&f.client, "search_read", read())
-                .await
-                .is_ok()
-        );
-    }
-
-    #[tokio::test]
-    async fn closing_events_after_the_send_are_not_capped_by_the_queue() {
-        let f = fixture(WriteMode::Permanent).await;
-        f.sim.counts.pause_next_write();
-        let call = spawn_tool(&f.core, &f.client, "write", write());
-        f.sim.counts.wait_for_write().await;
-        audit_queue(&f.core, 128).await;
-        f.sim.counts.release_write();
-        assert_eq!(call.await.unwrap().unwrap().data, json!(true));
-        audit_queue(&f.core, 0).await;
-        assert_eq!(outcomes(&f.core).await[0].1, "succeeded");
-        assert!(
-            f.core
-                .run_tool(&f.client, "search_read", read())
-                .await
-                .is_ok()
-        );
-    }
-
-    #[tokio::test]
-    async fn an_error_between_approval_and_send_closes_the_request() {
-        let f = fixture(WriteMode::Approval).await;
-        let call = spawn_tool(&f.core, &f.client, "write", write());
-        let id = pending(&f.core).await;
-        // Environment capacity: 4 active calls and 16 queued.
-        let mut held = Vec::new();
-        for _ in 0..4 {
-            held.push(f.core.limits.acquire(&f.env).await.unwrap());
-        }
-        let queued: Vec<_> = (0..16)
-            .map(|_| {
-                let (core, env) = (f.core.clone(), f.env.clone());
-                tokio::spawn(async move { core.limits.acquire(&env).await.map(drop) })
-            })
-            .collect();
-        while f.core.limits.queue_depth(&f.env).unwrap().environment < 16 {
-            tokio::task::yield_now().await;
-        }
-        assert!(matches!(
-            f.core.decide(&id, true).await,
-            Err(OdxError::Capacity)
-        ));
-        let ended = tokio::time::timeout(Duration::from_secs(2), call).await;
-        assert!(ended.unwrap().unwrap().is_err());
-        assert!(f.core.inner.lock().await.pending.is_empty());
-        assert_eq!(outcome(&f.core, &id).await, "not_sent");
-        drop(held);
-        for task in queued {
-            let _ = task.await;
-        }
-        assert_eq!(f.sim.counts.writes(), 0);
-    }
-
-    #[tokio::test]
-    async fn an_agent_read_whose_environment_changed_while_queued_is_closed_not_sent() {
-        let f = fixture(WriteMode::ReadOnly).await;
-        let mut held = Vec::new();
-        for _ in 0..4 {
-            held.push(f.core.limits.acquire(&f.env).await.unwrap());
-        }
-        let task = spawn_tool(&f.core, &f.client, "search_read", read());
-        while f.core.limits.queue_depth(&f.env).unwrap().environment < 1 {
-            tokio::task::yield_now().await;
-        }
-        f.core
-            .set_context(
-                Some(&f.env),
-                vec![crate::context::ContextEntry {
-                    name: "lang".into(),
-                    value: json!("es_ES"),
-                    enabled: true,
-                }],
-            )
-            .await
-            .unwrap();
-        drop(held);
-        assert!(task.await.unwrap().is_err());
-        let outcomes = outcomes(&f.core).await;
-        assert!(
-            outcomes
-                .iter()
-                .all(|(_, outcome)| outcome != "attempted" && outcome != "succeeded"),
-            "{outcomes:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_shell_command_whose_environment_changed_while_queued_leaves_no_attempt() {
-        let f = fixture(WriteMode::ReadOnly).await;
-        let mut held = Vec::new();
-        for _ in 0..4 {
-            held.push(f.core.limits.acquire(&f.env).await.unwrap());
-        }
-        let shell = {
-            let (core, env) = (f.core.clone(), f.env.clone());
-            tokio::spawn(async move {
-                core.shell_call(crate::ShellCall {
-                    environment_id: env,
-                    model: "res.partner".into(),
-                    method: "search_read".into(),
-                    args: vec![],
-                    kwargs: Default::default(),
-                    context: Default::default(),
-                    confirmed: false,
-                    client_id: None,
-                    client_revision: None,
-                })
-                .await
-            })
-        };
-        while f.core.limits.queue_depth(&f.env).unwrap().environment < 1 {
-            tokio::task::yield_now().await;
-        }
-        f.core
-            .set_context(
-                Some(&f.env),
-                vec![crate::context::ContextEntry {
-                    name: "lang".into(),
-                    value: json!("es_ES"),
-                    enabled: true,
-                }],
-            )
-            .await
-            .unwrap();
-        drop(held);
-        assert!(shell.await.unwrap().is_err());
-        assert!(
-            outcomes(&f.core)
-                .await
-                .iter()
-                .all(|(_, outcome)| outcome != "attempted")
-        );
-    }
-}
+#[path = "execution/tests/approval_end.rs"]
+mod approval_end_tests;
 
 #[cfg(test)]
 mod reset_tests {

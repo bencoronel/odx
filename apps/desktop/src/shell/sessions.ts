@@ -68,7 +68,8 @@ export const fresh = (): Session => ({
  * or an MCP agent (never saved). `unseen`: an agent ran something here, or a command finished, while another tab was in front. `pinned` tabs come first
  * and are left alone by Close others, Close to the left and Close to the right. */
 export type AgentRun = Extract<AgentRequest, { kind: "run" }>;
-export type QueuedRun = { command: string; agent?: AgentRun };
+/** A command, or a table an agent prints. */
+export type QueuedRun = { command: string; agent?: AgentRun } | { table: Extract<AgentRequest, { kind: "table" }> };
 export type ShellTab = { id: string; name: string; defaultName: boolean; envId: string; envName: string; session: Session; busy: boolean; reconnect?: boolean; runs?: QueuedRun[]; unseen?: "agent" | "done"; pinned?: boolean };
 
 /** Saved in the vault (encrypted) so tabs and output survive restarts. Pending confirmations are never saved.

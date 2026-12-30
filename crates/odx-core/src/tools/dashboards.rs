@@ -45,7 +45,7 @@ fn foreign(client: &ClientIdentity, w: &DashboardWidget) -> bool {
 }
 
 /// A dashboard is listed unless everything it reads (or monitors) is on ungranted environments.
-fn visible(client: &ClientIdentity, d: &Dashboard) -> bool {
+pub(super) fn visible(client: &ClientIdentity, d: &Dashboard) -> bool {
     let mut envs = d
         .widgets
         .iter()

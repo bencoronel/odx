@@ -360,7 +360,7 @@ impl Core {
             Ok(Err(_)) => {
                 return Err(ToolError::new(
                     ErrorCode::Unavailable,
-                    "the Odx window closed before answering",
+                    "the Odx window closed before answering; the command may have run. Check terminal_read or the records before running it again",
                     Outcome::Uncertain,
                 ));
             }
@@ -566,6 +566,20 @@ impl Core {
         }
     }
 
+    /// Saved views of the dashboards this client may see.
+    async fn client_views(
+        &self,
+        client: &ClientIdentity,
+    ) -> Result<Vec<crate::views::SavedView>, ToolError> {
+        Ok(self
+            .dashboards()
+            .await?
+            .iter()
+            .filter(|dashboard| super::dashboards::visible(client, dashboard))
+            .filter_map(crate::dashboards::Dashboard::as_saved_view)
+            .collect())
+    }
+
     pub(crate) async fn tool_views(
         &self,
         client: &ClientIdentity,
@@ -573,7 +587,7 @@ impl Core {
     ) -> Result<ToolOutput, ToolError> {
         let mut args = Args::for_tool("views", arguments)?;
         let (format, trunc) = common(&mut args)?;
-        let views = self.views().await.map_err(ToolError::from)?;
+        let views = self.client_views(client).await?;
         let data: Vec<Value> = views
             .into_iter()
             .map(|v| {
@@ -624,7 +638,7 @@ impl Core {
         let target = self
             .configured_target(client, &env_name, Capability::OdooRead)
             .await?;
-        let views = self.views().await.map_err(ToolError::from)?;
+        let views = self.client_views(client).await?;
         let found = views
             .iter()
             .find(|v| v.id == view_ref || v.name.eq_ignore_ascii_case(&view_ref))
@@ -634,7 +648,7 @@ impl Core {
                 ))
             })?;
         let result = self
-            .run_view(&found.id, &target.env.id)
+            .run_view_as(&found.id, &target.env.id, Some(client))
             .await
             .map_err(ToolError::from)?;
         let mut meta = Map::new();

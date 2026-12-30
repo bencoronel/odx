@@ -354,6 +354,32 @@ impl Core {
             .join("credential-profiles")
     }
 
+    /// Existing profile directories of one flow: `<flow>` or `<flow>.<suffix>`.
+    fn credential_profiles_of(&self, plugin_id: &str, flow_id: &str) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(self.credential_profiles_dir().join(plugin_id))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry.file_name().to_str().is_some_and(|name| {
+                    // Flow ids have no dots.
+                    name.split('.').next() == Some(flow_id)
+                })
+            })
+            .map(|entry| entry.path())
+            .collect()
+    }
+
+    /// WebKit keeps a profile's session in memory until Odx quits, by directory: once one was cleared,
+    /// new profiles get another name so they never meet an old session.
+    fn retire_credential_profile_names(&self) {
+        *self
+            .profile_suffix
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            format!(".{}", uuid::Uuid::new_v4().simple());
+    }
+
     /// Safe path for one plugin's persistent browser profile directory (validated against traversal).
     pub fn credential_profile_dir(
         &self,
@@ -365,7 +391,21 @@ impl Core {
         if !valid_id(plugin_id) || !valid_id(flow_id) {
             return Err(invalid("invalid plugin or flow id for browser profile"));
         }
-        Ok(self.credential_profiles_dir().join(plugin_id).join(flow_id))
+        if let Some(existing) = self
+            .credential_profiles_of(plugin_id, flow_id)
+            .into_iter()
+            .next()
+        {
+            return Ok(existing);
+        }
+        let suffix = self
+            .profile_suffix
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(self
+            .credential_profiles_dir()
+            .join(plugin_id)
+            .join(format!("{flow_id}{suffix}")))
     }
 
     /// Delete the stored browser profile for a plugin (one flow, or every flow of that plugin).
@@ -375,21 +415,27 @@ impl Core {
         if !valid_id(plugin_id) {
             return Err(invalid("invalid plugin id"));
         }
-        let target = match flow_id {
-            Some(flow) => self.credential_profile_dir(plugin_id, flow)?,
-            None => self.credential_profiles_dir().join(plugin_id),
+        let targets = match flow_id.map(str::trim) {
+            Some(flow) if !valid_id(flow) => {
+                return Err(invalid("invalid plugin or flow id for browser profile"));
+            }
+            Some(flow) => self.credential_profiles_of(plugin_id, flow),
+            None => vec![self.credential_profiles_dir().join(plugin_id)],
         };
-        if !target.exists() {
-            return Ok(false);
+        let mut removed = false;
+        for target in targets.iter().filter(|target| target.exists()) {
+            self.retire_credential_profile_names();
+            std::fs::remove_dir_all(target)?;
+            removed = true;
         }
-        std::fs::remove_dir_all(&target)?;
-        Ok(true)
+        Ok(removed)
     }
 
     /// Delete every persistent browser profile directory (used on vault reset).
     pub(crate) fn clear_all_credential_profiles(&self) {
         let dir = self.credential_profiles_dir();
         if dir.exists() {
+            self.retire_credential_profile_names();
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

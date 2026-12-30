@@ -149,7 +149,9 @@ type Period = "hour" | "today" | "week";
 const PERIODS: Record<Period, "activity.lastHour" | "activity.today" | "activity.lastWeek"> = { hour: "activity.lastHour", today: "activity.today", week: "activity.lastWeek" };
 /** The page's filter. `period` becomes `since` each time a page is asked for, so "last hour" moves with the refresh. */
 type Filter = ActivityFilter & { period?: Period; stage?: Stage };
-function query({ period, stage: _stage, ...filter }: Filter): ActivityFilter {
+function query({ period, stage, ...rest }: Filter, envs: Environment[]): ActivityFilter {
+  // The backend filters by stage too, so "Load more" and the first page look through all of Activity.
+  const filter = stage ? { ...rest, environment_ids: envs.filter((env) => env.stage === stage).map((env) => env.id) } : rest;
   if (!period) return filter;
   const since = new Date();
   if (period === "today") since.setHours(0, 0, 0, 0);
@@ -299,7 +301,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   useEffect(() => {
     if (!tick) return;
     const current = generation.current;
-    ipc.activity(null, query(filter))
+    ipc.activity(null, query(filter, envs))
       .then((page) => {
         if (current !== generation.current || extra.current) return;
         if ((list.current?.scrollTop ?? 0) > 4) setIncoming(page); else show(page);
@@ -316,7 +318,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
     setLoading(true);
     setError("");
     extra.current = false;
-    ipc.activity(null, query(filter))
+    ipc.activity(null, query(filter, envs))
       .then((page) => { if (current === generation.current) show(page); })
       .catch((reason) => { if (current === generation.current) setError(normalizeAppError(reason)); })
       .finally(() => { if (current === generation.current) setLoading(false); });
@@ -327,7 +329,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
     const current = generation.current;
     setLoading(true);
     try {
-      const page = await ipc.activity(next, query(filter));
+      const page = await ipc.activity(next, query(filter, envs));
       if (current !== generation.current) return;
       extra.current = true;
       setEvents((shown) => [...shown, ...page.events]);
@@ -335,19 +337,17 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
     } catch (reason) { if (current === generation.current) setError(normalizeAppError(reason)); } finally { if (current === generation.current) setLoading(false); }
   }
 
-  const keys = events.map(keyOf);
   const envStage = useMemo(() => new Map(envs.map((env) => [env.id, env.stage ?? null])), [envs]);
-  const visibleEvents = useMemo(() => filter.stage ? events.filter((event) => envStage.get(event.environment_id) === filter.stage) : events, [events, filter.stage, envStage]);
   // Long lists are drawn a screenful at a time and fill in behind; a new filter starts from the top again.
-  const [drawn, setDrawn] = useFillIn(visibleEvents.length, 100, 200);
+  const [drawn, setDrawn] = useFillIn(events.length, 100, 200);
   useEffect(() => setDrawn(100), [filter, reload, setDrawn]);
-  const visibleKeys = useMemo(() => visibleEvents.map(keyOf), [visibleEvents]);
+  const visibleKeys = useMemo(() => events.map(keyOf), [events]);
   // Where a new day starts: a header row.
-  const days = useMemo(() => visibleEvents.map((event, i) => i === 0 || !sameDay(new Date(event.at), new Date(visibleEvents[i - 1].at))), [visibleEvents]);
-  const shownKeys = new Set(keys);
+  const days = useMemo(() => events.map((event, i) => i === 0 || !sameDay(new Date(event.at), new Date(events[i - 1].at))), [events]);
+  const shownKeys = new Set(visibleKeys);
   const fresh = incoming ? incoming.events.filter((event, i) => !shownKeys.has(keyOf(event, i))).length : 0;
   const selectedIndex = Math.max(0, visibleKeys.indexOf(selectedKey ?? ""));
-  const selected = visibleEvents[selectedIndex];
+  const selected = events[selectedIndex];
   const filterBy = (change: Filter, name?: string | null) => { if (change.client_id) setClientName(name ?? null); setFilter({ ...filter, ...change }); };
   const clearFilters = () => { setQ(""); setClientName(null); setFilter({}); };
   const envName = envs.find((env) => env.id === filter.environment_id)?.name ?? events.find((event) => event.environment_id === filter.environment_id)?.environment_name;
@@ -365,8 +365,8 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   const select = (index: number) => { const key = visibleKeys[index]; if (key) setSelectedKey(key); };
 
   async function exportActivity(format: ExportFormat) {
-    if (!visibleEvents.length) return;
-    const rows = visibleEvents.map((ev) => ({
+    if (!events.length) return;
+    const rows = events.map((ev) => ({
       at: ev.at,
       stage: envStage.get(ev.environment_id) ?? "",
       environment: ev.environment_name ?? "",
@@ -400,7 +400,7 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
             chips={chips.length ? <>{chips}</> : undefined} filtered={filtered(filter) || !!q} onClear={clearFilters} clearLabel={t("activity.clearFilters")}
             inputProps={{ "aria-keyshortcuts": "Control+F /" }} />
           <Filters envs={envs} clients={clients} filter={filter} change={setFilter} />
-          <MoreMenu label={t("activity.export")} disabled={!visibleEvents.length} items={[
+          <MoreMenu label={t("activity.export")} disabled={!events.length} items={[
             { label: t("shell.saveAs", { format: "CSV" }), icon: "external", run: () => void exportActivity("csv") },
             { label: t("shell.saveAs", { format: "CSV (Excel ;)" }), icon: "external", run: () => void exportActivity("csv-excel") },
             { label: t("shell.saveAs", { format: "JSON" }), icon: "external", run: () => void exportActivity("json") },
@@ -421,8 +421,8 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
           select(to);
           e.currentTarget.querySelector<HTMLElement>(`[data-index="${to}"]`)?.focus();
         }}>
-        {visibleEvents.slice(0, Math.max(drawn, selectedIndex + 2)).map((event, index) => <ActivityRow key={visibleKeys[index]} event={event} index={index} day={days[index]} selected={index === selectedIndex} stage={envStage.get(event.environment_id)} now={now} select={setSelectedKey} />)}
-        {visibleEvents.length === 0 && <li className={listEmpty}>
+        {events.slice(0, Math.max(drawn, selectedIndex + 2)).map((event, index) => <ActivityRow key={visibleKeys[index]} event={event} index={index} day={days[index]} selected={index === selectedIndex} stage={envStage.get(event.environment_id)} now={now} select={setSelectedKey} />)}
+        {events.length === 0 && <li className={listEmpty}>
           <span className={listEmptyIcon}><Icon name="search" /></span>
           <strong>{t("activity.noMatches")}</strong>
           <Button size="sm" className="mt-2" onClick={clearFilters}><Icon name="x" />{t("activity.clearFilters")}</Button>

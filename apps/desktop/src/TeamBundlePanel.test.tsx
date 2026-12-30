@@ -24,6 +24,7 @@ vi.mock("./ipc", () => ({
     saveView: vi.fn().mockResolvedValue({}),
     saveRule: vi.fn().mockResolvedValue({}),
     shellExport: vi.fn().mockResolvedValue("/tmp/odx-team-bundle.json"),
+    themes: vi.fn().mockResolvedValue([]),
     plugins: vi.fn().mockResolvedValue([]),
     savePlugin: vi.fn(),
   },
@@ -346,4 +347,43 @@ it("saves a plugin with other rules behind the same page as a copy, and skips on
   fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
   await waitFor(() => expect(ipc.savePlugin).toHaveBeenCalledOnce());
   expect(vi.mocked(ipc.savePlugin).mock.calls[0][0]).toMatchObject({ name: "Helper (2)", rule_packs: [{ rules: [{ action: "approve" }] }] });
+});
+
+it("says which part of an imported environment was not saved", async () => {
+  vi.mocked(ipc.setTags).mockRejectedValueOnce({ code: "app.persistence" });
+  const bundleJson = JSON.stringify({ version: 1, exported_at: "2026-12-03T10:00:00Z", views: [], global_rules: [], snippets: [], tag_colors: {},
+    environments: [{ name: "Beta Test", url: "https://beta.example.com", database: "beta_db", protocol: "auto", tags: ["qa"] }] });
+  render(<TeamBundlePanel />);
+  const file = new File([bundleJson], "team.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: () => Promise.resolve(bundleJson) });
+  fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
+  await screen.findByText("Beta Test");
+  fireEvent.change(screen.getByLabelText("Beta Test — Email or username"), { target: { value: "someone@example.test" } });
+  fireEvent.change(screen.getByLabelText("Beta Test — API key or password"), { target: { value: "fictional-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Beta Test was only partly saved: ./);
+});
+
+it("imports the rest of a bundle when one item is refused, and names it", async () => {
+  vi.mocked(ipc.saveRule).mockResolvedValue({} as never);
+  vi.mocked(ipc.saveDashboard).mockRejectedValueOnce({ code: "validation.dashboard.widget_invalid", params: {} });
+  const { container } = render(<TeamBundlePanel />);
+  const text = JSON.stringify({
+    version: 1, dashboards: [{ name: "Broken", widgets: [] }, { name: "Fine", widgets: [] }],
+    global_rules: [{ action: "block", scope: { kind: "global" }, name: "Never", method: "all", model: "", kind: "method", operations: ["delete"], context: {}, max_records: 0 }],
+  });
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File([text], "b.json")] } });
+  fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Broken was not imported: /);
+  expect(vi.mocked(ipc.saveDashboard).mock.calls.map(([draft]) => draft.name)).toEqual(["Broken", "Fine"]);
+  expect(ipc.saveRule).toHaveBeenCalledTimes(1);
+});
+
+it("does not export a bundle with a part missing", async () => {
+  vi.mocked(ipc.dashboards).mockRejectedValue({ code: "vault.locked", params: {} });
+  render(<TeamBundlePanel />);
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  await screen.findByRole("alert");
+  expect(ipc.shellExport).not.toHaveBeenCalled();
 });

@@ -316,6 +316,43 @@ async fn history_reads_tracking_in_odoo_16_and_17_plus_columns() {
 }
 
 #[tokio::test]
+async fn history_applies_the_rules_of_the_record_model() {
+    let f = fixture().await;
+    let block = |model: &str, kind: &str, selectors: Value| -> odx_core::RuleDraft {
+        serde_json::from_value(json!({
+            "environment_id":"", "scope":{"kind":"global"}, "action":"block", "kind":kind,
+            "model":model, "model_selector":{"kind":"exact","value":model}, "method":"all",
+            "operations":["read"], "field_selectors":selectors, "context":{}, "max_records":0
+        }))
+        .unwrap()
+    };
+    let history = || {
+        f.run(
+            "history",
+            json!({"env":"sim-a","model":"res.partner","id":1,"format":"json"}),
+        )
+    };
+    let amount = json!([{"kind":"exact","value":"amount"}]);
+    f.core
+        .save_rule(block("res.partner", "fields", amount))
+        .await
+        .unwrap();
+    let out = history().await.unwrap();
+    assert_eq!(
+        out.data[0]["changes"],
+        json!([{"field":"state","label":"Status","old":"Draft","new":"Done"}])
+    );
+    assert_eq!(warnings(&out), ["changes_protected"]);
+    f.core
+        .save_rule(block("res.partner", "method", json!([])))
+        .await
+        .unwrap();
+    let error = history().await.unwrap_err();
+    assert_eq!(error.code.as_str(), "forbidden");
+    assert_eq!(error.outcome, Outcome::NotSent);
+}
+
+#[tokio::test]
 async fn history_without_tracking_access_warns_instead_of_failing() {
     // tracking_value_ids and mail.tracking.value require base.group_system in 16–19.
     let f = fixture().await;

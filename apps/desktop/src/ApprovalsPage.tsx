@@ -39,7 +39,6 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
   const now = useNow(pending.length > 0);
   const [selectedId, setSelectedId] = useState<string | null>(focusId ?? null);
-  useEffect(() => { if (focusId) setSelectedId(focusId); }, [focusId]);
   const [nudge, setNudge] = useState(0);
   const [reason, setReason] = useState("");
   const [rejecting, setRejecting] = useState(false);
@@ -49,13 +48,28 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   const query = filter.trim().toLowerCase();
   const visible = query ? pending.filter((p) => [p.method, p.model, p.environment_name, p.client_label ?? t("approvals.local")]
     .some((text) => text.toLowerCase().includes(query))) : pending;
+  useEffect(() => {
+    if (!focusId) return;
+    setSelectedId(focusId);
+    // A filter left from before must not hide the request asked for.
+    if (!visible.some((p) => p.id === focusId)) setFilter("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId]);
   // After a decision, select the request that took its place.
   const lastIndex = useRef(0);
   const found = visible.findIndex((p) => p.id === selectedId);
   if (found >= 0) lastIndex.current = found;
   const selected: Pending | undefined = found >= 0 ? visible[found] : visible[Math.min(lastIndex.current, visible.length - 1)];
   // The row taken by position becomes the selection, so a request arriving later cannot slide under the cursor.
-  useEffect(() => { if (found < 0 && selected) setSelectedId(selected.id); }, [found, selected]);
+  // When the request before it expired or was cancelled instead of being decided here, nothing is decided until the user picks a row.
+  const decided = useRef(new Set<string>());
+  deciding.forEach((id) => decided.current.add(id));
+  const [replaced, setReplaced] = useState(false);
+  useEffect(() => {
+    if (found >= 0 || !selected) return;
+    if (selectedId && !decided.current.has(selectedId) && !pending.some((p) => p.id === selectedId)) setReplaced(true);
+    setSelectedId(selected.id);
+  }, [found, selected, selectedId, pending]);
   // Multiple selection: Ctrl toggles, Shift extends a range from the anchor. Below two, the cursor rules.
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
@@ -66,6 +80,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   /** Move the cursor; `mode` keeps ("move"), marks (Space), toggles (Ctrl+click) or extends the selection instead of resetting it. */
   const choose = (id: string, mode: "single" | "move" | "mark" | "toggle" | "range" = "single") => {
     setSelectedId(id);
+    setReplaced(false);
     if (mode === "range") {
       const to = visible.findIndex((p) => p.id === id);
       // The anchor may be gone (decided or filtered out); the range then starts at the target.
@@ -155,7 +170,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
       }
       else if ((key === "a" || key === "r") && !deciding.has(selected.id)) {
         event.preventDefault();
-        if (key === "r" && event.shiftKey) setRejecting(true);
+        if (replaced) setNudge((n) => n + 1);
+        else if (key === "r" && event.shiftKey) setRejecting(true);
         else if (key === "r") decide(selected, false);
         else if (Date.parse(selected.expires_at) > Date.now()) decide(selected, true);
         else setNudge((n) => n + 1);
@@ -163,7 +179,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pageVisible, visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi]);
+  }, [pageVisible, visible, selected, deciding, decide, decideMany, openInShell, picked, batch, multi, replaced]);
   useEffect(() => {
     list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   }, [selected?.id]);
@@ -272,9 +288,9 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           <StageBadge stage={env?.stage} />
           <strong className="mono truncate">{item.model}</strong>
           <span className="flex items-center gap-2 ml-auto">
-            <Button variant="dangerGhost" size="sm" disabled={busy} onClick={() => setRejecting(true)} aria-keyshortcuts="Shift+R" data-tip="⇧R"><Icon name="message" />{t("approvals.rejectWithReason")}</Button>
-            <Button variant="dangerGhost" size="sm" disabled={busy} onClick={() => decide(item, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.reject")}</Button>
-            <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired} onClick={() => decide(item, true)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t("approvals.approve")}</Button>
+            <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => setRejecting(true)} aria-keyshortcuts="Shift+R" data-tip="⇧R"><Icon name="message" />{t("approvals.rejectWithReason")}</Button>
+            <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => decide(item, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.reject")}</Button>
+            <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired || replaced} onClick={() => decide(item, true)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t("approvals.approve")}</Button>
           </span>
         </header>
         {rejecting && <div className="flex items-center gap-2 w-full">
@@ -289,6 +305,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           <Button variant="danger" size="sm" disabled={busy} onClick={() => decide(item, false, reason)}>{t("approvals.reject")}</Button>
           <Button variant="ghost" size="sm" onClick={() => { setRejecting(false); setReason(""); }}>{t("common.cancel")}</Button>
         </div>}
+        {replaced && <Banner key={`replaced-${nudge}`} tone="warn" compact className={nudge ? "animate-[nudge_.3s_ease-in-out]" : undefined} role="status"><Icon name="alert" /><span className="grow">{t("approvals.replacedHint")}</span>
+          <Button size="sm" onClick={() => setReplaced(false)}>{t("approvals.replacedContinue")}</Button></Banner>}
         {expired && <Banner key={nudge} tone="warn" compact className={nudge ? "animate-[nudge_.3s_ease-in-out]" : undefined} role="status"><Icon name="clock" />{t("approvals.expiredHint")}</Banner>}
         {item.method === "unlink" && ids && <div className={banner({ tone: "danger" })} role="note"><Icon name="alert" /><div className="grid gap-1.5 min-w-0"><strong>{t("approvals.unlinkWarning", { count: ids.length })}</strong><RecordNames ids={ids} records={current} limit={20} /></div></div>}
         <div className={cx(panel, busy && "opacity-60")}>

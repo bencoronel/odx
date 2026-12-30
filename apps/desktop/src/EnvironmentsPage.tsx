@@ -26,6 +26,7 @@ import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { formatDateTime } from "./i18n/format";
 import { loadTagColors, tagChipStyle, tagDotProps, tagTone, useTagColors } from "./tagColors";
 import { useWindowState, usePreventUnload } from "./windowState";
+import { useDiscardConfirm, useUnsaved } from "./unsaved";
 import TagEditor, { sameTag, uniqueTags } from "./TagEditor";
 import EnvironmentFilters, { matchesFacts } from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
@@ -111,7 +112,13 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   // Closing the create form would drop its draft, so a request arriving meanwhile only selects behind it and says so.
   const [focusHint, setFocusHint] = useState<string | null>(null);
   useEffect(() => setFocusHint(null), [creating]);
-  useEffect(() => { if (focusId) { setSelectedId(focusId); setFocusHint(focusId); } }, [focusId, setSelectedId]);
+  const { leave, dialog: discardDialog } = useDiscardConfirm();
+  useEffect(() => {
+    if (!focusId) return;
+    const show = () => { setSelectedId(focusId); setFocusHint(focusId); };
+    if (creating) show(); else leave(show);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, setSelectedId]);
   const [filter, setFilter] = useWindowState("environments.filter", "");
   const [tagFilter, setTagFilter] = useWindowState<string[]>("environments.tags", []);
   const [modeFilter, setModeFilter] = useWindowState<WriteMode[]>("environments.modes", []);
@@ -171,7 +178,8 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       return next;
     });
   };
-  const lastSignal = useRef(openWritesSignal);
+  // From 0, so the request that opened this page for the first time counts; App resets it on lock.
+  const lastSignal = useRef(0);
   useEffect(() => {
     if (openWritesSignal !== lastSignal.current) {
       lastSignal.current = openWritesSignal;
@@ -181,11 +189,14 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       setProblemFilter(false);
       setFactFilter([]);
       setModeFilter(["temporary", "permanent"]);
-      setCreating(false);
-      // With a single one, go straight to it.
-      const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
-      if (open.length === 1) setSelectedId(open[0].id);
+      leave(() => {
+        setCreating(false);
+        // With a single one, go straight to it.
+        const open = envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent");
+        if (open.length === 1) setSelectedId(open[0].id);
+      });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openWritesSignal, setFilter, setTagFilter, setStageFilter, setProblemFilter, setFactFilter, setModeFilter, setCreating, setSelectedId, envs]);
   // Tags differing only in case are one tag, shown with the first spelling.
   const allTags = useMemo(() => uniqueTags(envs.flatMap((env) => env.tags)).sort((a, b) => a.localeCompare(b)), [envs]);
@@ -224,13 +235,17 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   // Filtering never replaces the chosen environment, which would discard its unsaved edits.
   const selected = envs.find((env) => env.id === selectedId) ?? visible[0];
   useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId, setSelectedId]);
-  function select(id: string) { setCreating(false); setSelectedId(id); }
+  function select(id: string, then?: () => void) {
+    const show = () => { setCreating(false); setSelectedId(id); then?.(); };
+    if (!creating && id === selected?.id) show(); else leave(show);
+  }
+  const create = () => leave(() => setCreating(true));
   const search = useRef<HTMLInputElement>(null);
   const [bulkMode, setBulkMode] = useState(false);
   const [bulkIds, setBulkIds] = useState<ReadonlySet<string>>(new Set());
   const activeBulkMode = bulkMode && envs.length > 1 && !creating;
   const exitBulk = useCallback(() => { setBulkMode(false); setBulkIds(new Set()); }, []);
-  const toggleBulkMode = () => { if (activeBulkMode) exitBulk(); else { setCreating(false); setBulkMode(true); } };
+  const toggleBulkMode = () => { if (activeBulkMode) exitBulk(); else leave(() => { setCreating(false); setBulkMode(true); }) };
   const toggleBulkId = (id: string) => setBulkIds((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; });
   const bulkEnvs = useMemo(() => envs.filter((env) => bulkIds.has(env.id)), [envs, bulkIds]);
   const allVisibleSelected = visible.length > 0 && visible.every((env) => bulkIds.has(env.id));
@@ -264,7 +279,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       ...(env.project ? { project: env.project } : {}),
       ...(env.stage ? { stage: env.stage } : {}),
     };
-    setCreating(true);
+    create();
   }
   const [confirmCloseWrites, setConfirmCloseWrites] = useState(false);
   const openWriteEnvs = useMemo(() => envs.filter((e) => e.write_mode === "temporary" || e.write_mode === "permanent"), [envs]);
@@ -284,7 +299,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       values: { name: "", url: "", secret: "", protocol: "auto", ...loadEnvironmentDefaults() },
       tags: [], proxy: "inherit", project, stage: null,
     };
-    setCreating(true);
+    create();
   }
   // Another user on the exact same database: URL, database, protocol, proxy, project and stage carry over.
   async function addUser(env: Environment) {
@@ -296,7 +311,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
       ...(env.project ? { project: env.project } : {}),
       ...(env.stage ? { stage: env.stage } : {}),
     };
-    setCreating(true);
+    create();
   }
   const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} aria-selected={activeBulkMode ? bulkIds.has(env.id) : (!creating && env.id === selected?.id)}
     // One tab stop; arrows move within the list.
@@ -304,7 +319,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     onClick={() => activeBulkMode ? toggleBulkId(env.id) : select(env.id)}
     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activeBulkMode ? toggleBulkId(env.id) : select(env.id); } }}
     // Our own menu instead of the app-wide text menu.
-    onContextMenu={(e) => { if (activeBulkMode) return; e.preventDefault(); e.stopPropagation(); select(env.id); setListMenu({ env, x: e.clientX, y: e.clientY }); }}
+    onContextMenu={(e) => { if (activeBulkMode) return; e.preventDefault(); e.stopPropagation(); const at = { env, x: e.clientX, y: e.clientY }; select(env.id, () => setListMenu(at)); }}
   >
     {activeBulkMode && <input type="checkbox" tabIndex={-1} checked={bulkIds.has(env.id)} aria-label={env.name}
       onClick={(e) => e.stopPropagation()} onChange={() => toggleBulkId(env.id)} />}
@@ -340,7 +355,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
         search.current.select();
       } else if (command && key === "n") {
         event.preventDefault();
-        if (!busy && !creating) setCreating(true);
+        if (!busy && !creating) create();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -357,7 +372,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     <span className={emptyIcon()}><Icon name="server" /></span>
     <h2>{t("environments.emptyTitle")}</h2>
     <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-      <Button variant="primary" disabled={busy} onClick={() => setCreating(true)}><Icon name="plus" />{t("environmentForm.createAction")}</Button>
+      <Button variant="primary" disabled={busy} onClick={create}><Icon name="plus" />{t("environmentForm.createAction")}</Button>
       {onSyncSource && httpSources.map(({ plugin, src }) => (
         <Button key={`${plugin.id}:${src.id}`} disabled={busy} onClick={() => onSyncSource(plugin.id, src.id)}>
           <Icon name="refresh" />{t("environments.sources.syncMenu", { plugin: plugin.name, source: src.label })}
@@ -422,7 +437,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
             })(),
             { label: t("environments.checkAll"), icon: "refresh", disabled: rechecking, run: () => void recheckAll() },
           ]} />
-          <Button variant="primary" size="sm" iconOnly className="flex-none" disabled={busy || creating} onClick={() => setCreating(true)} aria-label={t("environments.newEnvironment")} aria-keyshortcuts="Control+N" data-tip={`${t("environments.newEnvironment")} · Ctrl+N`}><Icon name="plus" /></Button>
+          <Button variant="primary" size="sm" iconOnly className="flex-none" disabled={busy || creating} onClick={create} aria-label={t("environments.newEnvironment")} aria-keyshortcuts="Control+N" data-tip={`${t("environments.newEnvironment")} · Ctrl+N`}><Icon name="plus" /></Button>
           </div>
         </div>
         {activeBulkMode && <div className="flex items-center gap-2 pt-1.5 border-t border-line">
@@ -522,6 +537,7 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           {wide && <div className="pt-4 pr-5"><EnvironmentActivity key={selected.id} env={selected} openActivity={openActivity && (() => openActivity(selected))} /></div>}
         </div></>}
     </section>
+    {discardDialog}
     {closeOpenWrites && <ConfirmDialog
       open={confirmCloseWrites}
       busy={busy}
@@ -902,6 +918,7 @@ function OrganizationPanel({ env, allProjects, refresh, busy, update, renaming =
   const nameChanged = editing && name.trim() !== env.name;
   const orgChanged = editing && ((project.trim() || null) !== (env.project ?? null) || stage !== (env.stage ?? null));
   const changed = nameChanged || orgChanged;
+  useUnsaved(changed);
   const summary = collapsed && !editing;
 
   async function save() {
@@ -984,6 +1001,7 @@ function ConnectionPanel({ env, busy, pendingCount, update, credentialPlugins = 
   const secretRequired = values !== null && !values.credential_provider && (retarget || (providerChanged && !env.has_secret));
   const proxyChanged = proxy !== null && proxyView !== null && proxy !== proxyValue(proxyView);
   const changed = connectionChanged || proxyChanged;
+  useUnsaved(changed);
   const protocolName = (p: string) => protocolLabels[p] ? t(protocolLabels[p] as "environmentForm.protocols.legacy_jsonrpc") : p;
   const protocolText = env.protocol === "auto" && env.detected_protocol && protocolLabels[env.detected_protocol]
     ? `${protocolName(env.protocol)} · ${protocolName(env.detected_protocol)}` : protocolName(env.protocol);

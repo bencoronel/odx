@@ -112,6 +112,8 @@ type ExportSource = {
   views: Awaited<ReturnType<typeof ipc.views>>;
   dashboards: Dashboard[];
   rules: Rule[];
+  /** Global rules left out because they only make sense here. */
+  privateRules: number;
   tagColors: Record<string, string>;
   snippets: { name: string; command: string }[];
   themes: Theme[];
@@ -138,6 +140,10 @@ function ruleSignature(r: Pick<BundleRule, "action" | "name" | "model_selector" 
     r.max_records ?? null,
   ]);
 }
+
+/** A rule that means the same to everyone: a temporary approval would last forever elsewhere, one tied to a context would
+ * lose it, and a plugin's own rules travel with the plugin. */
+const shareable = (r: Rule) => !r.plugin_id && !r.expires_at && (r.action === "block" || Object.keys(r.context as object).length === 0);
 
 function parsePendingRelinks(raw: unknown): PendingRelink[] {
   if (!Array.isArray(raw)) return [];
@@ -516,13 +522,14 @@ export default function TeamBundlePanel({
   async function loadExportSource(): Promise<ExportSource> {
     const [envs, views, dashboards, rules, tagColors, proxyView, themes, plugins] = await Promise.all([
       ipc.environments(),
-      ipc.views().catch(() => []),
-      ipc.dashboards().catch(() => []),
-      ipc.rules().catch(() => []),
-      ipc.tagColors().catch(() => ({})),
-      ipc.proxies ? ipc.proxies().catch(() => ({ proxies: [], default: null })) : Promise.resolve({ proxies: [], default: null }),
-      Promise.resolve().then(() => ipc.themes()).catch(() => []),
-      Promise.resolve().then(() => ipc.plugins()).catch(() => []),
+      // A failure here stops the export: a bundle that silently misses a part looks complete.
+      ipc.views(),
+      ipc.dashboards(),
+      ipc.rules(),
+      ipc.tagColors(),
+      ipc.proxies(),
+      ipc.themes(),
+      ipc.plugins(),
     ]);
     const proxies = Array.isArray(proxyView?.proxies) ? proxyView.proxies : [];
     const proxyNameById = new Map(proxies.map((p) => [p.id, p.name]));
@@ -544,7 +551,8 @@ export default function TeamBundlePanel({
       proxies,
       views,
       dashboards,
-      rules: rules.filter((r) => r.scope?.kind === "global"),
+      rules: rules.filter((r) => r.scope?.kind === "global" && shareable(r)),
+      privateRules: rules.filter((r) => r.scope?.kind === "global" && !r.plugin_id && !shareable(r)).length,
       tagColors,
       snippets: readSnippets().map(({ name, command }) => ({ name, command })),
       themes: Array.isArray(themes) ? themes : [],
@@ -617,13 +625,14 @@ export default function TeamBundlePanel({
         ? buildBundle(source, { envIds: expEnvIds, dashIds: expDashIds, rules: expIncludeRules, snippets: expIncludeSnippets, colors: expIncludeColors, themes: expIncludeThemes, plugins: expIncludePlugins })
         : buildBundle(source);
       const json = JSON.stringify(bundle, null, 2);
+      const left = source.privateRules && (!useSelection || expIncludeRules) ? " " + t("settingsPage.bundle.rulesLeftOut", { count: source.privateRules }) : "";
       if (target === "clipboard") {
         await navigator.clipboard.writeText(json);
-        setNote(t("settingsPage.bundle.copied"));
+        setNote(t("settingsPage.bundle.copied") + left);
       } else {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
         const path = await ipc.shellExport(`odx-team-bundle-${stamp}.json`, json);
-        setNote(t("settingsPage.bundle.exported", { path }));
+        setNote(t("settingsPage.bundle.exported", { path }) + left);
       }
       if (useSelection) setExportSource(null);
     } catch (reason) {
@@ -642,8 +651,8 @@ export default function TeamBundlePanel({
       setExpDashIds(Object.fromEntries(source.dashboards.map((d) => [d.id, true])));
       setExpIncludeRules(source.rules.length > 0);
       setExpIncludeSnippets(source.snippets.length > 0);
-    setExpIncludeThemes(source.themes.length > 0);
-    setExpIncludePlugins(source.plugins.length > 0);
+      setExpIncludeThemes(source.themes.length > 0);
+      setExpIncludePlugins(source.plugins.length > 0);
       setExpIncludeColors(Object.keys(source.tagColors).length > 0);
     } catch (reason) {
       setError(normalizeAppError(reason));
@@ -821,6 +830,14 @@ export default function TeamBundlePanel({
     setError("");
     setNote("");
     setScopeWarnings([]);
+    // One item the core refuses does not keep the rest out.
+    const failed: string[] = [];
+    const add = async <T,>(name: string, save: () => Promise<T>): Promise<T | null> => {
+      try { return await save(); } catch (reason) {
+        failed.push(t("settingsPage.bundle.notImported", { name, detail: formatAppError(normalizeAppError(reason)) }));
+        return null;
+      }
+    };
     try {
       let viewsAdded = 0;
       let snippetsAdded = 0;
@@ -848,11 +865,13 @@ export default function TeamBundlePanel({
           if (!id && pickPlugins) {
             let name = draft.name;
             for (let n = 2; names.has(name.toLowerCase()); n++) name = `${draft.name} (${n})`;
-            const saved = await ipc.savePlugin({ ...draft, name, id: null });
-            id = saved.id;
-            existing.push({ ...draft, ...saved });
-            names.add(name.toLowerCase());
-            pluginsAdded++;
+            const saved = await add(name, () => ipc.savePlugin({ ...draft, name, id: null }));
+            if (saved) {
+              id = saved.id;
+              existing.push({ ...draft, ...saved });
+              names.add(name.toLowerCase());
+              pluginsAdded++;
+            }
           }
           if (id && ref) pluginIds.set(ref, id);
         }
@@ -864,8 +883,7 @@ export default function TeamBundlePanel({
         for (const theme of preview.themes) {
           if (names.has(theme.name.toLowerCase())) continue;
           names.add(theme.name.toLowerCase());
-          await ipc.saveTheme({ ...theme, id: null });
-          themesAdded++;
+          if (await add(theme.name, () => ipc.saveTheme({ ...theme, id: null }))) themesAdded++;
         }
       }
 
@@ -878,7 +896,6 @@ export default function TeamBundlePanel({
           for (const d of bundleDashboards) {
             if (existingNames.has(d.name.toLowerCase())) continue;
             const relinked = relinkBundleDashboard(d, localEnvIdByKey);
-            unresolvedRelinks.push(...relinked.unresolved);
             const draft: DashboardDraft = {
               id: null,
               name: d.name,
@@ -890,7 +907,8 @@ export default function TeamBundlePanel({
               schedule: null,
               monitor_widget_id: null,
             };
-            await ipc.saveDashboard(draft);
+            if (!await add(d.name, () => ipc.saveDashboard(draft))) continue;
+            unresolvedRelinks.push(...relinked.unresolved);
             viewsAdded++;
           }
         } else {
@@ -899,8 +917,7 @@ export default function TeamBundlePanel({
           for (const v of preview.views) {
             if (existingNames.has(v.name.toLowerCase())) continue;
             const draft: SavedViewDraft = { ...v, schedule: null };
-            await ipc.saveView(draft);
-            viewsAdded++;
+            if (await add(v.name, () => ipc.saveView(draft))) viewsAdded++;
           }
         }
       }
@@ -926,8 +943,7 @@ export default function TeamBundlePanel({
           const sig = ruleSignature(r);
           if (existingSigs.has(sig)) continue;
           existingSigs.add(sig);
-          await ipc.saveRule({ ...r, scope: { kind: "global" }, environment_id: "", expires_at: null });
-          rulesAdded++;
+          if (await add(r.name || r.model || r.method, () => ipc.saveRule({ ...r, scope: { kind: "global" }, environment_id: "", expires_at: null }))) rulesAdded++;
         }
       }
       if (pickColors) {
@@ -943,7 +959,7 @@ export default function TeamBundlePanel({
         for (const p of preview.proxies) {
           if (existingNames.has(p.name.toLowerCase())) continue;
           existingNames.add(p.name.toLowerCase());
-          await ipc.saveProxy(null, { name: p.name, url: p.url, username: "", password: "" }).catch(() => {});
+          await ipc.saveProxy(null, { name: p.name, url: p.url, username: "", password: "" }).catch((reason) => failed.push(t("settingsPage.bundle.notImported", { name: p.name, detail: formatAppError(normalizeAppError(reason)) })));
         }
       }
       if (pickEnvs && preview.environments.length) {
@@ -966,6 +982,7 @@ export default function TeamBundlePanel({
         : t("settingsPage.bundle.imported", { views: viewsAdded, snippets: snippetsAdded, rules: rulesAdded });
       const extensions = themesAdded + pluginsAdded > 0 ? " " + t("settingsPage.bundle.importedExtensions", { themes: themesAdded, plugins: pluginsAdded }) : "";
       setNote(imported + extensions);
+      if (failed.length) setError(failed.join("\n"));
       if (themesAdded + pluginsAdded > 0) onExtensionsChanged?.();
     } catch (reason) {
       setError(normalizeAppError(reason));
@@ -1045,6 +1062,9 @@ export default function TeamBundlePanel({
     }
   }
 
+  /** Part of an import that did not get saved; the rest did. */
+  const notSaved = (name: string) => (reason: unknown) => setError((shown) => [shown && formatAppError(shown), t("settingsPage.bundle.notSaved", { name, detail: formatAppError(normalizeAppError(reason)) })].filter(Boolean).join("\n"));
+
   async function saveOnePending(env: BundleEnvironment, notifyRefresh = true): Promise<boolean> {
     const key = envKey(env);
     const login = (creds[key]?.login ?? "").trim();
@@ -1052,6 +1072,7 @@ export default function TeamBundlePanel({
     if (!login || !secret) return false;
     setSavingKeys((cur) => ({ ...cur, [key]: true }));
     setRowErrors((cur) => ({ ...cur, [key]: "" }));
+    if (notifyRefresh) setError("");
     try {
       const proxy = proxyInputFor(rowProxies[key]);
       const created = await ipc.saveEnvironment({
@@ -1063,9 +1084,9 @@ export default function TeamBundlePanel({
         protocol: env.protocol,
         context: {},
       });
-      if (env.tags.length) await ipc.setTags(created.id, env.tags).catch(() => {});
-      if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch(() => {});
-      if (env.project || env.stage) await ipc.setOrganization(created.id, env.project ?? null, env.stage ?? null).catch(() => {});
+      if (env.tags.length) await ipc.setTags(created.id, env.tags).catch(notSaved(env.name));
+      if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch(notSaved(env.name));
+      if (env.project || env.stage) await ipc.setOrganization(created.id, env.project ?? null, env.stage ?? null).catch(notSaved(env.name));
       await relinkDashboardsForEnvironment(created);
       updatePendingEnvs((cur) => cur.filter((e) => envKey(e) !== key));
       setCreds((cur) => { const next = { ...cur }; delete next[key]; return next; });

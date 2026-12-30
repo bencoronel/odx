@@ -349,9 +349,12 @@ impl Core {
             get(v, PLUGIN, id)?.ok_or_else(|| invalid(format!("plugin {id} not found")))?;
         if !plugin.permissions.contains(&PluginPermission::Net)
             && !plugin.permissions.contains(&PluginPermission::Credentials)
+            && !plugin
+                .permissions
+                .contains(&PluginPermission::EnvironmentSources)
         {
             return Err(invalid(
-                "only plugins with the net or credentials permission use secrets",
+                "only plugins with the net, credentials or environment_sources permission use secrets",
             ));
         }
         let mut secrets: BTreeMap<String, String> =
@@ -405,7 +408,7 @@ pub(super) fn crosses_relations(value: &Value) -> bool {
         (Some(field), Some(Value::String(op)))
             if items.len() == 3 && !["&", "|", "!"].contains(&field) =>
         {
-            field.contains('.') || op == "any" || op == "not any"
+            field.contains('.') || crate::policy::is_any_operator(op)
         }
         _ => items.iter().any(crosses_relations),
     }

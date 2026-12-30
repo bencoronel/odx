@@ -134,6 +134,10 @@ pub async fn plugin_open(
         .any(|a| a.id == action && a.model.as_deref() == Some(model.as_str()))
         || ids.is_empty()
         || ids.len() > 10_000
+        || (!plugin.environments.is_empty()
+            && environment_id
+                .as_ref()
+                .is_some_and(|id| !plugin.environments.contains(id)))
     {
         return Err(AppError::new("app.invalid_input"));
     }

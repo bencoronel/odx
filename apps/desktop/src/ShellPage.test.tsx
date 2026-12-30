@@ -1377,3 +1377,29 @@ it("opens a plugin's record link, says when it cannot, and hides it where the pl
     for (const key of ["plugins", "themes", "pluginLinksResolve", "openExternal"]) Reflect.deleteProperty(ipc, key);
   }
 });
+
+it("prints an agent's table in the open session and keeps it when the user goes on", async () => {
+  answer(() => 42);
+  const { rerender } = render(<ShellPage envs={envs} />);
+  await openSession("A");
+  rerender(<ShellPage envs={envs} agentRequests={[{ id: 9, kind: "table", terminal: tabId(0), clientLabel: "Claude", title: "Top partners", columns: ["id", "name"], rows: [[1, "Ada"]] } as AgentRequest]} />);
+  expect(await within(panel()).findByText("Ada")).toBeTruthy();
+  expect(ipc.agentReply).toHaveBeenCalledWith(9, { terminal: tabId(0), rows: 1, columns: 2 });
+  command("count res.partner");
+  expect(await within(panel()).findByText("42")).toBeTruthy();
+  expect(within(panel()).getByText("Ada")).toBeTruthy();
+});
+
+it("offers plugin actions only on the plugin's environments and saves a view with its environment", async () => {
+  answer((call) => call.method === "search_read" ? [{ id: 7, name: "Ada" }] : {});
+  const action = { plugin: "p", action: "a", icon: "code" as const, model: "res.partner", run: vi.fn() };
+  const onSaveAsView = vi.fn();
+  render(<ShellPage envs={envs} onSaveAsView={onSaveAsView} recordActions={[{ ...action, key: "p:a", label: "Here", environments: ["A"] }, { ...action, key: "q:a", label: "Elsewhere", environments: ["B"] }]} />);
+  await openSession("A");
+  command("search res.partner -f id,name");
+  expect(await within(panel()).findByRole("button", { name: "Here" })).toBeTruthy();
+  expect(within(panel()).queryByRole("button", { name: "Elsewhere" })).toBeNull();
+  fireEvent.click(within(panel()).getByRole("button", { name: "More formats" }));
+  fireEvent.click(within(panel()).getByRole("menuitem", { name: "Save as view" }));
+  expect(onSaveAsView).toHaveBeenCalledWith(expect.objectContaining({ model: "res.partner", environment_id: "A" }));
+});

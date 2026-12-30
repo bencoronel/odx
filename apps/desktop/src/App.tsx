@@ -5,7 +5,7 @@ import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type TerminalViewDraft, type ServiceStatus } from "./ipc";
 import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
 import EnvironmentSourceDialog from "./EnvironmentSourceDialog";
 import { resolveCredentialFlow } from "./EnvironmentForm";
@@ -22,6 +22,7 @@ import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
 import { Icon, isIconName } from "./Icon";
 import type { PluginContext, ToolResult } from "./PluginPage";
+import { useDiscardConfirm } from "./unsaved";
 import { PluginRecordActions, covers, setPendingApprovals, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
 import { recordIds } from "./ApprovalDetails";
 import { Banner, Button, Chip, IconButton, Props, appWindow, field, toast, method, methodTone } from "./ui";
@@ -282,7 +283,7 @@ export default function App() {
     return () => { live = false; };
   }, [status, linksSignature, paletteOpen]);
   const [shellTarget, setShellTarget] = useState<{ env: string; command?: string } | null>(null);
-  const [viewDraft, setViewDraft] = useState<SavedViewDraft | null>(null);
+  const [viewDraft, setViewDraft] = useState<TerminalViewDraft | null>(null);
   const [decision, setDecision] = useState<{ approvals: Pending[]; approve: boolean } | null>(null);
   const [batchReason, setBatchReason] = useState("");
   const batchReasonInput = useRef<HTMLInputElement>(null);
@@ -291,6 +292,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [creatingEnvironment, setCreatingEnvironment] = useState(false);
   const environmentDraft = useRef<FormDraft | null>(null);
+  const { leave, dialog: discardDialog } = useDiscardConfirm();
   // The draft (secret included) lives only while the form is open: cancel, save and lock drop it.
   useEffect(() => { if (!creatingEnvironment) environmentDraft.current = null; }, [creatingEnvironment]);
   const [modeDecision, setModeDecision] = useState<{ environment: Environment; mode: "temporary" | "permanent" } | null>(null);
@@ -404,6 +406,7 @@ export default function App() {
       setDecision(null);
       setPaletteOpen(false);
       setCreatingEnvironment(false);
+      setOpenWritesSignal(0);
       setModeDecision(null);
       setDashboardFocus(null);
       // MCP listens while locked and rejects requests until unlock.
@@ -516,12 +519,12 @@ export default function App() {
   const openShellEnv = useStable((env: Environment) => openShellFor(env.name));
   const openActivity = useStable((env: Environment) => { setActivityEnv(env.id); setPage("activity"); });
   const onShellHandled = useCallback(() => setShellTarget(null), []);
-  const onSaveAsView = useCallback((draft: SavedViewDraft) => { setViewDraft(draft); setPage("views"); }, []);
+  const onSaveAsView = useCallback((draft: TerminalViewDraft) => { setViewDraft(draft); setPage("views"); }, []);
   const onDraftConsumed = useCallback(() => setViewDraft(null), []);
   const onDashboardFocusConsumed = useCallback(() => setDashboardFocus(null), []);
   const openDashboard = useCallback((id: string) => { setDashboardFocus(id); setPage("views"); }, []);
   const onHeadersSaved = useStable(async () => { envs.forEach((e) => forgetHealth(e.id)); await refresh(); });
-  const onConfigureEnvironment = useStable((draft: FormDraft) => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); });
+  const onConfigureEnvironment = useStable((draft: FormDraft) => leave(() => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); }));
   const changePassword = useStable(async (current: string, next: string) => { setBusy(true); setError(""); try { await ipc.changePassword(current, next); } finally { setBusy(false); } });
   const saveEnvironment: EnvProps["save"] = useStable((draft, tags, proxy, org) => mutate(async () => {
     const created = await ipc.saveEnvironment(draft);
@@ -561,7 +564,7 @@ export default function App() {
   const renderTabPlugin = useCallback((plugin: Plugin, env: Environment) =>
     <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} onSourceDiff={openSourceDiff} /></PageLoadBoundary>, [envs, openShellFor]);
   const shellActions = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => action.model).map((action): PluginRecordAction => ({
-    key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!,
+    key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!, environments: plugin.environments,
     run: ({ environment, model, ids }) => openPlugin(plugin.id, { action: action.id, model, ids, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }),
   }))), [enabledPlugins, openPlugin]);
   const shellLinks = useMemo(() => enabledPlugins.flatMap((plugin) => (plugin.links ?? []).filter((link) => link.model).map((link): PluginRecordLink => ({
@@ -671,7 +674,7 @@ export default function App() {
     <CommandPalette open={paletteOpen} setOpen={setPaletteOpen} envs={envs} dashboards={dashboardList} onOpenDashboard={openDashboard} plugins={pagePlugins} openPlugin={openPlugin} pluginCommands={paletteCommands} environmentLinks={paletteEnvLinks} setPage={setPage} lock={requestLock}
       showEnvironment={(env) => { setEnvironmentFocus(env.id); setPage("environments"); }}
       openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
-      newEnvironment={() => { setPage("environments"); setCreatingEnvironment(true); }}
+      newEnvironment={() => { setPage("environments"); if (!creatingEnvironment) leave(() => setCreatingEnvironment(true)); }}
       signInAll={(() => {
         const linked = envs.filter((env) => !!resolveCredentialFlow(credentialPlugins, env.credential_provider));
         if (!linked.length) return undefined;
@@ -690,6 +693,7 @@ export default function App() {
         setNotice({ text: t("environments.sources.appliedNotice", { created: report.created, updated: report.updated, removed: report.removed }), activity: false });
       }}
     />
+    {discardDialog}
     <ConfirmDialog open={lockConfirm} busy={busy} tone="warn" title={t("app.lockConfirm.title")} description={t("settingsPage.lockPending", { count: pending.length })}
       confirmLabel={t("app.lockConfirm.confirm")} onOpenChange={(open) => { if (!open) setLockConfirm(false); }} onConfirm={async () => { setLockConfirm(false); lock(); }} />
     <ConfirmDialog

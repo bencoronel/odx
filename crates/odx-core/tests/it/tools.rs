@@ -2118,6 +2118,85 @@ async fn monitor_runs_do_not_move_updated_at() {
 }
 
 #[tokio::test]
+async fn views_of_other_environments_stay_hidden_and_a_run_is_audited_as_the_client() {
+    let f = fixture().await;
+    let widget = |env: &str| {
+        serde_json::from_value(json!({"id": "main", "title": "T", "environment_ids": [env],
+            "spec": {"kind": "table", "model": "res.partner", "fields": ["name"]}}))
+        .unwrap()
+    };
+    for (name, env) in [("Mine", &f.a), ("Theirs", &f._b)] {
+        f.core
+            .save_dashboard(odx_core::DashboardDraft {
+                pages: vec![],
+                params: vec![],
+                id: None,
+                name: name.into(),
+                description: String::new(),
+                tags: vec![],
+                widgets: vec![widget(env)],
+                schedule: None,
+                monitor_widget_id: None,
+                expected_updated_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let issued = f
+        .core
+        .create_client(
+            "only-a",
+            odx_core::ClientScope::Only(vec![f.a.clone()]),
+            vec![odx_core::Capability::OdooRead],
+        )
+        .await
+        .unwrap();
+    let client = f.core.authenticate_client(&issued.token).await.unwrap();
+    let views = f.core.run_tool(&client, "views", json!({})).await.unwrap();
+    let names: Vec<_> = views
+        .data
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].clone())
+        .collect();
+    assert_eq!(names, ["Mine"]);
+    let env = f
+        .core
+        .environments()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.id == f.a)
+        .unwrap()
+        .name;
+    let run = |view: &str| json!({"env": env, "view": view});
+    assert!(
+        f.core
+            .run_tool(&client, "view_run", run("Theirs"))
+            .await
+            .is_err()
+    );
+    f.core
+        .run_tool(&client, "view_run", run("Mine"))
+        .await
+        .unwrap();
+    let events = f
+        .core
+        .activity(None, odx_core::ActivityFilter::default())
+        .await
+        .unwrap()
+        .events;
+    assert!(
+        events
+            .iter()
+            .any(|e| e.operation == "search_read:res.partner"
+                && e.client_id.as_deref() == Some(client.client_id.as_str())),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
 async fn artifact_queries_page_and_stay_within_declared_models() {
     let f = fixture().await;
     let widget = json!({"id": "art", "title": "Live", "environment_ids": [f.a], "spec": {

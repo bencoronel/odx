@@ -45,8 +45,9 @@ environment's write mode, asks you when needed, sends it to Odoo, and records it
 - **Encrypted vault:** opened with your password, which you can change. Locks on demand, when the
   computer sleeps and when the screen locks; locking revokes pending requests. A forgotten password can
   only be solved by resetting the vault.
-- **25 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
-  environments, download attachments, create, update, delete and call methods.
+- **50 MCP tools:** search, read, group, inspect fields, views and access rights, compare two
+  environments, download attachments, create, update, delete and call methods, and build dashboards,
+  saved views, plugins and themes.
 - **Write control:** read-only, approval, temporary or permanent write modes per environment. Deletes,
   including relational deletes inside `write` or `call`, always need your approval.
 - **Approvals:** see what will change before confirming, decide one by one or in batches (keyboard
@@ -74,7 +75,7 @@ Download a package from [Releases](https://github.com/bencoronel/odx/releases).
 Install the AppImage, checking the download first:
 
 ```bash
-version=v0.1.0-alpha.4  # a tag from the Releases page
+version=v0.1.0-alpha.11  # a tag from the Releases page
 base=https://github.com/bencoronel/odx/releases/download/$version
 curl -fL -O "$base/odx-linux-x86_64.AppImage" -O "$base/odx-linux-x86_64.AppImage.sha256"
 sha256sum -c odx-linux-x86_64.AppImage.sha256
@@ -86,7 +87,7 @@ Or install the `.deb` on Debian and Ubuntu (for Fedora and RHEL, use `odx-linux-
 `sudo dnf install`):
 
 ```bash
-version=v0.1.0-alpha.4  # a tag from the Releases page
+version=v0.1.0-alpha.11  # a tag from the Releases page
 base=https://github.com/bencoronel/odx/releases/download/$version
 curl -fL -O "$base/odx-linux-amd64.deb" -O "$base/odx-linux-amd64.deb.sha256"
 sha256sum -c odx-linux-amd64.deb.sha256
@@ -191,6 +192,10 @@ Block rules also reject arguments containing protected field names, including do
 using those fields as filters. Relational paths, aliases, and custom aggregate results are not
 rewritten; operations that cannot be safely analyzed are denied where the field policy is applicable.
 
+A read block on a model also stops `call` with methods Odx does not know as reads, since they may return
+its data. Any read block in the environment stops the known relational readers (`web_search_read`,
+`export_data`…); use `search_read` or `read` instead. `history` follows the rules of the record's model.
+
 Rules do not erase data already present in older Activity entries or external exports. They prevent
 new protected reads and sanitize new row-shaped read responses before audit and return.
 
@@ -234,10 +239,15 @@ See the [plugin reference](docs/plugins.md) for every feature with an example.
 | --- | --- |
 | Environments | `envs`, `whoami` |
 | Read | `search_read`, `read`, `search`, `search_count`, `name_search`, `read_group`, `ref`, `wait` |
-| Inspect | `fields`, `models`, `view`, `access`, `history`, `compare` |
-| Files | `download` (binary fields such as attachments, saved to a local file) |
-| Write | `create`, `write`, `unlink`, `call` |
-| Terminal | `terminals`, `terminal_read`, `terminal_run`, `show` |
+| Inspect | `fields`, `models`, `view`, `access`, `history`, `compare`, `onchange` |
+| Files | `download` (binary fields such as attachments, saved to a local file), `export_csv` |
+| Write | `create`, `write`, `unlink`, `call`, `batch_write`, `approval_status` |
+| Terminal | `terminals`, `terminal_read`, `terminal_run` |
+| Show to the user | `show`, `show_table`, `open_record` |
+| Dashboards | `dashboards`, `dashboard_get`, `dashboard_run`, `dashboard_save`, `dashboard_patch_widget`, `dashboard_delete` |
+| Saved views | `views`, `view_run`, `view_save` |
+| Plugins | `plugins`, `plugin_run`, `plugin_logs`, `plugin_save`, `plugin_restore`, `plugin_delete` |
+| Themes | `themes`, `theme_apply`, `theme_save`, `theme_delete` |
 
 Tools that call Odoo take `env`, an environment name from `envs` (`compare` takes `env_a` and
 `env_b`), and accept an optional Odoo `context`. `search_read`, `read`, `read_group`, `history`,

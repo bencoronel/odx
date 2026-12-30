@@ -207,7 +207,7 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
     }
     if widget
         .col_start
-        .is_some_and(|start| start < 1 || start + widget.col_span > 13)
+        .is_some_and(|start| start < 1 || start.saturating_add(widget.col_span) > 13)
     {
         return Err(invalid_widget(
             "widget col_start must keep the widget within 12 columns",

@@ -192,7 +192,8 @@ pub async fn shell_export(name: String, content: String) -> Result<String, AppEr
     // The desktop also saves artifact snapshots as HTML.
     let (stem, ext) = export_name_with(&name, &["csv", "json", "html", "txt", "md"])
         .ok_or_else(|| AppError::new("app.invalid_input"))?;
-    if content.len() > MAX_EXPORT {
+    // A team bundle carries whole plugins and pictures: only what an agent sends has the small limit.
+    if content.len() > 16 * MAX_EXPORT {
         return Err(AppError::new("app.invalid_input"));
     }
     let home = odx_core::home_dir().ok_or_else(|| AppError::new("system.operation_failed"))?;

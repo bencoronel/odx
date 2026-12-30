@@ -102,7 +102,8 @@ pub(crate) fn decide_with<'r>(
             Some(relations) => matching_block_with_domain(rules, call, effect, now, true)
                 .or_else(|| matching_read_relations(rules, call, relations, now)),
             None => matching_block(rules, call, effect, now),
-        },
+        }
+        .or_else(|| matching_opaque_read(rules, call, now)),
         field: (*effect == Effect::Read || read_method)
             .then(|| first_field_block(rules, call.environment_id, call.model, call.method, now))
             .flatten(),
@@ -953,6 +954,19 @@ fn contains_write_field(value: &Value, selectors: &[Selector]) -> bool {
     }
 }
 
+/// Odoo writes `default_<field>` context values to the records a call creates.
+fn context_defaults_field(call: &EffectiveCall, selectors: &[Selector]) -> bool {
+    call.kwargs
+        .get("context")
+        .and_then(Value::as_object)
+        .is_some_and(|context| {
+            context.keys().any(|key| {
+                key.strip_prefix("default_")
+                    .is_some_and(|field| selected_field(field, selectors))
+            })
+        })
+}
+
 fn query_field_matches(value: &str, selectors: &[Selector]) -> bool {
     let trimmed = value.trim();
     let head = trimmed.split([':', ' ', '\t']).next().unwrap_or("");
@@ -1010,18 +1024,7 @@ fn contains_relational_command(value: &Value) -> bool {
 
 fn uncertain_relation(call: &EffectiveCall<'_>, effect: &Effect) -> bool {
     if matches!(effect, Effect::Read) {
-        let positions: &[(&str, usize)] = match call.method {
-            "search_read" => &[("domain", 0), ("fields", 1), ("order", 4)],
-            "search" => &[("domain", 0), ("order", 3)],
-            "search_count" => &[("domain", 0)],
-            "read_group" => &[("domain", 0), ("fields", 1), ("groupby", 2), ("orderby", 5)],
-            "read" => &[("fields", 1)],
-            "name_search" => &[("domain", 1)],
-            _ => &[],
-        };
-        positions.iter().any(|(name, index)| {
-            parameter(call, *index, name).is_some_and(contains_relational_path)
-        })
+        !domain_paths(call).is_empty() || uncertain_non_domain_read(call)
     } else {
         let payload = match call.method {
             "create" => parameter(call, 0, "vals_list"),
@@ -1044,30 +1047,61 @@ pub(crate) fn has_any_read_block(rules: &[Rule], environment_id: &str, now: Date
     })
 }
 
+/// The domain of a read, by position or name; name_search called it `args` up to Odoo 18.
+fn read_domain<'a>(call: &EffectiveCall<'a>) -> Option<&'a Value> {
+    match call.method {
+        "search_read" | "search" | "search_count" | "read_group" => parameter(call, 0, "domain"),
+        "name_search" => parameter(call, 1, "domain").or_else(|| call.kwargs.get("args")),
+        _ => None,
+    }
+}
+
+/// `any` and `not any` (also `any!`, in any case, as Odoo accepts them) test a nested domain on the related model.
+pub(crate) fn is_any_operator(op: &str) -> bool {
+    op.to_ascii_lowercase().contains("any")
+}
+
+/// Relational paths a read's domain filters on, nested `any` domains included
+/// (`["partner_id", "any", [["vat", ...]]]` is `partner_id.vat`). Values are never paths.
 pub(crate) fn domain_paths(call: &EffectiveCall<'_>) -> Vec<String> {
-    fn collect(value: &Value, paths: &mut Vec<String>) {
-        if let Some(items) = value.as_array() {
-            if let Some(field) = items
-                .first()
-                .and_then(Value::as_str)
-                .filter(|s| items.len() >= 3 && s.contains('.'))
-            {
-                paths.push(field.to_owned());
-            } else {
-                for item in items {
-                    collect(item, paths);
+    fn collect(domain: &[Value], prefix: &str, paths: &mut Vec<String>) {
+        for item in domain {
+            match item {
+                Value::Array(leaf) => {
+                    let (Some(field), Some(op), Some(value)) = (
+                        leaf.first()
+                            .and_then(Value::as_str)
+                            .filter(|field| !matches!(*field, "&" | "|" | "!")),
+                        leaf.get(1).and_then(Value::as_str),
+                        leaf.get(2),
+                    ) else {
+                        collect(leaf, prefix, paths);
+                        continue;
+                    };
+                    let path = format!("{prefix}{field}");
+                    if is_any_operator(op) {
+                        let nested = format!("{path}.");
+                        match value {
+                            Value::Array(domain) => collect(domain, &nested, paths),
+                            // Not a domain Odx can read: an incomplete path never resolves.
+                            _ => paths.push(nested),
+                        }
+                    }
+                    if path.contains('.') {
+                        paths.push(path);
+                    }
                 }
+                // Not a valid domain item; keep a stray path so the call stays uncertain.
+                Value::String(text) if text.contains('.') => paths.push(format!("{prefix}{text}")),
+                _ => {}
             }
         }
     }
-    let index = match call.method {
-        "search_read" | "search" | "search_count" | "read_group" => 0,
-        "name_search" => 1,
-        _ => return Vec::new(),
-    };
     let mut paths = Vec::new();
-    if let Some(domain) = parameter(call, index, "domain") {
-        collect(domain, &mut paths);
+    match read_domain(call) {
+        Some(Value::Array(domain)) => collect(domain, "", &mut paths),
+        Some(Value::String(text)) if text.contains('.') => paths.push(text.clone()),
+        _ => {}
     }
     paths
 }
@@ -1086,7 +1120,9 @@ pub(crate) fn matching_read_relations<'r>(
                 && model_matches(rule, model, true)
                 && (rule.method == "all" || rule.method == call.method)
                 && operation_matches(rule, &Effect::Read)
-                && (rule.kind != RuleKind::Fields || selected_field(field, &rule.field_selectors))
+                && (rule.kind != RuleKind::Fields
+                    || rule.field_selectors.is_empty()
+                    || selected_field(field, &rule.field_selectors))
         })
     })
 }
@@ -1135,14 +1171,7 @@ fn read_inference_matches(
     if call.method == "fields_get" {
         return false;
     }
-    let domain = match call.method {
-        "search_read" | "search" | "search_count" | "read_group" => {
-            named_or_positional(call, 0, "domain")
-        }
-        "name_search" => named_or_positional(call, 1, "domain"),
-        _ => None,
-    };
-    if domain.is_some_and(|value| domain_contains_field(value, selectors)) {
+    if read_domain(call).is_some_and(|value| domain_contains_field(value, selectors)) {
         return true;
     }
     match call.method {
@@ -1241,6 +1270,7 @@ pub(crate) fn matching_block_with_domain<'r>(
                             _ => None,
                         };
                         payload.is_some_and(|value| contains_write_field(value, selectors))
+                            || context_defaults_field(call, selectors)
                     }
                 }
             })
@@ -1262,6 +1292,52 @@ pub fn first_field_block<'r>(
             && model_matches(rule, model, true)
             && (rule.method == "all" || rule.method == method)
             && operation_matches(rule, &Effect::Read)
+    })
+}
+
+/// Odoo methods outside the read catalog that return fields of related models.
+const RELATIONAL_READERS: [&str; 10] = [
+    "export_data",
+    "formatted_read_group",
+    "formatted_read_grouping_sets",
+    "read_progress_bar",
+    "search_fetch",
+    "search_panel_select_multi_range",
+    "search_panel_select_range",
+    "web_read",
+    "web_read_group",
+    "web_search_read",
+];
+
+/// A read block on a method outside the catalog, which counts as a write but may return the model's data.
+/// Known relational readers may return any model's, so any read block in the environment stops them.
+fn matching_opaque_read<'r>(
+    rules: &'r [Rule],
+    call: &EffectiveCall,
+    now: DateTime<Utc>,
+) -> Option<&'r Rule> {
+    if matches!(call.method, "create" | "write" | "unlink")
+        || crate::tools::registry::is_read_method(call.method)
+    {
+        return None;
+    }
+    // web_save answers with web_read: nested specifications read related models.
+    let relational = RELATIONAL_READERS.contains(&call.method)
+        || (call.method == "web_save"
+            && parameter(call, 2, "specification")
+                .and_then(Value::as_object)
+                .is_some_and(|spec| {
+                    spec.values()
+                        .any(|field| field.as_object().is_some_and(|field| !field.is_empty()))
+                }));
+    rules.iter().find(|rule| {
+        rule.action == RuleAction::Block
+            && !rule.is_expired(now)
+            && (rule.scope == RuleScope::Global || rule.environment_id == call.environment_id)
+            && operation_matches(rule, &Effect::Read)
+            && (relational
+                || (model_matches(rule, call.model, true)
+                    && (rule.method == "all" || rule.method == call.method)))
     })
 }
 

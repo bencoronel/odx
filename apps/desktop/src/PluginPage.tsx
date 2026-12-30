@@ -86,6 +86,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   const lastDecline = useRef(0);
   // A frame nobody sees (status bar, tool run) must not take over the window.
   const hidden = !!(context?.background || context?.tool);
+  const unseen = () => hidden || !visible.current;
   const [writing, setWriting] = useState(false);
   const log = (level: string, message: string) => void Promise.resolve().then(() => ipc.pluginLog(plugin.id, level, message)).catch(() => undefined);
   const envByRef = (ref: unknown) => typeof ref === "string" ? envs.find((env) => env.id === ref || env.name.toLowerCase() === ref.toLowerCase()) : undefined;
@@ -132,7 +133,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
     if (kind === "storage.get") { allows("storage"); return ipc.pluginStorage(plugin.id); }
     if (kind === "storage.set") { allows("storage"); await ipc.setPluginStorage(plugin.id, payload); return true; }
     if (kind === "terminal") {
-      if (hidden) throw new Error("openTerminal works from a page the user sees");
+      if (unseen()) throw new Error("openTerminal works from a page the user sees");
       const { environment, command } = (payload ?? {}) as { environment?: unknown; command?: unknown };
       const env = envByRef(environment);
       if (!env) throw new Error("environment: the id or name of an Odx environment");
@@ -177,7 +178,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       return ipc.pluginFields(plugin.id, env.id, model);
     }
     if (kind === "save_file") {
-      if (hidden) throw new Error("saveFile works from a page the user sees");
+      if (unseen()) throw new Error("saveFile works from a page the user sees");
       const { name, content, base64 } = (payload ?? {}) as Record<string, unknown>;
       if (typeof name !== "string" || typeof content !== "string") throw new Error("saveFile takes a file name and text (or base64)");
       if (content.length > (base64 ? MAX_FILE_CHARS * 1.4 : MAX_FILE_CHARS)) throw new Error("a file is up to 10 MB");
@@ -249,7 +250,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
     }
     if (kind === "environment_source") {
       allows("environment_sources");
-      const seen = () => { if (hidden || !onSourceDiff || !visible.current) throw new Error("submitEnvironmentSource works from a visible plugin page"); };
+      const seen = () => { if (unseen() || !onSourceDiff) throw new Error("submitEnvironmentSource works from a visible plugin page"); };
       seen();
       const { source_id, drafts } = (payload ?? {}) as Record<string, unknown>;
       if (typeof source_id !== "string" || !source_id.trim()) throw new Error("source_id is required");
@@ -319,8 +320,13 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       <ArtifactFrame html={plugin.html} datasets={NO_DATASETS} environments={environments} title={plugin.name} height={600} fill={fill || !embedded}
         onQuery={(query) => ipc.pluginQuery(plugin.id, query)}
         onCopy={(text) => navigator.clipboard.writeText(text).then(() => setNote(t("plugins.copied")))}
-        onOpenRecord={(model, id, environment) => { const env = envByRef(environment) ?? envs[0]; if (env) void ipc.openUrl(env.id, { model, id }); }}
-        onOpenUrl={(next) => { if (hidden) log("warn", "openUrl works from a page the user sees"); else setUrl((current) => current ?? next); }}
+        onOpenRecord={(model, id, environment) => {
+          // Never a guess: the environment named, else the page's own, else the only one it may use.
+          const own = typeof context?.environment === "string" ? context.environment : context?.environment?.id;
+          const env = envByRef(environment ?? own) ?? (environment === undefined && !own && envs.length === 1 ? envs[0] : undefined);
+          if (env) void ipc.openUrl(env.id, { model, id }); else log("warn", "openRecord: name one of the plugin's environments");
+        }}
+        onOpenUrl={(next) => { if (unseen()) log("warn", "openUrl works from a page the user sees"); else setUrl((current) => current ?? next); }}
         onError={(message) => { setError(message); log("error", message); }}
         onLog={log}
         onRequest={onRequest}

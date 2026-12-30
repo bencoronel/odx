@@ -34,17 +34,17 @@ export const BUILTIN_THEMES: ThemeDef[] = [
   { id: "light", name: "settingsPage.light", base: "light", tokens: {}, builtin: true },
   { id: "ocean", name: "settingsPage.themes.ocean", base: "dark", builtin: true, tokens: {
     bg: "#0b1220", "bg-chrome": "#0e1628", surface: "#111b2e", "surface-2": "#15213a", hover: "#1b2a47", active: "#213357",
-    border: "#1d2b45", "border-strong": "#2a3c5e", text: "#e3ecfa", "text-2": "#9fb2cf", "text-3": "#6a7fa0",
+    border: "#1d2b45", "border-strong": "#2a3c5e", text: "#e3ecfa", "text-2": "#9fb2cf", "text-3": "#8293af",
     accent: "#38bdf8", "accent-hover": "#5ccaf9", "accent-fg": "#04121c", "accent-text": "#7dd3fc", "accent-soft": "#38bdf826",
   } },
   { id: "forest", name: "settingsPage.themes.forest", base: "dark", builtin: true, tokens: {
     bg: "#0d1410", "bg-chrome": "#101a14", surface: "#142019", "surface-2": "#18261e", hover: "#1e2f25", active: "#25392d",
-    border: "#213328", "border-strong": "#2e4537", text: "#e4efe7", "text-2": "#a2b9a9", "text-3": "#6f8a77",
+    border: "#213328", "border-strong": "#2e4537", text: "#e4efe7", "text-2": "#a2b9a9", "text-3": "#809988",
     accent: "#4ade80", "accent-hover": "#6ee39a", "accent-fg": "#052e12", "accent-text": "#86efac", "accent-soft": "#4ade8026",
   } },
   { id: "paper", name: "settingsPage.themes.paper", base: "light", builtin: true, tokens: {
     bg: "#f6f1e7", "bg-chrome": "#efe8da", surface: "#fffdf8", "surface-2": "#f8f3e9", hover: "#ede5d5", active: "#e5dbc7",
-    border: "#e3d9c6", "border-strong": "#d0c3aa", text: "#2b2418", "text-2": "#62574a", "text-3": "#948874",
+    border: "#e3d9c6", "border-strong": "#d0c3aa", text: "#2b2418", "text-2": "#62574a", "text-3": "#6e6455",
     accent: "#b4532a", "accent-hover": "#9c4421", "accent-fg": "#ffffff", "accent-text": "#a14a24", "accent-soft": "#b4532a1a",
   } },
   { id: "contrast", name: "settingsPage.themes.contrast", base: "dark", builtin: true, tokens: {

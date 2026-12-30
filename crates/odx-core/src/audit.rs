@@ -19,6 +19,9 @@ const REQUEST_BUDGET: usize = 8000;
 const RESPONSE_BUDGET: usize = 64000;
 const ERROR_BUDGET: usize = 4000;
 const MAX_EVENT: usize = 80 * 1024;
+/// Entries kept of each list in an event over MAX_EVENT, and characters of each entry.
+const MAX_LISTED: usize = 50;
+const MAX_LISTED_NAME: usize = 64;
 const MAX_QUEUED_EVENTS: usize = 128;
 const MAX_HISTORY: u64 = 256 * 1024 * 1024;
 /// Prune on the first insert and every 64th after; 64 events of at most MAX_EVENT stay far below the page reserve.
@@ -532,6 +535,7 @@ const PAGE_SQL: &str = "SELECT at,activity_key,environment_id,client_id,operatio
                 AND (?3=0 OR write=1) AND (?4=0 OR outcome IN ('failed','uncertain','rejected','cancelled'))
                 AND (?5='' OR instr(lower(operation),?5)>0 OR instr(lower(outcome),?5)>0
                     OR environment_id IN (SELECT value FROM json_each(?6)) OR client_id IN (SELECT value FROM json_each(?7)))
+                AND (?14 IS NULL OR environment_id IN (SELECT value FROM json_each(?14)))
                 AND (?10 IS NULL OR at>=?10) AND at>=?11 AND (at,activity_key)>=(?12,?13)
                 ORDER BY at DESC,activity_key DESC LIMIT 101";
 
@@ -720,6 +724,11 @@ impl AuditLog {
                 since.max(low_at),
                 low_at,
                 low_key,
+                filter
+                    .environment_ids
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?,
             ],
             |r| {
                 let at: i64 = r.get(0)?;
@@ -773,9 +782,25 @@ impl AuditLog {
 }
 
 pub(crate) fn insert_event(tx: &rusqlite::Transaction<'_>, event: &AuditEvent) -> Result<()> {
-    let clear = zeroize::Zeroizing::new(serde_json::to_vec(event)?);
+    let mut clear = zeroize::Zeroizing::new(serde_json::to_vec(event)?);
     if clear.len() > MAX_EVENT {
-        return Err(OdxError::Persistence);
+        // Payloads have their own budget; only these lists grow with what a client sends.
+        let mut event = event.clone();
+        if let Some(details) = &mut event.details {
+            if let Some(fields) = &mut details.redacted_fields {
+                fields.truncate(MAX_LISTED);
+                for field in fields {
+                    *field = field.chars().take(MAX_LISTED_NAME).collect();
+                }
+            }
+            if let Some(rules) = &mut details.policy_rules {
+                rules.truncate(MAX_LISTED);
+            }
+        }
+        clear = zeroize::Zeroizing::new(serde_json::to_vec(&event)?);
+        if clear.len() > MAX_EVENT {
+            return Err(OdxError::Persistence);
+        }
     }
     let activity_key = event
         .request_id
@@ -849,6 +874,29 @@ mod tests {
             outcome: "succeeded".into(),
         }
     }
+    #[test]
+    fn an_event_over_the_limit_keeps_its_details_and_shortens_the_field_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault =
+            crate::vault::Vault::create(dir.path().join("vault.sqlite3"), "fictional password")
+                .unwrap();
+        let audit = AuditLog::new(vault.database.clone());
+        let mut event = event(1, None, "e", "read:res.partner");
+        event.request_id = Some("big".into());
+        event.details = Some(AuditDetails {
+            error_code: Some("kept".into()),
+            redacted_fields: Some(
+                (0..900)
+                    .map(|i| format!("token_{i}_{}", "x".repeat(200)))
+                    .collect(),
+            ),
+            ..Default::default()
+        });
+        audit.append(&event).unwrap();
+        let details = audit.details("big").unwrap().unwrap();
+        assert_eq!(details.error_code.as_deref(), Some("kept"));
+        assert_eq!(details.redacted_fields.unwrap().len(), MAX_LISTED);
+    }
     fn plan(audit: &AuditLog, sql: &str, params: &[&dyn rusqlite::ToSql]) -> String {
         let conn = audit.database.lock().unwrap();
         let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
@@ -883,6 +931,7 @@ mod tests {
             &0i64,
             &i64::MIN,
             &"",
+            &Option::<String>::None,
         ];
         let env = plan(
             &audit,
@@ -1066,6 +1115,14 @@ mod tests {
             .unwrap();
         assert_eq!(page.len(), 2);
         assert!(next.is_none());
+        for (ids, found) in [(vec!["fixture"], 100), (vec!["other"], 0), (vec![], 0)] {
+            let filter = crate::activity::ActivityFilter {
+                environment_ids: Some(ids.into_iter().map(String::from).collect()),
+                ..Default::default()
+            };
+            let (page, _) = audit.page(None, &filter, &envs, &clients).unwrap();
+            assert_eq!(page.len(), found, "{filter:?}");
+        }
         let since = crate::activity::ActivityFilter {
             since: Some(Utc::now() + chrono::Duration::seconds(1)),
             ..Default::default()
@@ -1480,7 +1537,8 @@ mod bench {
                         Option::<i64>::None,
                         0i64,
                         i64::MIN,
-                        ""
+                        "",
+                        Option::<String>::None
                     ],
                     |r| r.get::<_, String>(3),
                 )

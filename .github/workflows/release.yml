@@ -1,6 +1,7 @@
 # Publish Linux x86-64 packages (AppImage, .deb, .rpm) for each v<version> tag.
 # Tests and the package build run in parallel on separate runners (each compiles the whole
 # workspace and would fill one runner's disk); the release is published only if both pass.
+# The signing key reaches only the `sign` job, which builds nothing and runs no dependency's install script.
 name: Release Linux packages
 
 on:
@@ -29,7 +30,7 @@ jobs:
         run: rustup show active-toolchain
 
       # Keeps compiled dependencies between runs; only the workspace crates rebuild.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
 
@@ -72,7 +73,7 @@ jobs:
       - name: Install Rust toolchain
         run: rustup show active-toolchain
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-ubuntu-22.04
 
@@ -113,6 +114,42 @@ jobs:
           cp target/release/bundle/rpm/*.rpm dist/odx-linux-x86_64.rpm
           (cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done)
 
+      # A package missing a library or failing to start would otherwise be found by users. The connector needs no
+      # window: with no app to reach, it answers the request with "Odx unavailable".
+      - name: Check the repacked AppImage starts
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          answer=$(echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
+            | XDG_RUNTIME_DIR=$(mktemp -d) timeout 60 dist/odx-linux-x86_64.AppImage mcp-stdio) || true
+          echo "$answer"
+          [[ "$answer" == *"Odx unavailable"* ]] || { echo "::error::the AppImage does not start"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: dist/
+          if-no-files-found: error
+
+  sign:
+    needs: appimage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # No npm cache: nothing other jobs wrote runs beside the key.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install the Tauri CLI
+        run: npm ci --ignore-scripts --prefix apps/desktop
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: appimage
+          path: dist
+
       # Sign the repacked AppImage (the bundler's own signature would cover the pre-repack file).
       # Only the AppImage self-updates; .deb/.rpm users get a copyable download, checksum and install command.
       - name: Sign AppImage and write the updater manifest
@@ -136,8 +173,8 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: appimage
-          path: dist/
+          name: signature
+          path: dist/odx-linux-x86_64.AppImage.sig
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
@@ -147,7 +184,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [test, appimage]
+    needs: [test, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -155,6 +192,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: appimage
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: signature
           path: dist
 
       - uses: actions/download-artifact@v8
@@ -189,8 +231,14 @@ jobs:
               --limit 1 --json tagName --jq '.[0].tagName // empty')
             [ -z "$previous" ] || notes=(--notes-start-tag "$previous")
           fi
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" --title "Odx $GITHUB_REF_NAME" --generate-notes "${notes[@]}" $prerelease
+          # A run that failed half way leaves the release, maybe as a draft: running the job again completes it.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --title "Odx $GITHUB_REF_NAME" --generate-notes "${notes[@]}" $prerelease
+          fi
           # The fixed `updater` release serves pre-releases (the second endpoint, read while no stable release
           # exists) and AppImages up to v0.1.0-alpha.4, which know only this endpoint. It is a pre-release so it
           # never becomes the repository's "latest". Updated only after this version's assets are published.

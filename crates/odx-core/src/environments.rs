@@ -653,16 +653,21 @@ impl Core {
         if env.protocol != crate::config::Protocol::Auto {
             return Ok(env);
         }
-        let _permit = self.limits.acquire(&env.id).await?;
-        let protocol = match self
-            .odoo
-            .detect_protocol(&env, || {
-                self.assert_environment_current(&env.id, env.revision, session)
-            })
-            .await
-        {
-            Ok(protocol) => protocol,
-            Err(error) => return Err(self.handle_auth_rejection(&env, error).await),
+        let protocol = match self.odoo.detected_protocol(&env).await {
+            Some(protocol) => protocol,
+            None => {
+                let _permit = self.limits.acquire(&env.id).await?;
+                match self
+                    .odoo
+                    .detect_protocol(&env, || {
+                        self.assert_environment_current(&env.id, env.revision, session)
+                    })
+                    .await
+                {
+                    Ok(protocol) => protocol,
+                    Err(error) => return Err(self.handle_auth_rejection(&env, error).await),
+                }
+            }
         };
         self.assert_environment_current(&env.id, env.revision, session)
             .await?;

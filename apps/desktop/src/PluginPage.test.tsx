@@ -6,13 +6,14 @@ import { onReportedFact, setPendingApprovals, usePluginBadges, usePluginStatuses
 import { PageVisibleProvider } from "./pageVisibility";
 import { envFixture, sourceDiff } from "./test/fixtures";
 
-type FrameProps = { onRequest?: (kind: string, payload: unknown) => Promise<unknown>; onLog?: (level: string, message: string) => void; events?: Record<string, unknown>; environments?: { id: string; name: string }[] };
+type FrameProps = { onRequest?: (kind: string, payload: unknown) => Promise<unknown>; onLog?: (level: string, message: string) => void; events?: Record<string, unknown>; environments?: { id: string; name: string }[]; onOpenRecord?: (model: string, id: number, environment?: string) => void; onOpenUrl?: (url: string) => void };
 let frame: FrameProps = {};
 vi.mock("./dashboards/ArtifactFrame", () => ({ ArtifactFrame: (props: FrameProps) => { frame = props; return null; } }));
 vi.mock("./ipc", () => ({
   ipc: {
     pluginWrite: vi.fn(),
     pluginWriteContext: vi.fn().mockResolvedValue(""),
+    openUrl: vi.fn().mockResolvedValue(undefined),
     pluginLog: vi.fn().mockResolvedValue(undefined),
     pluginFields: vi.fn().mockResolvedValue([{ name: "name", label: "Name", type: "char", stored: true, required: true }]),
     pluginNotify: vi.fn().mockResolvedValue(undefined),
@@ -196,4 +197,30 @@ it("tells the rest of the app about a fact its page reports", async () => {
   stop();
   expect(ipc.reportPluginFact).toHaveBeenCalledWith("p1", "e1", "branch", "main");
   expect(heard).toHaveBeenCalledExactlyOnceWith({ environmentId: "e1", fact });
+});
+
+it("opens the Terminal, files and links only from a page on screen", async () => {
+  const openShell = vi.fn();
+  const shown = (visible: boolean) => <PageVisibleProvider value={visible}><PluginPage plugin={plugin} envs={envs} openShell={openShell} /></PageVisibleProvider>;
+  const view = render(shown(false));
+  await expect(frame.onRequest!("terminal", { environment: "Test" })).rejects.toThrow("page the user sees");
+  await expect(frame.onRequest!("save_file", { name: "a.txt", content: "x" })).rejects.toThrow("page the user sees");
+  act(() => frame.onOpenUrl!("https://example.test/"));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  view.rerender(shown(true));
+  await frame.onRequest!("terminal", { environment: "Test" });
+  expect(openShell).toHaveBeenCalledOnce();
+});
+
+it("never guesses the environment of a record", () => {
+  const two = [...envs, envFixture({ id: "e2", name: "Live", stage: "pro" })];
+  const view = render(<PluginPage plugin={plugin} envs={two} openShell={() => undefined} />);
+  frame.onOpenRecord!("res.partner", 7);
+  frame.onOpenRecord!("res.partner", 7, "Gone");
+  expect(ipc.openUrl).not.toHaveBeenCalled();
+  frame.onOpenRecord!("res.partner", 7, "Live");
+  expect(ipc.openUrl).toHaveBeenLastCalledWith("e2", { model: "res.partner", id: 7 });
+  view.rerender(<PluginPage plugin={plugin} envs={two} openShell={() => undefined} context={{ environment: { id: "e1", name: "Test" } }} />);
+  frame.onOpenRecord!("res.partner", 8);
+  expect(ipc.openUrl).toHaveBeenLastCalledWith("e1", { model: "res.partner", id: 8 });
 });

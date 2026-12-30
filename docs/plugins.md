@@ -221,8 +221,9 @@ empty value.
 }
 ```
 
-Declarative facts run through the same policy rules, field redactions and Activity log as any other
-Odoo read and are cached until their TTL expires (or until the environment or plugin changes).
+Facts that read a model run through the same policy rules, field redactions and Activity log as any
+other Odoo read. `server_version` only asks the server for its version and reads no
+records, so no rule applies and Activity does not list it. All are cached until their TTL expires (or until the environment or plugin changes).
 Environment detail shows a **Metadata** panel with key/label/value rows, a plugin badge and a
 Refresh button, and the environment list can filter and search by facts. MCP `envs` and `whoami`
 include cached facts under a stable `<slug>__<plugin_id>` namespace (for example
@@ -256,7 +257,7 @@ The plugin receives the already-redacted rows the Terminal received in `odx.cont
 ```
 
 It can render those rows directly. When it also holds `odoo:read` with models listed in `models`,
-its bridge (`odx.query`, `odx.read`, `odx.fields`) can load related records through the same policy
+its bridge (`odx.query`, `odx.call`, `odx.fields`) can load related records through the same policy
 rules and redactions as every other read. Changing `table_views` or the `table_view` placement turns
 the plugin off until reviewed.
 
@@ -420,7 +421,8 @@ A plugin with the `context_rules` permission can declare `context_rules` that tr
 context before calls matching their optional environment, model and method filters. Each rule has a
 unique `id`, optional `environments` (subset of the plugin's scope; empty means all its environments),
 optional exact `model` and `method`, `set` keys to add or override and `unset` keys to remove. At least
-one of `set` or `unset` must be present (up to 20 rules, 32 keys per rule and 64 KiB of JSON per rule).
+one of `set` or `unset` must be present (up to 20 rules, 32 keys per rule and 64 KiB of JSON per
+rule and for all of them together).
 Any change to `context_rules` (or its permission) turns the plugin off until you review and re-enable
 it.
 

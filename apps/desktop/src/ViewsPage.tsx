@@ -7,7 +7,7 @@ import {
   type DashboardWidget,
   type Environment,
   type Plugin,
-  type SavedViewDraft,
+  type TerminalViewDraft,
   type WidgetAction,
 } from "./ipc";
 import { Icon } from "./Icon";
@@ -145,7 +145,7 @@ function ViewsPage({
 }: {
   envs: Environment[];
   openInShell?: (env: string, command: string) => void;
-  initialDraft?: SavedViewDraft | null;
+  initialDraft?: TerminalViewDraft | null;
   onDraftConsumed?: () => void;
   /** The list App loads on every views-changed (for the sidebar's alert count), shared so it is fetched once. */
   listed?: Dashboard[] | null;
@@ -300,7 +300,7 @@ function ViewsPage({
           title: initialDraft.name || initialDraft.model,
           description: initialDraft.description,
           col_span: 12,
-          environment_ids: [],
+          environment_ids: initialDraft.environment_id ? [initialDraft.environment_id] : [],
           spec: {
             kind: "table",
             model: initialDraft.model,

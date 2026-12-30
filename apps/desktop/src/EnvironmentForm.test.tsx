@@ -238,3 +238,15 @@ it("does not offer a new environment the flow of a plugin limited to others", ()
   expect(options.some((option) => option?.startsWith(credPlugin.name))).toBe(true);
   expect(options.some((option) => option?.startsWith("Elsewhere"))).toBe(false);
 });
+
+it("offers to load databases again when the URL changes while a list is loading", async () => {
+  vi.mocked(ipc.databases).mockReturnValueOnce(new Promise(() => undefined));
+  render(<EnvironmentForm busy={false} tagSuggestions={[]} save={vi.fn()} cancel={vi.fn()} />);
+  const url = screen.getByLabelText(/^Odoo URL/);
+  fireEvent.change(url, { target: { value: "https://slow.example.test" } });
+  const load = screen.getByRole<HTMLButtonElement>("button", { name: "Load databases from the server" });
+  fireEvent.click(load);
+  expect(load.disabled).toBe(true);
+  fireEvent.change(url, { target: { value: "https://new.example.test" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Load databases from the server" }).disabled).toBe(false);
+});

@@ -705,6 +705,31 @@ async fn xmlrpc_write_returning_none_is_uncertain_not_failed() {
 }
 
 #[tokio::test]
+async fn jsonrpc_write_returning_none_succeeds_without_a_result_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sim = support::simulator().await;
+    let core = support::unlocked_core(&tmp).await;
+    let env = core
+        .save_environment(support::draft("A", &sim.url))
+        .await
+        .unwrap();
+    core.set_write_mode(&env.id, WriteMode::Permanent, None)
+        .await
+        .unwrap();
+    let client = crate::flow::client(&core).await;
+    let out = core
+        .run_tool(
+            &client,
+            "call",
+            json!({"env":"A","model":"account.move","method":"action_post","args":[[7]]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.data, Value::Null);
+    assert_eq!(sim.counts.writes(), 1);
+}
+
+#[tokio::test]
 async fn xmlrpc_cannot_return_none_but_json_protocols_can() {
     // Odoo XML-RPC allow_none=False faults on None or integers outside 32 bits.
     for protocol in PROTOCOLS {

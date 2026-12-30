@@ -8,6 +8,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { preventUnloadUntil, usePreventUnload } from "./windowState";
+import { useUnsaved } from "./unsaved";
 import { Banner, Button, IconButton, PanelHeader, cx, inlineInput, panel, panelBody, panelSummary, secretMask, titleWarn } from "./ui";
 
 /** Returning the backend placeholder preserves sensitive header values. */
@@ -65,8 +66,10 @@ export default function SettingsTable({ kind, environmentId, pendingCount = 0, o
       const base = inherited.find((b) => b.name.toLowerCase() === h.name.toLowerCase());
       return entries.some((s) => s.name.toLowerCase() === h.name.toLowerCase()) || !base || h.value !== base.value || h.enabled !== base.enabled;
     });
-  usePreventUnload(saveStatus !== "" || confirm !== null || (rows !== null && settings !== null
-    && JSON.stringify(stored(rows, settings.entries)) !== JSON.stringify(settings.entries)));
+  const changed = rows !== null && settings !== null && JSON.stringify(stored(rows, settings.entries)) !== JSON.stringify(settings.entries);
+  usePreventUnload(saveStatus !== "" || confirm !== null || changed);
+  // Only an environment's table is replaced by picking another environment.
+  useUnsaved(changed && !!environmentId);
   const hiddenCount = (headerMode ? 2 : 0) + inherited.length;
   const last = displayed.at(-1);
   const tableRows = !last || last.name.trim() ? [...displayed, emptyHeader()] : displayed;

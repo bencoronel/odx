@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { useChanged, useDiscardConfirm } from "../unsaved";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import type { DashboardPage, DashboardParam, DashboardWidget, Environment, WidgetSpec } from "../ipc";
@@ -106,6 +107,7 @@ export function WidgetEditorDialog({
   const [artifact, setArtifact] = useState<ArtifactState>(() => initArtifact(spec));
   const [error, setError] = useState<ErrorState>("");
   const [saving, setSaving] = useState(false);
+  const { leave, dialog: discardDialog } = useDiscardConfirm(useChanged({ title, description, colSpan, colStart, hideHeader, refreshMode, customRefresh, css, envIds, kind, page, action, query, datasets, template, markdown, section, artifact }));
 
   const patchQuery = (patch: Partial<QueryState>) => {
     setQuery((prev) => ({ ...prev, ...patch }));
@@ -171,10 +173,11 @@ export function WidgetEditorDialog({
   const datasetProps = { datasets, setDatasets, onValidityChange: setDatasetsValid, envs, envIds };
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) leave(onClose); }}>
+      {discardDialog}
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-100 bg-black/35 backdrop-blur-[1px]" />
-        <Dialog.Content className="fixed top-0 right-0 bottom-0 z-110 w-[min(600px,92vw)] bg-surface border-l border-line-strong shadow-pop focus:outline-none flex flex-col">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[1px]" />
+        <Dialog.Content className="fixed top-0 right-0 bottom-0 z-51 w-[min(600px,92vw)] bg-surface border-l border-line-strong shadow-pop focus:outline-none flex flex-col">
           <form onSubmit={handleSubmit} className="flex flex-col h-full min-h-0">
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-line shrink-0">
               <div className="flex items-center gap-2 min-w-0">
@@ -183,7 +186,7 @@ export function WidgetEditorDialog({
                   {initial ? t("dashboards.editWidget") : t("dashboards.addWidget")}
                 </Dialog.Title>
               </div>
-              <IconButton aria-label={t("common.close")} onClick={onClose}><Icon name="x" /></IconButton>
+              <IconButton aria-label={t("common.close")} onClick={() => leave(onClose)}><Icon name="x" /></IconButton>
             </div>
             <Dialog.Description className="sr-only">{t("dashboards.widgetEditorDescription")}</Dialog.Description>
             <div className="flex-1 min-h-0 p-4 overflow-y-auto scroll-list grid gap-3.5 content-start">

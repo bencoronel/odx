@@ -777,6 +777,128 @@ async fn related_model_blocks_fail_closed_before_simulator() {
     );
 }
 
+async fn block(f: &Fixture, kind: &str, model: &str, operations: Value, selectors: Value) {
+    f.core
+        .save_rule(save(
+            f,
+            json!({
+                "action":"block", "scope":{"kind":"global"}, "kind":kind, "method":"all",
+                "operations":operations, "model":model,
+                "model_selector":{"kind":"exact","value":model},
+                "field_selectors":selectors, "context":{}, "max_records":0
+            }),
+        ))
+        .await
+        .unwrap();
+}
+async fn not_sent(f: &Fixture, tool: &str, arguments: Value) {
+    let odoo_method = arguments["method"].as_str().unwrap_or(tool).to_owned();
+    let sent = || {
+        f.sim
+            .counts
+            .calls()
+            .iter()
+            .filter(|call| call[4] == odoo_method)
+            .count()
+    };
+    let before = sent();
+    let error = f
+        .core
+        .run_tool(&f.client, tool, arguments.clone())
+        .await
+        .expect_err(&arguments.to_string());
+    assert_eq!(error.code.as_str(), "forbidden", "{arguments}");
+    assert_eq!(error.outcome, odx_core::Outcome::NotSent, "{arguments}");
+    assert_eq!(error.ui_code, Some("app.rule_denied"), "{arguments}");
+    assert_eq!(sent(), before, "{arguments}");
+}
+
+#[tokio::test]
+async fn read_blocks_follow_any_domains_and_ignore_dots_in_values() {
+    let f = fixture(WriteMode::ReadOnly).await;
+    let password = json!([{"kind":"exact","value":"password"}]);
+    block(&f, "fields", "res.users", json!(["read"]), password).await;
+    let count = |domain: Value| json!({"env":"A","model":"res.partner","domain":domain});
+    for domain in [
+        json!([["user_id.password", "=like", "a%"]]),
+        json!([["user_id", "any", [["password", "=like", "a%"]]]]),
+        json!([[
+            "user_id",
+            "NOT ANY",
+            ["|", ["name", "=", "x"], ["password", "=like", "a%"]]
+        ]]),
+        json!([["parent_id", "any", [["user_id.password", "=like", "a%"]]]]),
+        json!([[
+            "parent_id",
+            "any",
+            [["user_id", "any!", [["password", "=", "a"]]]]
+        ]]),
+    ] {
+        not_sent(&f, "search_count", count(domain)).await;
+    }
+    // A nested domain Odx cannot read is refused too.
+    let text = json!([["user_id", "any", "[('password', '=', 'a')]"]]);
+    let error = f
+        .core
+        .run_tool(&f.client, "search_count", count(text))
+        .await
+        .unwrap_err();
+    assert_eq!(error.outcome, odx_core::Outcome::NotSent);
+    for domain in [
+        json!([["email", "=", "ana@example.com"]]),
+        json!([["email", "in", ["a@b.com", "c@d.com", "e@f.com"]]]),
+        json!([["user_id", "any", [["name", "=", "ana@example.com"]]]]),
+    ] {
+        f.core
+            .run_tool(&f.client, "search_count", count(domain.clone()))
+            .await
+            .unwrap_or_else(|error| panic!("{domain}: {}", error.message));
+    }
+}
+
+#[tokio::test]
+async fn read_blocks_cover_methods_outside_the_read_catalog() {
+    let f = fixture(WriteMode::Permanent).await;
+    block(&f, "method", "hr.payslip", json!(["read"]), json!([])).await;
+    let call = |model: &str, method: &str, args: Value| json!({"env":"A","model":model,"method":method,"args":args});
+    for blocked in [
+        call("hr.payslip", "web_search_read", json!([])),
+        call("hr.payslip", "action_print", json!([[1]])),
+        // Relational readers reach the blocked model from any other.
+        call("res.partner", "export_data", json!([[1], ["slip_ids/net"]])),
+        call(
+            "res.partner",
+            "web_save",
+            json!([[1], {"name":"x"}, {"slip_ids":{"fields":{"net":{}}}}]),
+        ),
+    ] {
+        not_sent(&f, "call", blocked).await;
+    }
+    for allowed in [
+        call("account.move", "action_post", json!([[1]])),
+        call(
+            "res.partner",
+            "web_save",
+            json!([[1], {"name":"x"}, {"name":{}}]),
+        ),
+    ] {
+        f.core.run_tool(&f.client, "call", allowed).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn write_field_blocks_cover_context_defaults() {
+    let f = fixture(WriteMode::Permanent).await;
+    let limit = json!([{"kind":"exact","value":"credit_limit"}]);
+    block(&f, "fields", "res.partner", json!(["write"]), limit).await;
+    let create = |context: Value| json!({"env":"A","model":"res.partner","values":{"name":"x"},"context":context});
+    not_sent(&f, "create", create(json!({"default_credit_limit":9}))).await;
+    f.core
+        .run_tool(&f.client, "create", create(json!({"default_phone":"1"})))
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn human_approval_cannot_bypass_new_password_block_for_relational_delete() {
     let f = fixture(WriteMode::Approval).await;

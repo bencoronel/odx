@@ -59,7 +59,9 @@ pub(super) fn kwin_window_script(caption: &str, action: &str) -> Result<(), Stri
         std::process::id(),
         SCRIPTS.fetch_add(1, Ordering::Relaxed)
     );
-    let path = std::env::temp_dir().join(format!("{plugin}.js"));
+    let path = odx_core::runtime_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("{plugin}.js"));
     let caption = serde_json::to_string(caption).map_err(|e| e.to_string())?;
     let script = format!(
         "const windows = workspace.windowList ? workspace.windowList() : workspace.clientList();\n\

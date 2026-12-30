@@ -31,7 +31,10 @@
     "hourShort": "h",
     "minuteShort": "min",
     "unsaved": "Unsaved changes",
-    "clearSearch": "Clear search"
+    "clearSearch": "Clear search",
+    "unsavedTitle": "Discard changes?",
+    "unsavedBody": "What you typed here has not been saved.",
+    "discardChanges": "Discard changes"
   },
   "settings": {
     "language": {
@@ -338,7 +341,11 @@
       "themesCount_other": "{{count}} themes",
       "pluginsCount_one": "{{count}} plugin",
       "pluginsCount_other": "{{count}} plugins",
-      "importedExtensions": "Themes added: {{themes}}. Plugins added: {{plugins}}, turned off until you review them in Settings > Plugins."
+      "importedExtensions": "Themes added: {{themes}}. Plugins added: {{plugins}}, turned off until you review them in Settings > Plugins.",
+      "notSaved": "{{name}} was only partly saved: {{detail}}",
+      "notImported": "{{name}} was not imported: {{detail}}",
+      "rulesLeftOut_one": "{{count}} global rule was left out: it is temporary or tied to a context.",
+      "rulesLeftOut_other": "{{count}} global rules were left out: they are temporary or tied to a context."
     },
     "odooConnection": "Connection",
     "security": "Security",
@@ -534,7 +541,9 @@
     "newValue": "New",
     "varies": "Varies",
     "unlinkWarning_one": "Approving permanently deletes this record",
-    "unlinkWarning_other": "Approving permanently deletes these {{count}} records"
+    "unlinkWarning_other": "Approving permanently deletes these {{count}} records",
+    "replacedHint": "The request you were on expired or was cancelled. This is a different one.",
+    "replacedContinue": "Review this one"
   },
   "passwordPage": {
     "current": "Current password",
@@ -2086,7 +2095,8 @@
     "dashboardActions": "More actions",
     "widgetExport": "Export",
     "presentationMode": "Presentation mode",
-    "exitPresentation": "Exit presentation"
+    "exitPresentation": "Exit presentation",
+    "resetHeight": "Reset height (auto)"
   },
   "plugins": {
     "title": "Plugins",

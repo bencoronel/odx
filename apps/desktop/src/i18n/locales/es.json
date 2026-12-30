@@ -31,7 +31,10 @@
     "hourShort": "h",
     "minuteShort": "min",
     "unsaved": "Cambios sin guardar",
-    "clearSearch": "Borrar búsqueda"
+    "clearSearch": "Borrar búsqueda",
+    "unsavedTitle": "¿Descartar los cambios?",
+    "unsavedBody": "Lo que has escrito aquí no se ha guardado.",
+    "discardChanges": "Descartar cambios"
   },
   "settings": {
     "language": {
@@ -338,7 +341,11 @@
       "themesCount_other": "{{count}} temas",
       "pluginsCount_one": "{{count}} plugin",
       "pluginsCount_other": "{{count}} plugins",
-      "importedExtensions": "Temas añadidos: {{themes}}. Plugins añadidos: {{plugins}}, desactivados hasta que los revises en Ajustes > Plugins."
+      "importedExtensions": "Temas añadidos: {{themes}}. Plugins añadidos: {{plugins}}, desactivados hasta que los revises en Ajustes > Plugins.",
+      "notSaved": "{{name}} solo se ha guardado en parte: {{detail}}",
+      "notImported": "{{name}} no se ha importado: {{detail}}",
+      "rulesLeftOut_one": "{{count}} regla global se ha quedado fuera: es temporal o depende de un contexto.",
+      "rulesLeftOut_other": "{{count}} reglas globales se han quedado fuera: son temporales o dependen de un contexto."
     },
     "odooConnection": "Conexión",
     "security": "Seguridad",
@@ -534,7 +541,9 @@
     "newValue": "Nuevo",
     "varies": "Varía",
     "unlinkWarning_one": "Al aprobar se elimina definitivamente este registro",
-    "unlinkWarning_other": "Al aprobar se eliminan definitivamente estos {{count}} registros"
+    "unlinkWarning_other": "Al aprobar se eliminan definitivamente estos {{count}} registros",
+    "replacedHint": "La solicitud en la que estabas ha caducado o se ha cancelado. Esta es otra.",
+    "replacedContinue": "Revisar esta"
   },
   "passwordPage": {
     "current": "Contraseña actual",
@@ -2086,7 +2095,8 @@
     "dashboardActions": "Más acciones",
     "widgetExport": "Exportar",
     "presentationMode": "Modo presentación",
-    "exitPresentation": "Salir de presentación"
+    "exitPresentation": "Salir de presentación",
+    "resetHeight": "Restablecer altura (automática)"
   },
   "plugins": {
     "title": "Plugins",
