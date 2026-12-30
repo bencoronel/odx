@@ -184,8 +184,8 @@ export function proxyOptions(list: ProxiesView) {
   ];
 }
 
-export type EnvironmentOrganization = { project: string | null; stage: Stage | null };
-export type FormDraft = { values: ConnectionValues; tags: string[]; proxy?: string; project?: string; stage?: Stage | null };
+export type EnvironmentOrganization = { project: string | null; stage: Stage | null; notes?: string };
+export type FormDraft = { values: ConnectionValues; tags: string[]; proxy?: string; project?: string; stage?: Stage | null; notes?: string };
 
 export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, projectSuggestions = [], credentialPlugins = [], draftRef }: {
   busy: boolean;
@@ -203,9 +203,11 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
   const [proxy, setProxy] = useState(() => draftRef?.current?.proxy ?? "inherit");
   const [project, setProject] = useState(() => draftRef?.current?.project ?? "");
   const [stage, setStage] = useState<Stage | null>(() => draftRef?.current?.stage ?? null);
+  /** From a team bundle; edited in the environment once created. */
+  const [notes] = useState(() => draftRef?.current?.notes);
   const [proxies, setProxies] = useState<ProxiesView | null>(null);
   useEffect(() => { ipc.proxies().then(setProxies, () => setProxies({ proxies: [], default: null })); }, []);
-  useEffect(() => { if (draftRef) draftRef.current = { values, tags, proxy, project, stage }; }, [draftRef, values, tags, proxy, project, stage]);
+  useEffect(() => { if (draftRef) draftRef.current = { values, tags, proxy, project, stage, notes }; }, [draftRef, values, tags, proxy, project, stage, notes]);
   useUnsaved(useChanged({ values, tags, proxy, project, stage })());
   const [error, setError] = useState<ErrorState>("");
   const [testing, setTesting] = useState(false);
@@ -280,7 +282,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
     const invalidUrl = urlError(values.url);
     if (invalidUrl) { setError(invalidUrl); return; }
     try {
-      const org: EnvironmentOrganization | undefined = project.trim() || stage ? { project: project.trim() || null, stage } : undefined;
+      const org: EnvironmentOrganization | undefined = project.trim() || stage || notes ? { project: project.trim() || null, stage, ...(notes ? { notes } : {}) } : undefined;
       if (org) await save(draft(), tags, proxyChoice(proxy), org);
       else await save(draft(), tags, proxyChoice(proxy));
       setValues((current) => ({ ...current, secret: "" }));

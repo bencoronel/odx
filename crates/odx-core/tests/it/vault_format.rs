@@ -56,6 +56,7 @@ async fn current_vault_json_survives_load_and_save_unchanged() {
         "tags",
         "project",
         "stage",
+        "notes",
         "secret",
     ] {
         assert!(!env[key].is_null(), "fixture lacks {key}");

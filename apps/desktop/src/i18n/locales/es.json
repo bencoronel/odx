@@ -920,7 +920,10 @@
     "signInRunning": "Iniciando sesión…",
     "searchTagsAndFacts": "Buscar etiquetas y metadatos",
     "moreFacts_one": "{{count}} valor más: búscalo arriba.",
-    "moreFacts_other": "{{count}} valores más: búscalos arriba."
+    "moreFacts_other": "{{count}} valores más: búscalos arriba.",
+    "notes": "Notas para los agentes",
+    "notesPlaceholder": "Por ejemplo: es una copia de formación. Pregunta antes de borrar registros.",
+    "notesHint": "Todos los agentes las leen antes de trabajar aquí y van en los paquetes de equipo. No escribas contraseñas."
   },
   "headerInput": {
     "suggestionsFor": "Sugerencias para {{field}}",
@@ -1444,7 +1447,8 @@
       "environmentCredentialProviderMissing": "Este entorno no usa un flujo de credenciales de plugin.",
       "environmentBatchSignInEmpty": "No hay entornos en los que iniciar sesión.",
       "undoUnavailable": "Esta escritura no se puede deshacer automáticamente.",
-      "undoChanged": "Los registros cambiaron después de abrir esta ventana. Revisa los valores nuevos y vuelve a deshacer."
+      "undoChanged": "Los registros cambiaron después de abrir esta ventana. Revisa los valores nuevos y vuelve a deshacer.",
+      "environmentNotesTooLong": "Las notas pueden tener como máximo 2000 caracteres."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",

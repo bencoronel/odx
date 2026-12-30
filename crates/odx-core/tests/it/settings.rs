@@ -128,3 +128,39 @@ async fn approval_expiry_setting_applies_to_new_requests_only() {
     flow::abandon(&core, second_call, &second.id).await;
     assert_eq!(sim.counts.writes(), 0);
 }
+
+#[tokio::test]
+async fn agents_read_the_whole_notes_of_the_environments_they_see() {
+    let (core, _tmp) = core().await;
+    let env = core
+        .save_environment(support::draft("A", "http://127.0.0.1:1"))
+        .await
+        .unwrap();
+    let client = flow::client(&core).await;
+    let envs = async || {
+        let out = core.run_tool(&client, "envs", json!({})).await.unwrap();
+        odx_core::output::render(&out).text
+    };
+    assert!(!envs().await.contains("notes"));
+    // Longer than a compact cell usually shows.
+    let notes = format!(
+        "Ask before deleting. {}Do not archive partners.",
+        "x".repeat(400)
+    );
+    let view = core
+        .set_environment_notes(&env.id, &format!("  {notes}\n"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (view.notes.as_str(), view.id.as_str()),
+        (notes.as_str(), env.id.as_str())
+    );
+    assert!(envs().await.contains(&notes));
+    let long = core.set_environment_notes(&env.id, &"x".repeat(2001)).await;
+    assert_eq!(
+        long.unwrap_err().code(),
+        "validation.environment.notes_too_long"
+    );
+    core.set_environment_notes(&env.id, "").await.unwrap();
+    assert!(!envs().await.contains("notes"));
+}

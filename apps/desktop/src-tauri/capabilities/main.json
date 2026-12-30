@@ -90,6 +90,7 @@
     "allow-environment-check-draft",
     "allow-environment-databases",
     "allow-environment-tags-set",
+    "allow-environment-notes-set",
     "allow-environment-organization-set",
     "allow-environment-favicon-page",
     "allow-environment-favicon-image",

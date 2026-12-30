@@ -766,6 +766,7 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
           <ModeSelect id={`mode-${env.id}`} value={env.write_mode} disabled={busy} onValueChange={changeMode} />
         </div>
       </section>
+      <NotesPanel key={env.id} env={env} refresh={refresh} />
       <OrganizationPanel env={env} allProjects={allProjects} refresh={refresh} busy={busy} update={update} renaming={renaming} />
       <ConnectionPanel env={env} busy={busy} pendingCount={pendingCount} update={update} credentialPlugins={credentialPlugins} signingIn={signingIn} onSignIn={onSignIn} />
       {envLinks.length > 0 && <ExternalLinksPanel links={envLinks} />}
@@ -899,6 +900,36 @@ function GroupByButton({ value, onChange }: { value: GroupBy; onChange: (next: G
       </button>)}
     </FloatingMenu>}
   </>;
+}
+
+/** What every agent reads before working in this environment. */
+function NotesPanel({ env, refresh }: { env: Environment; refresh: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const [notes, setNotes] = useState(env.notes);
+  useEffect(() => setNotes(env.notes), [env.notes]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorState>("");
+  const changed = notes.trim() !== env.notes;
+  useUnsaved(changed);
+  usePreventUnload(changed || busy);
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try { setNotes((await ipc.setNotes(env.id, notes)).notes); await refresh(); }
+    catch (reason) { setError(normalizeAppError(reason)); }
+    finally { setBusy(false); }
+  };
+  return <form className={panel} aria-label={t("environments.notes")} onSubmit={(event) => { event.preventDefault(); if (changed && !busy) void save(); }}>
+    <PanelHeader><h3 id={`notes-${env.id}`}>{t("environments.notes")}</h3>
+      {changed && <span className="inline-flex gap-1.5"><Button size="sm" variant="ghost" disabled={busy} onClick={() => { setNotes(env.notes); setError(""); }}>{t("common.cancel")}</Button><Button size="sm" type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button></span>}
+    </PanelHeader>
+    <div className={cx(panelBody, "grid gap-1.5")}>
+      <textarea aria-labelledby={`notes-${env.id}`} aria-describedby={`notes-hint-${env.id}`} className="w-full min-h-16 resize-y" rows={Math.min(8, Math.max(2, notes.split("\n").length))} maxLength={2000} disabled={busy}
+        placeholder={t("environments.notesPlaceholder")} value={notes} onChange={(event) => setNotes(event.target.value)} />
+      <p id={`notes-hint-${env.id}`} className="text-fg-3 text-xs">{t("environments.notesHint")}</p>
+      {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
+    </div>
+  </form>;
 }
 
 /** `renaming` changes to start editing with the name focused (F2 in the list). */

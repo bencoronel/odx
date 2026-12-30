@@ -33,6 +33,7 @@ export type BundleEnvironment = {
   project?: string | null;
   stage?: Stage | null;
   tags: string[];
+  notes?: string;
   /** Optional proxy profile name (or `"__direct__"`) to pre-select on import; never includes proxy credentials. */
   proxy_name?: string | null;
 };
@@ -174,6 +175,7 @@ function parseBundleEnvironments(raw: unknown): BundleEnvironment[] {
       project: typeof e.project === "string" && e.project.trim() ? e.project.trim() : null,
       stage: (["dev", "test", "pre", "pro"].includes(String(e.stage)) ? String(e.stage) : null) as Stage | null,
       tags: Array.isArray(e.tags) ? e.tags.filter((t): t is string => typeof t === "string" && !!t.trim()) : [],
+      ...(typeof e.notes === "string" && e.notes.trim() ? { notes: e.notes.trim() } : {}),
       ...(typeof e.proxy_name === "string" && e.proxy_name.trim() ? { proxy_name: e.proxy_name.trim() } : {}),
     };
     if (!env.name || !env.url || !env.database) continue;
@@ -580,6 +582,7 @@ export default function TeamBundlePanel({
         project: e.project ?? null,
         stage: e.stage ?? null,
         tags: e.tags,
+        ...(e.notes ? { notes: e.notes } : {}),
         ...(source.envProxyNames[e.id] ? { proxy_name: source.envProxyNames[e.id] } : {}),
       })),
       ...(exportedProxies.length ? { proxies: exportedProxies } : {}),
@@ -1085,6 +1088,7 @@ export default function TeamBundlePanel({
         context: {},
       });
       if (env.tags.length) await ipc.setTags(created.id, env.tags).catch(notSaved(env.name));
+      if (env.notes) await ipc.setNotes(created.id, env.notes).catch(notSaved(env.name));
       if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch(notSaved(env.name));
       if (env.project || env.stage) await ipc.setOrganization(created.id, env.project ?? null, env.stage ?? null).catch(notSaved(env.name));
       await relinkDashboardsForEnvironment(created);
@@ -1536,6 +1540,7 @@ export default function TeamBundlePanel({
                         tags: env.tags,
                         project: env.project ?? "",
                         stage: env.stage ?? null,
+                        notes: env.notes,
                       })}
                     >
                       <Icon name="external" />

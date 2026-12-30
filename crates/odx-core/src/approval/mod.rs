@@ -167,6 +167,7 @@ mod tests {
             tags: vec![],
             project: None,
             stage: None,
+            notes: String::new(),
             proxy: Default::default(),
         };
         let mut approval = Approval::new(
@@ -226,6 +227,7 @@ mod tests {
             tags: vec![],
             project: None,
             stage: None,
+            notes: String::new(),
             proxy: Default::default(),
         };
         let mut approval = Approval::new(

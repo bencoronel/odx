@@ -14,6 +14,7 @@ vi.mock("./ipc", () => ({
     proxies: vi.fn(),
     saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined),
     setTags: vi.fn().mockResolvedValue({}),
+    setNotes: vi.fn().mockResolvedValue({}),
     setOrganization: vi.fn().mockResolvedValue({}),
     views: vi.fn(),
     dashboards: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("./ipc", () => ({
 beforeEach(() => {
   localStorage.clear();
   vi.mocked(ipc.environments).mockResolvedValue([
-    envFixture({ id: "e1", name: "Acme Pro", url: "https://erp.acme.es", database: "acme_prod", login: "secret-admin@acme.es", project: "Acme", stage: "pro", tags: ["erp"] }),
+    envFixture({ id: "e1", name: "Acme Pro", url: "https://erp.acme.es", database: "acme_prod", login: "secret-admin@acme.es", project: "Acme", stage: "pro", tags: ["erp"], notes: "Ask before deleting" }),
   ]);
   vi.mocked(ipc.saveEnvironment).mockReset().mockImplementation(async (draft) => envFixture({ id: `new-${draft.name}`, name: draft.name, url: draft.url, database: draft.database, login: draft.login }));
   vi.mocked(ipc.checkDraft).mockReset().mockResolvedValue({ environment_id: "", status: "ok", server_version: "18.0", latency_ms: 42, error: null, http_status: 200, network_error: null });
@@ -67,7 +68,7 @@ it("exports a team bundle with zero users or API keys", async () => {
   const parsed = JSON.parse(rawJson);
   expect(parsed.version).toBe(1);
   expect(parsed.environments).toEqual([
-    { name: "Acme Pro", url: "https://erp.acme.es", database: "acme_prod", protocol: "legacy_jsonrpc", project: "Acme", stage: "pro", tags: ["erp"] },
+    { name: "Acme Pro", url: "https://erp.acme.es", database: "acme_prod", protocol: "legacy_jsonrpc", project: "Acme", stage: "pro", tags: ["erp"], notes: "Ask before deleting" },
   ]);
   expect(parsed.views).toHaveLength(1);
   expect(parsed.tag_colors).toEqual({ erp: "#14b8a6" });
@@ -352,7 +353,7 @@ it("saves a plugin with other rules behind the same page as a copy, and skips on
 it("says which part of an imported environment was not saved", async () => {
   vi.mocked(ipc.setTags).mockRejectedValueOnce({ code: "app.persistence" });
   const bundleJson = JSON.stringify({ version: 1, exported_at: "2026-12-03T10:00:00Z", views: [], global_rules: [], snippets: [], tag_colors: {},
-    environments: [{ name: "Beta Test", url: "https://beta.example.com", database: "beta_db", protocol: "auto", tags: ["qa"] }] });
+    environments: [{ name: "Beta Test", url: "https://beta.example.com", database: "beta_db", protocol: "auto", tags: ["qa"], notes: "Ask first" }] });
   render(<TeamBundlePanel />);
   const file = new File([bundleJson], "team.json", { type: "application/json" });
   Object.defineProperty(file, "text", { value: () => Promise.resolve(bundleJson) });
@@ -363,6 +364,7 @@ it("says which part of an imported environment was not saved", async () => {
   fireEvent.change(screen.getByLabelText("Beta Test — API key or password"), { target: { value: "fictional-key" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect((await screen.findByRole("alert")).textContent).toMatch(/^Beta Test was only partly saved: ./);
+  expect(ipc.setNotes).toHaveBeenCalledWith("new-Beta Test", "Ask first");
 });
 
 it("imports the rest of a bundle when one item is refused, and names it", async () => {

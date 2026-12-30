@@ -239,6 +239,12 @@ impl Core {
             .filter(|e| client.environment_ids.contains(&e.id))
             .collect();
         envs.sort_by(|a, b| a.name.cmp(&b.name));
+        // Half a note can say the opposite of the whole one.
+        let trunc = if envs.iter().any(|e| !e.notes.is_empty()) {
+            0
+        } else {
+            trunc
+        };
         let data = envs
             .iter()
             .map(|e| {
@@ -251,6 +257,9 @@ impl Core {
                     "context": e.context,
                     "tags": e.tags,
                 });
+                if !e.notes.is_empty() {
+                    row["notes"] = json!(e.notes);
+                }
                 if e.needs_sign_in {
                     row["needs_sign_in"] = json!(true);
                 }

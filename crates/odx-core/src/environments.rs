@@ -55,6 +55,8 @@ pub struct EnvironmentView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub stage: Option<Stage>,
+    #[serde(default)]
+    pub notes: String,
 }
 
 impl EnvironmentView {
@@ -79,6 +81,7 @@ impl EnvironmentView {
             tags: e.tags.clone(),
             project: e.project.clone(),
             stage: e.stage,
+            notes: e.notes.clone(),
         }
     }
 }
@@ -292,6 +295,21 @@ impl Core {
         v.update(|data| {
             let env = data.environment_mut(id)?;
             env.tags = tags;
+            view = Some(EnvironmentView::new(env, now));
+            Ok(())
+        })?;
+        view.ok_or(OdxError::EnvironmentNotFound)
+    }
+    /// Notes only inform agents; they keep the revision and pending approvals.
+    pub async fn set_environment_notes(&self, id: &str, notes: &str) -> Result<EnvironmentView> {
+        let notes = crate::config::normalize_notes(notes)?;
+        let mut s = self.inner.lock().await;
+        let v = s.vault_mut()?;
+        let now = v.now();
+        let mut view = None;
+        v.update(|data| {
+            let env = data.environment_mut(id)?;
+            env.notes = notes;
             view = Some(EnvironmentView::new(env, now));
             Ok(())
         })?;

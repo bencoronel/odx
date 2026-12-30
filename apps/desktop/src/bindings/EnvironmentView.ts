@@ -5,4 +5,4 @@ import type { Protocol } from "./Protocol";
 import type { Stage } from "./Stage";
 import type { WriteMode } from "./WriteMode";
 
-export type EnvironmentView = { id: string, name: string, url: string, database: string, login: string, protocol: Protocol, detected_protocol?: Protocol, context: Record<string, unknown>, write_mode: WriteMode, write_until: string | null, has_secret: boolean, credential_provider?: CredentialProvider, credential_expires_at?: string, needs_sign_in: boolean, source?: EnvironmentSourceRef, tags: Array<string>, project?: string, stage?: Stage, };
+export type EnvironmentView = { id: string, name: string, url: string, database: string, login: string, protocol: Protocol, detected_protocol?: Protocol, context: Record<string, unknown>, write_mode: WriteMode, write_until: string | null, has_secret: boolean, credential_provider?: CredentialProvider, credential_expires_at?: string, needs_sign_in: boolean, source?: EnvironmentSourceRef, tags: Array<string>, project?: string, stage?: Stage, notes: string, };

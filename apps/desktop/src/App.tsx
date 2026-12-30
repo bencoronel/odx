@@ -533,6 +533,7 @@ export default function App() {
     if (tags.length) await ipc.setTags(created.id, tags).catch((reason) => setError(normalizeAppError(reason)));
     if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch((reason) => setError(normalizeAppError(reason)));
     if (org && (org.project || org.stage)) await ipc.setOrganization(created.id, org.project, org.stage).catch((reason) => setError(normalizeAppError(reason)));
+    if (org?.notes) await ipc.setNotes(created.id, org.notes).catch((reason) => setError(normalizeAppError(reason)));
     return created;
   }));
   const updateEnvironment: EnvProps["update"] = useStable((id, draft) => mutate(() => ipc.updateEnvironment(id, draft)));

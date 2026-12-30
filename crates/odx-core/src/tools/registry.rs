@@ -146,7 +146,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "envs",
         title: "Environments",
-        description: "Odoo environments granted to this client, with their project, stage (dev/test/pre/pro), write modes and tags. Makes no Odoo calls.",
+        description: "Odoo environments granted to this client, with their project, stage (dev/test/pre/pro), write modes and tags. notes is what the user wants known before working in an environment: follow it. Makes no Odoo calls.",
         read_only: true,
         destructive: false,
         access: Access::Any,

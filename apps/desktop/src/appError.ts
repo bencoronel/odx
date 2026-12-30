@@ -74,6 +74,7 @@ export const codeKeys: Record<string, string> = {
   "validation.context.empty_or_duplicate_key": "errors.validation.contextEmptyOrDuplicateKey",
   "validation.context.object_required": "errors.validation.contextObjectRequired",
   "validation.context.json_invalid": "settingsTable.errors.contextJsonInvalid",
+  "validation.environment.notes_too_long": "errors.validation.environmentNotesTooLong",
   "validation.headers.name_required": "settingsTable.errors.headerName",
   "validation.context.key_required": "settingsTable.errors.contextKey",
   "validation.context.too_large": "errors.validation.contextTooLarge",

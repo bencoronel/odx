@@ -104,6 +104,9 @@ pub struct Environment {
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
+    /// What agents should know before working here; every one reads it in `envs`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     pub revision: u64,
     /// Separate from `revision` so credential renewal invalidates cached Odoo logins without revoking pending approvals.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -274,6 +277,7 @@ impl EnvironmentDraft {
             tags: Vec::new(),
             project: None,
             stage: None,
+            notes: String::new(),
             revision: 1,
             credential_revision: 1,
             credential_provider,
@@ -352,6 +356,19 @@ pub fn normalize_tags(tags: &[String]) -> Result<Vec<String>> {
         ));
     }
     Ok(out)
+}
+
+/// Long enough for a dozen instructions; every agent reads all of them on every start.
+const MAX_NOTES_CHARS: usize = 2000;
+pub fn normalize_notes(notes: &str) -> Result<String> {
+    let notes = notes.trim();
+    if notes.chars().count() > MAX_NOTES_CHARS {
+        return Err(OdxError::validation(
+            "validation.environment.notes_too_long",
+            "notes are limited to 2000 characters",
+        ));
+    }
+    Ok(notes.to_owned())
 }
 
 impl Drop for EnvironmentDraft {
@@ -651,6 +668,7 @@ impl Default for Environment {
             tags: Vec::new(),
             project: None,
             stage: None,
+            notes: String::new(),
             revision: 0,
             credential_revision: 0,
             credential_provider: None,

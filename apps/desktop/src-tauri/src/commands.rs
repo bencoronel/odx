@@ -367,6 +367,16 @@ pub async fn environment_tags_set(
         .map_err(AppError::from)
 }
 #[tauri::command]
+pub async fn environment_notes_set(
+    id: String,
+    notes: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EnvironmentView, AppError> {
+    core.set_environment_notes(&id, &notes)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
 pub async fn environment_organization_set(
     id: String,
     project: Option<String>,

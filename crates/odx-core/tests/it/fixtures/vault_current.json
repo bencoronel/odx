@@ -36,6 +36,7 @@
       ],
       "project": "fixture-project",
       "stage": "pre",
+      "notes": "Ask before deleting.",
       "revision": 4,
       "secret": "fixture-secret",
       "proxy": {

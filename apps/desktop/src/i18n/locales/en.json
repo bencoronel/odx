@@ -920,7 +920,10 @@
     "signInRunning": "Signing in…",
     "searchTagsAndFacts": "Search tags and metadata",
     "moreFacts_one": "{{count}} more value: search to find it.",
-    "moreFacts_other": "{{count}} more values: search to find them."
+    "moreFacts_other": "{{count}} more values: search to find them.",
+    "notes": "Notes for agents",
+    "notesPlaceholder": "For example: this is a training copy. Ask before deleting records.",
+    "notesHint": "Every agent reads them before working here, and team bundles include them. Do not write passwords."
   },
   "headerInput": {
     "suggestionsFor": "Suggestions for {{field}}",
@@ -1444,7 +1447,8 @@
       "environmentCredentialProviderMissing": "This environment does not use a plugin credential flow.",
       "environmentBatchSignInEmpty": "There are no environments to sign in to.",
       "undoUnavailable": "This write cannot be undone automatically.",
-      "undoChanged": "The records changed after you opened this. Check the new values and undo again."
+      "undoChanged": "The records changed after you opened this. Check the new values and undo again.",
+      "environmentNotesTooLong": "Notes can have at most 2000 characters."
     },
     "codes": {
       "locked": "The vault is locked.",

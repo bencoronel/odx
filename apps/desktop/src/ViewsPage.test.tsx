@@ -51,7 +51,7 @@ const envs: Environment[] = [
     write_mode: "read_only",
     write_until: null,
     has_secret: true,
-    needs_sign_in: false,
+    needs_sign_in: false, notes: "",
     tags: [],
     project: "Acme",
     stage: "pro",

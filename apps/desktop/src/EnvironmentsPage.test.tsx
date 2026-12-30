@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setOrganization: vi.fn().mockResolvedValue(undefined), deleteRule: vi.fn().mockResolvedValue(undefined), activity: vi.fn().mockResolvedValue({ events: [] }) }));
+vi.mock("./ipc", async () => (await import("./test/environmentIpc")).environmentIpc({ saveEnvironmentProxy: vi.fn().mockResolvedValue(undefined), setTags: vi.fn().mockResolvedValue(undefined), setNotes: vi.fn(), setOrganization: vi.fn().mockResolvedValue(undefined), deleteRule: vi.fn().mockResolvedValue(undefined), activity: vi.fn().mockResolvedValue({ events: [] }) }));
 // Last connection check per environment id: "ok", "auth_failed" or "unreachable"; absent means unchecked.
 const health = vi.hoisted(() => new Map<string, string>());
 vi.mock("./HealthChip", () => ({
@@ -878,4 +878,21 @@ it("shows the environments with open writes also when the request is what opens 
   const open: Environment = { ...env, id: "open", name: "Open one", write_mode: "permanent" };
   render(withProps({ envs: [env, open], openWritesSignal: 1 }));
   expect(screen.getAllByRole("option").map((option) => option.getAttribute("data-id"))).toEqual(["open"]);
+});
+
+it("saves the notes agents read and keeps what was typed when that fails", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(ipc.setNotes).mockRejectedValueOnce({ code: "app.persistence" }).mockImplementation(async (id, notes) => ({ ...env, id, notes: notes.trim() }));
+  render(withProps({ refresh }));
+  const form = within(screen.getByRole("form", { name: "Notes for agents" }));
+  expect(form.queryByRole("button", { name: "Save" })).toBeNull();
+  const box = form.getByRole("textbox", { name: "Notes for agents" }) as HTMLTextAreaElement;
+  fireEvent.change(box, { target: { value: "Ask before deleting " } });
+  fireEvent.click(form.getByRole("button", { name: "Save" }));
+  await form.findByRole("alert");
+  expect(box.value).toBe("Ask before deleting ");
+  fireEvent.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(vi.mocked(ipc.setNotes).mock.calls.at(-1)).toEqual([env.id, "Ask before deleting "]);
+  expect(box.value).toBe("Ask before deleting");
 });
