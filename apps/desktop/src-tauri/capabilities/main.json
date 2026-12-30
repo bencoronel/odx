@@ -64,6 +64,8 @@
     "allow-mcp-disconnect",
     "allow-activity-list",
     "allow-activity-detail",
+    "allow-activity-undo-preview",
+    "allow-activity-undo",
     "allow-shell-call",
     "allow-shell-history-list",
     "allow-shell-history-add",

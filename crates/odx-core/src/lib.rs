@@ -26,6 +26,7 @@ pub mod security;
 pub(crate) mod shell;
 pub(crate) mod tools;
 pub mod transports;
+pub(crate) mod undo;
 pub(crate) mod vault;
 pub(crate) mod views;
 
@@ -79,6 +80,7 @@ pub use tools::mutations::call_effect;
 pub use tools::registry::{ToolDefinition, tool_definitions};
 pub use tools::terminal::DesktopRequest;
 pub use transports::socket::{config_dir, home_dir, runtime_dir};
+pub use undo::{UndoChange, UndoPreview};
 pub use vault::Vault;
 pub use views::{
     AlertCondition, SavedView, SavedViewDraft, ViewAlert, ViewRunResult, ViewRunSummary,

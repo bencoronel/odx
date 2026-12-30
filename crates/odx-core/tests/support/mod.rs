@@ -26,6 +26,8 @@ mod counts;
 mod json2;
 #[path = "proxy.rs"]
 pub mod proxy;
+#[path = "store.rs"]
+mod store;
 #[path = "xmlrpc.rs"]
 mod xmlrpc;
 
@@ -180,6 +182,17 @@ async fn jsonrpc(
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if model == "x.store"
+            && let Some(result) = counts.store.respond(m, &positional, kwargs)
+        {
+            if m == "write" {
+                counts.writes.fetch_add(1, Ordering::SeqCst);
+                if counts.lose_response.swap(false, Ordering::SeqCst) {
+                    return StatusCode::BAD_GATEWAY.into_response();
+                }
+            }
+            return Json(json!({"jsonrpc":"2.0","id":body["id"],"result":result})).into_response();
+        }
         if let Some(answer) = composite::respond(db, model, m, &positional, kwargs) {
             counts.queries.fetch_add(1, Ordering::SeqCst);
             return match answer {

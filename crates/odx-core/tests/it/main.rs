@@ -39,5 +39,6 @@ mod subscriptions;
 mod terminal;
 mod tools;
 mod transports;
+mod undo;
 mod unlock;
 mod vault_format;

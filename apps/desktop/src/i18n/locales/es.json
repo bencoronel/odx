@@ -990,7 +990,24 @@
     "resizeDetail": "Redimensionar detalle de actividad",
     "time": "Hora",
     "operation": "Operación",
-    "outcome": "Resultado"
+    "outcome": "Resultado",
+    "undo": {
+      "action": "Deshacer…",
+      "title": "Deshacer esta escritura",
+      "description": "{{model}} en {{environment}}. Cada valor vuelve a ser el que había antes de esta escritura.",
+      "loading": "Comparando con Odoo…",
+      "nothing": "Odoo ya tiene los valores anteriores. No hay nada que deshacer.",
+      "changedSince": "Los valores marcados se cambiaron otra vez después de esta escritura. Al deshacer también se pierden esos cambios.",
+      "missing_one": "El registro {{ids}} ya no existe o no se puede leer. Se queda fuera.",
+      "missing_other": "Los registros {{ids}} ya no existen o no se pueden leer. Se quedan fuera.",
+      "record": "Registro",
+      "now": "Ahora en Odoo",
+      "before": "Vuelve a",
+      "later": "cambiado después",
+      "confirm": "Deshacer",
+      "more_one": "y {{count}} cambio más",
+      "more_other": "y {{count}} cambios más"
+    }
   },
   "shell": {
     "initial": "Odx Terminal · \\? para ver la ayuda",
@@ -1425,7 +1442,9 @@
       "dashboardTagTooLong": "Cada etiqueta del dashboard puede tener como máximo 40 caracteres.",
       "environmentCredentialProviderInvalid": "El plugin del flujo de credenciales seleccionado no está disponible o no cubre este entorno.",
       "environmentCredentialProviderMissing": "Este entorno no usa un flujo de credenciales de plugin.",
-      "environmentBatchSignInEmpty": "No hay entornos en los que iniciar sesión."
+      "environmentBatchSignInEmpty": "No hay entornos en los que iniciar sesión.",
+      "undoUnavailable": "Esta escritura no se puede deshacer automáticamente.",
+      "undoChanged": "Los registros cambiaron después de abrir esta ventana. Revisa los valores nuevos y vuelve a deshacer."
     },
     "codes": {
       "locked": "El almacén está bloqueado.",

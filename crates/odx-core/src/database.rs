@@ -96,7 +96,11 @@ impl Database {
         connection.execute_batch(
             "CREATE INDEX IF NOT EXISTS activity_environment_date ON activity(environment_id,at DESC,activity_key DESC);
             CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);
-            CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);",
+            CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS undo (activity_key TEXT PRIMARY KEY, data BLOB NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS undo_added AFTER INSERT ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes+length(new.data) WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS undo_removed AFTER DELETE ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes-length(old.data) WHERE id=1; END;
+            CREATE TRIGGER IF NOT EXISTS undo_forgotten AFTER DELETE ON activity BEGIN DELETE FROM undo WHERE activity_key=old.activity_key; END;",
         )?;
         Ok(Self {
             path: path.to_owned(),

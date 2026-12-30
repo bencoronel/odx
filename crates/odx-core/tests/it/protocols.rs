@@ -863,8 +863,8 @@ async fn uncertain_writes_are_not_repeated_nor_retried_on_another_protocol() {
             "{protocol:?} {error:?}"
         );
         assert_eq!(f.sim.counts.writes(), 1);
-        // Dispatch once through the configured protocol; no retry or JSON-RPC fallback.
-        assert_eq!(f.upstream_requests(), before + 1);
+        // The read that makes it undoable, then one dispatch: no retry or JSON-RPC fallback.
+        assert_eq!(f.upstream_requests(), before + 2);
         assert_eq!(
             f.sim.counts.logins(),
             if protocol == Protocol::Xmlrpc { 1 } else { 0 }

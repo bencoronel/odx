@@ -12,6 +12,8 @@ pub(super) struct InFlight {
 
 #[derive(Clone, Default)]
 pub struct Counts {
+    /// What `x.store` holds.
+    pub store: Arc<super::store::Store>,
     pub(super) held_databases: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     pub(super) open_held: Arc<Notify>,
     pub(super) in_flight: Arc<std::sync::Mutex<InFlight>>,

@@ -97,5 +97,10 @@
   "proxies": [],
   "default_proxy": null,
   "tag_colors": {},
+  "backup": {
+    "enabled": false,
+    "folder": "/tmp/fixture-backups",
+    "last_at": "2026-12-01T17:51:37.172994873Z"
+  },
   "clock_floor": "2026-12-01T17:51:37.355270Z"
 }

@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 
-export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "arrow" | "shield"
+export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "undo" | "arrow" | "shield"
   | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "message" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner" | "calendar" | "tick";
 
 const paths: Record<IconName, string> = {
@@ -15,6 +15,7 @@ const paths: Record<IconName, string> = {
   unlock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 7.5-2",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5",
   moon: "M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13z",
+  undo: "M9 14 4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3",
   refresh: "M20 11a8 8 0 0 0-14.7-4.4L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.7 4.4L20 16 M20 20v-4h-4",
   arrow: "M5 12h14 M14 7l5 5-5 5",
   shield: "M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z",

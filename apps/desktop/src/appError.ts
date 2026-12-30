@@ -152,6 +152,8 @@ export const codeKeys: Record<string, string> = {
   "validation.settings.concurrency_order": "errors.validation.settingsConcurrencyOrder",
   "validation.settings.config_too_large": "errors.validation.settingsConfigTooLarge",
   "validation.settings.out_of_range": "errors.validation.settingsOutOfRange",
+  "validation.undo.changed": "errors.validation.undoChanged",
+  "validation.undo.unavailable": "errors.validation.undoUnavailable",
   "validation.vault.already_exists": "errors.validation.vaultAlreadyExists",
   "validation.vault.already_unlocked": "errors.validation.vaultAlreadyUnlocked",
   "validation.vault.password_empty": "errors.validation.vaultPasswordEmpty",

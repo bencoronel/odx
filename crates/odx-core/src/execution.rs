@@ -553,13 +553,27 @@ impl Core {
                 return Err(error);
             }
         };
+        let sent_args = (call.args)(uid);
+        let previous = if call.write {
+            self.previous_values(
+                env,
+                uid,
+                call.model,
+                call.method,
+                &sent_args,
+                &call.kwargs,
+                up,
+            )
+            .await
+        } else {
+            None
+        };
         let send_with = match before_send().await {
             // Built before the wait, it may hold the old credential; never replace a newer one.
             Ok(prepared) if prepared.credential_revision < env.credential_revision => env.clone(),
             Ok(prepared) => prepared,
             Err(error) => return not_sent(audit, error).await,
         };
-        let sent_args = (call.args)(uid);
         let policy_args = sent_args.clone();
         let policy_kwargs = call.kwargs.clone();
         let initial_policy = call.initial_policy;
@@ -636,6 +650,15 @@ impl Core {
             Err(_) => AuditOutcome::Failed,
         };
         open.0 = None;
+        // Odoo may have applied it: keep what it replaced before saying how it ended.
+        if let Some(previous) = previous
+            && matches!(outcome, AuditOutcome::Succeeded | AuditOutcome::Uncertain)
+        {
+            let (log, id) = (audit.log.clone(), audit.id.clone());
+            let kept =
+                tokio::task::spawn_blocking(move || log.keep_previous(&id, &previous)).await;
+            audit.details.undoable = matches!(kept, Ok(Ok(())));
+        }
         let logged = self
             .log_outcome_as(audit, actor, &env.id, operation, outcome)
             .await;

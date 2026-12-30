@@ -72,6 +72,25 @@ pub async fn activity_detail(
         .await
         .map_err(AppError::from)
 }
+/// What undoing a write would change, compared with Odoo now.
+#[tauri::command]
+pub async fn activity_undo_preview(
+    request_id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::UndoPreview, AppError> {
+    core.undo_preview(request_id).await.map_err(AppError::tool)
+}
+/// Put back what the preview showed; `seen` is the preview's own mark.
+#[tauri::command]
+pub async fn activity_undo(
+    request_id: String,
+    seen: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<usize, AppError> {
+    core.undo_write(request_id, &seen)
+        .await
+        .map_err(AppError::tool)
+}
 /// Table windows only repeat a read to add a column: never a confirmed write or an agent's identity.
 fn window_may_call(label: &str, call: &odx_core::ShellCall) -> bool {
     label == "main" || !(call.confirmed || call.client_id.is_some())

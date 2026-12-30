@@ -121,7 +121,7 @@ export function RecordIds({ ids, limit = 10, className }: { ids: number[]; limit
   return <span className={cx("mono text-xs text-fg-2", className)}>{ids.map((id) => `#${id}`).join(", ")}</span>;
 }
 
-function CellValue({ value }: { value: unknown }) {
+export function CellValue({ value }: { value: unknown }) {
   const { t } = useTranslation();
   const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
   const steps = relationSteps(value);

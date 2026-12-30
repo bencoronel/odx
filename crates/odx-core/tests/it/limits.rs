@@ -590,7 +590,9 @@ async fn mutation_meta_reports_upstream_metrics_and_separates_approval_wait() {
     let mut report = Vec::new();
     let mut check = |round: &str, out: &ToolOutput, logins: usize, bytes: usize, approved: bool| {
         let meta = &out.meta;
-        assert_eq!(meta["upstream_calls"], json!(1 + logins), "{round}");
+        // A `write` first reads what it replaces.
+        let read = usize::from(round.contains("write with login"));
+        assert_eq!(meta["upstream_calls"], json!(1 + logins + read), "{round}");
         assert_eq!(meta["upstream_bytes"], json!(bytes), "{round}");
         let upstream_ms = meta["upstream_ms"].as_u64().expect("upstream_ms");
         let wait_ms = meta["approval_wait_ms"].as_u64().expect("approval_wait_ms");
@@ -668,7 +670,7 @@ async fn mutation_meta_reports_upstream_metrics_and_separates_approval_wait() {
             false,
         );
     }
-    assert!(report[0].starts_with("first approved write with login: upstream_calls=2"));
+    assert!(report[0].starts_with("first approved write with login: upstream_calls=3"));
     // Known-read call uses the read path with identical metrics.
     let out = f
         .core

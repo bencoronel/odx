@@ -15,4 +15,8 @@ authorization?: Authorization, policy_rules?: Array<RuleTrace>, redacted_fields?
 /**
  * Plugin context rules that changed the call's context, as `plugin name/rule id`.
  */
-context_rules?: Array<string>, };
+context_rules?: Array<string>, 
+/**
+ * The values this write replaced are kept, so it can be undone.
+ */
+undoable?: boolean, };

@@ -7,6 +7,7 @@ import { ipc, type AuditDetails, type AuditPayload, type ActivityCursor, type Ac
 import { Icon } from "./Icon";
 import { RuleDialog, fromActivity } from "./RulesPanel";
 import SearchField from "./SearchField";
+import UndoDialog from "./UndoDialog";
 import { STAGES, StageBadge, stageShortLabel } from "./StageBadge";
 import { MoreMenu } from "./Menu";
 import { useTranslation } from "react-i18next";
@@ -89,6 +90,7 @@ function Detail({ event, stage, filterBy, openInShell }: {
   const [detail, setDetail] = useState<AuditDetails | null | undefined>(undefined);
   const [ruleNames, setRuleNames] = useState<Record<string, string>>({});
   const [creatingRule, setCreatingRule] = useState(false);
+  const [undoing, setUndoing] = useState(false);
   useEffect(() => {
     if (!event.request_id) { setDetail(null); return; }
     let live = true;
@@ -127,7 +129,9 @@ function Detail({ event, stage, filterBy, openInShell }: {
       <Chip tone={outcome.tone}>{outcomes[event.outcome] ? t(outcome.label as "activity.outcomes.succeeded") : outcome.label}</Chip>
       {model && <Button size="sm" onClick={() => setCreatingRule(true)}><Icon name="shield" />{t("rules.create")}</Button>}
       {replay && <Button size="sm" onClick={() => openInShell!(event.environment_name!, replay)}><Icon name="terminal" />{t("activity.replay")}</Button>}
+      {detail?.undoable && event.environment_name && <Button size="sm" onClick={() => setUndoing(true)}><Icon name="undo" />{t("activity.undo.action")}</Button>}
     </header>
+    {undoing && <UndoDialog requestId={event.request_id!} close={() => setUndoing(false)} />}
     {creatingRule && <RuleDialog initial={fromActivity(event, detail?.request)} open onOpenChange={(open) => { if (!open) setCreatingRule(false); }} onSaved={() => setCreatingRule(false)} />}
     {detail === undefined ? null : !detail ? <p className="text-fg-3 text-sm">{t("activity.oldRecord")}</p> : <>
       {detail.request && <Payload title={t("activity.request")} payload={detail.request} />}

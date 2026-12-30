@@ -259,3 +259,26 @@ it("asks the core for the environments of a stage, so older matches are not miss
   fireEvent.click(screen.getByRole("radio", { name: /^PRO/ }));
   await waitFor(() => expect(calls).toHaveBeenLastCalledWith(null, { environment_ids: ["env-A"] }));
 });
+
+it("undoes a write after showing what would change, and shows it again when Odoo changed meanwhile", async () => {
+  const write: Fixture = { ...event("res.partner", true), details: { undoable: true } as AuditDetails };
+  detailsOf(write);
+  vi.spyOn(ipc, "activity").mockResolvedValue({ events: [write], next_cursor: null });
+  const change = { id: 7, field: "name", before: "Before", current: "Agent", changed_since: false };
+  vi.spyOn(ipc, "undoPreview")
+    .mockResolvedValueOnce({ environment_name: "A", model: "res.partner", changes: [change], missing: [9], seen: "one" })
+    .mockResolvedValue({ environment_name: "A", model: "res.partner", changes: [{ ...change, current: "Person", changed_since: true }], missing: [9], seen: "two" });
+  const undo = vi.spyOn(ipc, "undoWrite").mockRejectedValueOnce({ code: "validation.undo.changed" }).mockResolvedValue(1);
+  render(<ActivityPage envs={[]} refreshKey={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Undo…" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(await within(dialog).findByText("Agent")).toBeTruthy();
+  expect(within(dialog).getByText(/Record #9 no longer exists/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));
+  expect(await within(dialog).findByText("Person")).toBeTruthy();
+  expect(within(dialog).getByText("changed later")).toBeTruthy();
+  expect(within(dialog).getByText(/changed after you opened this/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(undo.mock.calls).toEqual([["res.partner", "one"], ["res.partner", "two"]]);
+});

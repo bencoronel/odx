@@ -40,4 +40,9 @@ CREATE INDEX dashboard_revisions_dash ON dashboard_revisions(dashboard_id, repla
 CREATE INDEX dashboard_revisions_time ON dashboard_revisions(replaced_at ASC);
 -- Themes, plugins and plugin storage (extensions.rs); kind tells them apart.
 CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);
+-- What each write replaced (undo.rs); it goes with its activity row and counts as history.
+CREATE TABLE IF NOT EXISTS undo (activity_key TEXT PRIMARY KEY, data BLOB NOT NULL);
+CREATE TRIGGER IF NOT EXISTS undo_added AFTER INSERT ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes+length(new.data) WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS undo_removed AFTER DELETE ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes-length(old.data) WHERE id=1; END;
+CREATE TRIGGER IF NOT EXISTS undo_forgotten AFTER DELETE ON activity BEGIN DELETE FROM undo WHERE activity_key=old.activity_key; END;
 PRAGMA user_version=5;

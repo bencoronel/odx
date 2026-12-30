@@ -145,6 +145,10 @@ pub struct AuditDetails {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub context_rules: Vec<String>,
+    /// The values this write replaced are kept, so it can be undone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    pub undoable: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
@@ -453,7 +457,7 @@ impl Write for PreviewWriter {
         Ok(())
     }
 }
-fn sensitive_key(key: &str) -> bool {
+pub(crate) fn sensitive_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase().replace('-', "_");
     [
         "password",
@@ -763,6 +767,34 @@ impl AuditLog {
 }
 
 impl AuditLog {
+    /// Keep what a write replaced, for `undo.rs`.
+    pub(crate) fn keep_previous(
+        &self,
+        request_id: &str,
+        previous: &crate::undo::Previous,
+    ) -> Result<()> {
+        let data = zeroize::Zeroizing::new(serde_json::to_vec(previous)?);
+        self.database.transaction(|tx| {
+            tx.execute(
+                "INSERT INTO undo(activity_key,data) VALUES(?1,?2)",
+                rusqlite::params![format!("request:{request_id}"), data.as_slice()],
+            )?;
+            Ok(())
+        })
+    }
+    pub(crate) fn previous(&self, request_id: &str) -> Result<Option<crate::undo::Previous>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.database.lock()?;
+        let data: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT data FROM undo WHERE activity_key=?1",
+                [format!("request:{request_id}")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        data.map(|data| serde_json::from_slice(&data).map_err(crate::security::decode_error))
+            .transpose()
+    }
     /// Details of the latest event of one request.
     pub fn details(&self, request_id: &str) -> Result<Option<AuditDetails>> {
         use rusqlite::OptionalExtension;

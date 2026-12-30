@@ -990,7 +990,24 @@
     "resizeDetail": "Resize activity detail",
     "time": "Time",
     "operation": "Operation",
-    "outcome": "Outcome"
+    "outcome": "Outcome",
+    "undo": {
+      "action": "Undo…",
+      "title": "Undo this write",
+      "description": "{{model}} in {{environment}}. Each value goes back to what it was before this write.",
+      "loading": "Comparing with Odoo…",
+      "nothing": "Odoo already has the earlier values. There is nothing to undo.",
+      "changedSince": "Marked values were changed again after this write. Undoing replaces those later changes too.",
+      "missing_one": "Record {{ids}} no longer exists or cannot be read. It is left out.",
+      "missing_other": "Records {{ids}} no longer exist or cannot be read. They are left out.",
+      "record": "Record",
+      "now": "Now in Odoo",
+      "before": "Goes back to",
+      "later": "changed later",
+      "confirm": "Undo",
+      "more_one": "and {{count}} more change",
+      "more_other": "and {{count}} more changes"
+    }
   },
   "shell": {
     "initial": "Odx Terminal · \\? for help",
@@ -1425,7 +1442,9 @@
       "dashboardTagTooLong": "Each dashboard tag can be at most 40 characters.",
       "environmentCredentialProviderInvalid": "The selected credential flow plugin is unavailable or does not cover this environment.",
       "environmentCredentialProviderMissing": "This environment does not use a plugin credential flow.",
-      "environmentBatchSignInEmpty": "There are no environments to sign in to."
+      "environmentBatchSignInEmpty": "There are no environments to sign in to.",
+      "undoUnavailable": "This write cannot be undone automatically.",
+      "undoChanged": "The records changed after you opened this. Check the new values and undo again."
     },
     "codes": {
       "locked": "The vault is locked.",
