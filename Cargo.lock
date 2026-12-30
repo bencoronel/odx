@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "odx-core"
-version = "0.1.0-alpha.11"
+version = "0.1.0-alpha.12"
 dependencies = [
  "axum",
  "bytes",
@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "odx-desktop"
-version = "0.1.0-alpha.11"
+version = "0.1.0-alpha.12"
 dependencies = [
  "gtk",
  "notify-rust",
