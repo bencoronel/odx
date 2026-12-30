@@ -394,6 +394,39 @@ pub async fn plugin_report_health_check(
         .await
         .map_err(AppError::from)
 }
+/// Fetch a declarative HTTP environment source and return its diff against the vault.
+#[tauri::command]
+pub async fn plugin_source_fetch(
+    plugin_id: String,
+    source_id: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EnvironmentSourceDiff, AppError> {
+    core.fetch_environment_source(&plugin_id, &source_id)
+        .await
+        .map_err(AppError::from)
+}
+/// Validate bridge-supplied environment source drafts (rejecting secrets) and return a diff.
+#[tauri::command]
+pub async fn plugin_source_diff(
+    plugin_id: String,
+    source_id: String,
+    drafts: Vec<Value>,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EnvironmentSourceDiff, AppError> {
+    core.diff_bridge_environment_source(&plugin_id, &source_id, drafts)
+        .await
+        .map_err(AppError::from)
+}
+/// Apply only the user-selected imports, updates and removals from an environment source diff.
+#[tauri::command]
+pub async fn plugin_source_apply(
+    apply: odx_core::EnvironmentSourceApply,
+    core: State<'_, Arc<Core>>,
+) -> Result<odx_core::EnvironmentSourceApplyReport, AppError> {
+    core.apply_environment_source(apply)
+        .await
+        .map_err(AppError::from)
+}
 /// The fields of one of a plugin's models; the core checks it is on, may read and names the model.
 #[tauri::command]
 pub async fn plugin_fields(

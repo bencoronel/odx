@@ -3,8 +3,9 @@ import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
+import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type SavedViewDraft, type ServiceStatus } from "./ipc";
 import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
+import EnvironmentSourceDialog from "./EnvironmentSourceDialog";
 import { resolveCredentialFlow } from "./EnvironmentForm";
 import { applyTheme, resolveTheme, type SavedTheme } from "./themes";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -173,6 +174,7 @@ export default function App() {
   const approvalPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("approval")), [enabledPlugins]);
   const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
   const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
+  const sourcePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("environment_sources") && (plugin.environment_sources?.length ?? 0) > 0), [enabledPlugins]);
   useEffect(() => setPendingApprovals(pending), [pending]);
   const enabledRef = useRef(enabledPlugins);
   enabledRef.current = enabledPlugins;
@@ -278,6 +280,15 @@ export default function App() {
   const [modeDecision, setModeDecision] = useState<{ environment: Environment; mode: "temporary" | "permanent" } | null>(null);
   const [minutes, setMinutes] = useState("60");
   const [batchSignIn, setBatchSignIn] = useState<BatchSignInState | null>(null);
+  const [sourceDiff, setSourceDiff] = useState<EnvironmentSourceDiff | null>(null);
+  const syncEnvironmentSource = useStable((pluginId: string, sourceId: string) => {
+    setBusy(true);
+    setError("");
+    void ipc.fetchEnvironmentSource(pluginId, sourceId).then(
+      (diff) => setSourceDiff(diff),
+      (reason) => setError(normalizeAppError(reason)),
+    ).finally(() => setBusy(false));
+  });
   useEffect(() => {
     if (status !== "unlocked") { setBatchSignIn(null); return; }
     const stop = listen<BatchSignInProgress>("credential-batch-progress", ({ payload }) => {
@@ -515,7 +526,7 @@ export default function App() {
   }, []);
   const openPluginFor = useCallback((id: string, env: Environment) => openPlugin(id, { environment: { id: env.id, name: env.name } }), [openPlugin]);
   const renderTabPlugin = useCallback((plugin: Plugin, env: Environment) =>
-    <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} /></PageLoadBoundary>, [envs, openShellFor]);
+    <PageLoadBoundary><PluginPage plugin={plugin} envs={envs} context={{ environment: { id: env.id, name: env.name } }} embedded openShell={openShellFor} onSourceDiff={setSourceDiff} /></PageLoadBoundary>, [envs, openShellFor]);
   const shellActions = useMemo(() => enabledPlugins.flatMap((plugin) => plugin.actions.filter((action) => action.model).map((action): PluginRecordAction => ({
     key: `${plugin.id}:${action.id}`, plugin: plugin.id, action: action.id, label: action.label, icon: isIconName(plugin.icon) ? plugin.icon : "code", model: action.model!,
     run: ({ environment, model, ids }) => openPlugin(plugin.id, { action: action.id, model, ids, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }),
@@ -587,7 +598,7 @@ export default function App() {
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
-        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} onBatchSignIn={startBatchSignIn}
+        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
       {pane("activity", () => <ActivityPage key={activityEnv ?? ""} envs={envs} refreshKey={refreshKey} initialEnvironment={activityEnv} openInShell={openShellFor} />)}
@@ -596,7 +607,7 @@ export default function App() {
         decide={decide} decideMany={decideMany} openInShell={openApprovalInShell} openEnvironment={openEnvironment}
         filter={approvalFilter} setFilter={setApprovalFilter} renderPlugins={approvalPlugins.length ? renderApprovalPlugins : undefined} />)}
       {pagedPlugins.map((plugin) => pane(pluginPage(plugin.id), () =>
-        <PluginPage plugin={plugin} envs={envs} context={pluginContext[plugin.id]} openShell={openShellFor} />))}
+        <PluginPage plugin={plugin} envs={envs} context={pluginContext[plugin.id]} openShell={openShellFor} onSourceDiff={setSourceDiff} />))}
       {/* Plugins that run without being seen: status bar items, and tool runs. */}
       <div hidden>
         {statusPlugins.map((plugin) => <PageLoadBoundary key={`status:${plugin.id}`}><PluginPage plugin={plugin} envs={envs} embedded openShell={openShellFor} context={BACKGROUND} /></PageLoadBoundary>)}
@@ -624,6 +635,14 @@ export default function App() {
       toggleTheme={() => setTheme(shown === "dark" ? "light" : "dark")}
       themeIsDark={shown === "dark"} />
     <BatchSignInDialog state={batchSignIn} onCancel={cancelBatchSignIn} onClose={() => setBatchSignIn(null)} />
+    <EnvironmentSourceDialog
+      diff={sourceDiff}
+      onClose={() => setSourceDiff(null)}
+      onApplied={(report) => {
+        void refreshPage();
+        setNotice({ text: t("environments.sources.appliedNotice", { created: report.created, updated: report.updated, removed: report.removed }), activity: false });
+      }}
+    />
     <ConfirmDialog open={lockConfirm} busy={busy} tone="warn" title={t("app.lockConfirm.title")} description={t("settingsPage.lockPending", { count: pending.length })}
       confirmLabel={t("app.lockConfirm.confirm")} onOpenChange={(open) => { if (!open) setLockConfirm(false); }} onConfirm={async () => { setLockConfirm(false); lock(); }} />
     <ConfirmDialog

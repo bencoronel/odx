@@ -67,6 +67,19 @@ pub struct CredentialProvider {
     pub flow_id: String,
 }
 
+/// Provenance of an environment imported from a plugin environment source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    test,
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/desktop/src/bindings/")
+)]
+pub struct EnvironmentSourceRef {
+    pub plugin_id: String,
+    pub source_id: String,
+    pub external_key: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Environment {
     #[serde(default)]
@@ -101,6 +114,8 @@ pub struct Environment {
     pub credential_expires_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_sign_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EnvironmentSourceRef>,
     pub(crate) secret: crate::security::Secret,
     #[serde(default)]
     pub(crate) proxy: crate::proxy::EnvironmentProxy,
@@ -123,6 +138,7 @@ impl std::fmt::Debug for Environment {
             .field("credential_provider", &self.credential_provider)
             .field("credential_expires_at", &self.credential_expires_at)
             .field("needs_sign_in", &self.needs_sign_in)
+            .field("source", &self.source)
             .field("secret", &"[redacted]")
             .field("proxy", &self.proxy)
             .finish()
@@ -254,6 +270,7 @@ impl EnvironmentDraft {
             credential_provider,
             credential_expires_at: None,
             needs_sign_in,
+            source: None,
             secret,
             proxy: Default::default(),
         })
@@ -625,6 +642,7 @@ impl Default for Environment {
             credential_provider: None,
             credential_expires_at: None,
             needs_sign_in: false,
+            source: None,
             secret: Default::default(),
             proxy: Default::default(),
         }

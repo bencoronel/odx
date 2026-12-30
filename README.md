@@ -357,6 +357,48 @@ problems filter, the status bar (when the plugin includes the `status` placement
 tool, without marking the environment itself unreachable. Changing `health_checks` turns the plugin
 off until reviewed.
 
+## Plugins: environment sources
+
+A plugin with the `environment_sources` permission can declare one or more `environment_sources` that
+propose environment drafts (name, URL, database, login, project, stage, tags, non-sensitive headers,
+and an optional `credential_flow_id` pointing to a flow on the same plugin). A source can be
+declarative (`kind: "http"` against a host in `hosts` using `{{secret:NAME}}`, a JSON `list_pointer`
+and field `mapping`) or code-driven (`kind: "bridge"`, calling
+`odx.submitEnvironmentSource(sourceId, drafts)`).
+
+```json
+{
+  "name": "Example Catalog",
+  "html": "<p>Syncs environments from a directory.</p>",
+  "permissions": ["environment_sources"],
+  "hosts": ["catalog.example.test"],
+  "environment_sources": [
+    {
+      "id": "instances",
+      "label": "Company instances",
+      "kind": "http",
+      "url": "https://catalog.example.test/api/instances",
+      "headers": { "Authorization": "Bearer {{secret:API_TOKEN}}" },
+      "list_pointer": "/items",
+      "mapping": {
+        "external_key": "id",
+        "name": "name",
+        "url": "/url",
+        "database": "/db",
+        "login": "/login",
+        "stage": "/stage",
+        "tags": "/tags"
+      }
+    }
+  ]
+}
+```
+
+Odx never creates, updates or deletes environments automatically: syncing shows a diff (new, changed,
+unchanged and missing) and applies only what you select. Sources can never supply secrets or sensitive
+headers, and newly imported environments always start read-only with provenance recorded for future
+syncs.
+
 ## MCP tools
 
 | Group | Tools |

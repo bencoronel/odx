@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArtifactFrame } from "./dashboards/ArtifactFrame";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
-import { ipc, type Environment, type Plugin, type PluginFetch, type ShellCall } from "./ipc";
+import { ipc, type Environment, type EnvironmentSourceDiff, type Plugin, type PluginFetch, type ShellCall } from "./ipc";
 import { formatAppError, normalizeAppError } from "./appError";
 import { Banner, Chip, IconButton, Props, chip, cx } from "./ui";
 import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, writtenValues } from "./ApprovalDetails";
@@ -37,7 +37,7 @@ export type PluginContext = { action?: string; environment?: { id: string; name:
 export type ToolResult = { ok: true; value: unknown } | { ok: false; error: string };
 const MAX_TOOL_RESULT = 1_000_000;
 
-export default function PluginPage({ plugin, envs: allEnvs, context, embedded = false, openShell, onToolResult }: {
+export default function PluginPage({ plugin, envs: allEnvs, context, embedded = false, openShell, onToolResult, onSourceDiff }: {
   plugin: Plugin;
   envs: Environment[];
   context?: PluginContext;
@@ -46,6 +46,8 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
   /** Inside another page (an environment's tab): no header of its own. */
   embedded?: boolean;
   openShell: (environment: string, command?: string) => void;
+  /** Opens the user-reviewed diff/import dialog for bridge environment sources. */
+  onSourceDiff?: (diff: EnvironmentSourceDiff) => void;
 }) {
   const { t } = useTranslation();
   // Only the environments it may use (the core checks again).
@@ -223,6 +225,21 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
       );
       applyPluginHealthCheck(env.id, result);
       return result;
+    }
+    if (kind === "environment_source") {
+      allows("environment_sources");
+      if (hidden) throw new Error("submitEnvironmentSource works from a visible plugin page");
+      const { source_id, drafts } = (payload ?? {}) as Record<string, unknown>;
+      if (typeof source_id !== "string" || !source_id.trim()) throw new Error("source_id is required");
+      if (!Array.isArray(drafts)) throw new Error("drafts must be a list");
+      const diff = await ipc.diffEnvironmentSource(plugin.id, source_id.trim(), drafts);
+      onSourceDiff?.(diff);
+      return {
+        added: diff.added.length,
+        changed: diff.changed.length,
+        unchanged: diff.unchanged,
+        removed: diff.removed.length,
+      };
     }
     throw new Error(`unknown request: ${kind}`);
   };

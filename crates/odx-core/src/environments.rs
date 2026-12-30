@@ -44,6 +44,9 @@ pub struct EnvironmentView {
     pub credential_expires_at: Option<chrono::DateTime<Utc>>,
     #[serde(default)]
     pub needs_sign_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub source: Option<crate::config::EnvironmentSourceRef>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,7 @@ impl EnvironmentView {
             credential_provider: e.credential_provider.clone(),
             credential_expires_at: e.credential_expires_at,
             needs_sign_in: e.needs_sign_in,
+            source: e.source.clone(),
             tags: e.tags.clone(),
             project: e.project.clone(),
             stage: e.stage,

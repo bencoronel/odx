@@ -825,6 +825,21 @@
         "skipped": "Skipped",
         "cancelled": "Cancelled"
       }
+    },
+    "sources": {
+      "title": "Sync from {{plugin}} · {{source}}",
+      "syncMenu": "Sync: {{plugin}} · {{source}}",
+      "readOnlyNote": "New environments are imported read-only and never carry secrets. Select the changes you want to apply.",
+      "upToDate": "Already up to date ({{count}} unchanged).",
+      "added": "New ({{count}})",
+      "changed": "Changed ({{count}})",
+      "removed": "Missing from source ({{count}})",
+      "unchanged": "{{count}} unchanged environments.",
+      "newBadge": "New",
+      "changedBadge": "Updated",
+      "removedBadge": "Remove",
+      "apply": "Apply selected ({{count}})",
+      "appliedNotice": "Synced environments: {{created}} created, {{updated}} updated, {{removed}} removed."
     }
   },
   "headerInput": {
@@ -2038,7 +2053,8 @@
       "storage": "keeps up to 256 KiB of its own data in the vault",
       "net": "calls these hosts over HTTPS through Odx, recorded in Activity",
       "credentials": "declares sign-in flows that Odx runs to provide credentials for its environments",
-      "rules": "declares policy rule packs you can activate globally or per environment"
+      "rules": "declares policy rule packs you can activate globally or per environment",
+      "environmentSources": "proposes environment drafts from external catalogs for you to review and import (never secrets)"
     },
     "writeTitle": "{{name}} wants to write",
     "writeDescription": "Write modes and rules apply as to any write you make. Confirm only if you expected it.",
@@ -2068,7 +2084,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs, health checks, environment sources and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2083,6 +2099,7 @@
     "credentialFlows": "Credential flows",
     "rulePacks": "Rule packs",
     "healthChecks": "Health checks",
+    "environmentSources": "Environment sources",
     "credentialsSandbox": "Odx runs the declared sign-in flows itself and stores the credential in the vault; the plugin page never sees the captured value.",
     "persistentProfile": "persistent profile",
     "persistentProfileHint": "Persistent sign-in browser profile (remembers provider cookies between runs):",

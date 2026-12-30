@@ -2614,11 +2614,12 @@
               "storage",
               "net",
               "credentials",
-              "rules"
+              "rules",
+              "environment_sources"
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment; environment_sources: declare environment_sources that propose environment drafts for user-reviewed import (never secrets). The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2804,6 +2805,28 @@
               "warn_above": { "type": "number", "minimum": 0 },
               "error_above": { "type": "number", "minimum": 0 },
               "interval_secs": { "type": "integer", "minimum": 30, "maximum": 86400 }
+            },
+            "required": ["id", "label", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "environment_sources": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "With environment_sources permission: HTTP (from declared hosts) or bridge sources proposing environment drafts for user-reviewed diff and import (never secrets; always read-only on creation). Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "kind": { "enum": ["http", "bridge"] },
+              "url": { "type": "string" },
+              "method": { "enum": ["GET", "POST"] },
+              "headers": { "type": "object" },
+              "body": { "type": "string" },
+              "list_pointer": { "type": "string" },
+              "mapping": { "type": "object" },
+              "credential_flow_id": { "type": "string" }
             },
             "required": ["id", "label", "kind"],
             "additionalProperties": false

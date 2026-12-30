@@ -99,9 +99,20 @@ import type { HealthCheckKind } from "./bindings/HealthCheckKind";
 import type { HealthCheckResult } from "./bindings/HealthCheckResult";
 import type { HealthCheckStatus } from "./bindings/HealthCheckStatus";
 import type { PluginHealthCheck } from "./bindings/PluginHealthCheck";
+import type { EnvironmentSourceApply } from "./bindings/EnvironmentSourceApply";
+import type { EnvironmentSourceApplyReport } from "./bindings/EnvironmentSourceApplyReport";
+import type { EnvironmentSourceDiff } from "./bindings/EnvironmentSourceDiff";
+import type { EnvironmentSourceDraft } from "./bindings/EnvironmentSourceDraft";
+import type { EnvironmentSourceKind } from "./bindings/EnvironmentSourceKind";
+import type { EnvironmentSourceMapping } from "./bindings/EnvironmentSourceMapping";
+import type { EnvironmentSourceRef } from "./bindings/EnvironmentSourceRef";
+import type { PluginEnvironmentSource } from "./bindings/PluginEnvironmentSource";
+import type { SourceDiffChanged } from "./bindings/SourceDiffChanged";
+import type { SourceDiffRemoved } from "./bindings/SourceDiffRemoved";
+import type { SourceHeader } from "./bindings/SourceHeader";
 
 export type { ActivityCursor, Agent, AgentRequest, AgentSetup, ArtifactDataset, ArtifactDatasetKind, AuditDetails, Capability, ChartPoint, ChartType, CodeMode, ContextEntry, ContextSettings, Dashboard, DashboardDraft, DashboardRunResult, DashboardWidget, EnvironmentDraft, EnvironmentProxyInput, EnvironmentProxyView, HeaderEntry, HeaderSettings, HistoryEntry, KpiAggregate, KpiFormat, ProxiesView, ProxyInput, ProxyMode, ProxyView, SavedView, Service, ServiceStatus, Settings, ShellResult, Stage, ViewRunResult, ViewScheduleDraft, WidgetRunData, WidgetRunResult, WidgetSpec, WidgetEnvironment, KpiValue, WriteMode, ComputedColumn, DashboardPage, DashboardParam, ParamOption, PivotRow, WidgetAction, DashboardRevision, FieldInfo, ModelInfo, TableColumn, KpiSparkline };
-export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck };
+export type { Theme, ThemeDraft, Plugin, PluginDraft, PluginPermission, PluginPlacement, PluginAction, PluginFetch, CredentialApply, CredentialFlow, CredentialFlowOutcome, CredentialProvider, CredentialStep, BrowserCapture, BrowserProfile, HttpCapture, BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, PluginRulePack, PluginRuleSpec, RulePackView, HealthCheckKind, HealthCheckResult, HealthCheckStatus, PluginHealthCheck, EnvironmentSourceApply, EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft, EnvironmentSourceKind, EnvironmentSourceMapping, EnvironmentSourceRef, PluginEnvironmentSource, SourceDiffChanged, SourceDiffRemoved, SourceHeader };
 export type { Authorization } from "./bindings/Authorization";
 export type { AlertCondition } from "./bindings/AlertCondition";
 export type { AuditPayload } from "./bindings/AuditPayload";
@@ -167,6 +178,9 @@ export const ipc = {
   setPluginSecrets:(id:string,secrets:Record<string,string|null>)=>invoke<string[]>("plugin_secrets_set",{id,secrets}),
   clearPluginCredentialProfile:(id:string,flowId?:string)=>invoke<boolean>("plugin_clear_credential_profile",{id,flowId:flowId ?? null}),
   reportPluginHealthCheck:(id:string,environment:string,checkId:string,status:HealthCheckStatus,label?:string,detail?:string)=>invoke<HealthCheckResult>("plugin_report_health_check",{id,environment,checkId,status,label:label ?? null,detail:detail ?? null}),
+  fetchEnvironmentSource:(pluginId:string,sourceId:string)=>invoke<EnvironmentSourceDiff>("plugin_source_fetch",{pluginId,sourceId}),
+  diffEnvironmentSource:(pluginId:string,sourceId:string,drafts:unknown[])=>invoke<EnvironmentSourceDiff>("plugin_source_diff",{pluginId,sourceId,drafts}),
+  applyEnvironmentSource:(apply:EnvironmentSourceApply)=>invoke<EnvironmentSourceApplyReport>("plugin_source_apply",{apply}),
  pluginQuery:(id:string,query:unknown)=>invoke<unknown>("plugin_query",{id,query}), pluginWrite:(id:string,call:ShellCall)=>invoke<ShellResult>("plugin_write",{id,call:{...call,confirmed:true}}),
  pluginStorage:(id:string)=>invoke<unknown>("plugin_storage_get",{id}), setPluginStorage:(id:string,value:unknown)=>invoke<void>("plugin_storage_set",{id,value}),
   pluginLog:(id:string,level:string,message:string)=>invoke<void>("plugin_log",{id,level,message}),

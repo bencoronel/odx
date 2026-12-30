@@ -825,6 +825,21 @@
         "skipped": "Omitido",
         "cancelled": "Cancelado"
       }
+    },
+    "sources": {
+      "title": "Sincronizar desde {{plugin}} · {{source}}",
+      "syncMenu": "Sincronizar: {{plugin}} · {{source}}",
+      "readOnlyNote": "Los entornos nuevos entran en solo lectura y nunca incluyen secretos. Elige los cambios que quieres aplicar.",
+      "upToDate": "Ya está actualizado ({{count}} sin cambios).",
+      "added": "Nuevos ({{count}})",
+      "changed": "Cambiados ({{count}})",
+      "removed": "Desaparecidos de la fuente ({{count}})",
+      "unchanged": "{{count}} entornos sin cambios.",
+      "newBadge": "Nuevo",
+      "changedBadge": "Actualizado",
+      "removedBadge": "Eliminar",
+      "apply": "Aplicar selección ({{count}})",
+      "appliedNotice": "Entornos sincronizados: {{created}} creados, {{updated}} actualizados, {{removed}} eliminados."
     }
   },
   "headerInput": {
@@ -2038,7 +2053,8 @@
       "storage": "guarda hasta 256 KiB de datos propios en el vault",
       "net": "llama a estos dominios por HTTPS a través de Odx, con registro en Actividad",
       "credentials": "declara flujos de inicio de sesión que Odx ejecuta para proveer credenciales a sus entornos",
-      "rules": "declara paquetes de reglas de política que puedes activar globalmente o por entorno"
+      "rules": "declara paquetes de reglas de política que puedes activar globalmente o por entorno",
+      "environmentSources": "propone borradores de entornos desde catálogos externos para revisar e importar (nunca secretos)"
     },
     "writeTitle": "{{name}} quiere escribir",
     "writeDescription": "Se aplican los modos de escritura y las reglas como a cualquier escritura tuya. Confirma solo si lo esperabas.",
@@ -2068,7 +2084,7 @@
     "restored": "{{name}} restaurado.",
     "restoredOff": "{{name}} restaurado; queda desactivado hasta que lo revises.",
     "codeUpdates": "Aceptar cambios de código sin revisar (desarrollo)",
-    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas, comprobaciones de salud ni entornos",
+    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas, comprobaciones de salud, fuentes de entornos ni entornos",
     "hosts": "Dominios",
     "actions": "Acciones",
     "readsAndSends": "Este plugin lee Odoo y puede enviar lo que lee a {{hosts}}. Actívalo solo si confías en su código y en esos servicios.",
@@ -2083,6 +2099,7 @@
     "credentialFlows": "Flujos de credenciales",
     "rulePacks": "Paquetes de reglas",
     "healthChecks": "Comprobaciones de salud",
+    "environmentSources": "Fuentes de entornos",
     "credentialsSandbox": "Odx ejecuta los flujos de inicio de sesión declarados y guarda la credencial en el vault; la página del plugin nunca ve el valor capturado.",
     "persistentProfile": "perfil persistente",
     "persistentProfileHint": "Perfil persistente del navegador de inicio de sesión (recuerda cookies del proveedor entre ejecuciones):",

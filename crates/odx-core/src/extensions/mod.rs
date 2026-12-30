@@ -28,11 +28,13 @@ mod credentials;
 mod fetch;
 mod health;
 mod rules;
+mod sources;
 mod validate;
 
 pub use credentials::*;
 pub use health::*;
 pub use rules::*;
+pub use sources::*;
 pub(crate) use validate::clean_css;
 use validate::*;
 
@@ -286,6 +288,9 @@ pub enum PluginPermission {
     /// Declare policy rule packs (`rule_packs`) that the user can activate globally or per environment.
     #[serde(rename = "rules")]
     Rules,
+    /// Declare environment sources (`environment_sources`) that propose drafts for user-reviewed import.
+    #[serde(rename = "environment_sources")]
+    EnvironmentSources,
 }
 
 /// Where a plugin shows up.
@@ -426,6 +431,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginHealthCheck>>", optional))]
     pub health_checks: Vec<PluginHealthCheck>,
+    /// Environment sources offered by this plugin when it holds the `environment_sources` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentSource>>", optional))]
+    pub environment_sources: Vec<PluginEnvironmentSource>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -483,6 +492,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<PluginHealthCheck>>", optional))]
     pub health_checks: Vec<PluginHealthCheck>,
+    /// Environment sources offered when the plugin declares the `environment_sources` permission.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginEnvironmentSource>>", optional))]
+    pub environment_sources: Vec<PluginEnvironmentSource>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -699,6 +712,7 @@ impl Core {
                 && p.credential_flows == draft.credential_flows
                 && p.rule_packs == draft.rule_packs
                 && p.health_checks == draft.health_checks
+                && p.environment_sources == draft.environment_sources
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -730,6 +744,7 @@ impl Core {
             credential_flows: draft.credential_flows,
             rule_packs: draft.rule_packs,
             health_checks: draft.health_checks,
+            environment_sources: draft.environment_sources,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -840,6 +855,7 @@ impl Core {
                 credential_flows: old.credential_flows,
                 rule_packs: old.rule_packs,
                 health_checks: old.health_checks,
+                environment_sources: old.environment_sources,
             },
             author,
         )

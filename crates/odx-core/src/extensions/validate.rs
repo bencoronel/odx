@@ -249,13 +249,16 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     let hosts = clean_hosts(&draft.hosts)?;
     let has_net = permissions.contains(&PluginPermission::Net);
     let has_credentials = permissions.contains(&PluginPermission::Credentials);
+    let has_env_sources = permissions.contains(&PluginPermission::EnvironmentSources);
     if has_net && hosts.is_empty() {
         return Err(invalid(
             "net needs the hosts the plugin may call, and hosts need net",
         ));
     }
-    if !has_net && !has_credentials && !hosts.is_empty() {
-        return Err(invalid("hosts need the net or credentials permission"));
+    if !has_net && !has_credentials && !has_env_sources && !hosts.is_empty() {
+        return Err(invalid(
+            "hosts need the net, credentials or environment_sources permission",
+        ));
     }
     if has_credentials == draft.credential_flows.is_empty() {
         return Err(invalid(
@@ -271,6 +274,17 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     }
     let rule_packs = rules::clean_rule_packs(&draft.rule_packs)?;
     let health_checks = health::clean_health_checks(&draft.health_checks, &permissions, &models)?;
+    if has_env_sources == draft.environment_sources.is_empty() {
+        return Err(invalid(
+            "environment_sources permission needs environment_sources, and environment_sources need environment_sources permission",
+        ));
+    }
+    let environment_sources = sources::clean_environment_sources(
+        &draft.environment_sources,
+        &hosts,
+        &credential_flows,
+        has_credentials,
+    )?;
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -288,6 +302,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         credential_flows,
         rule_packs,
         health_checks,
+        environment_sources,
         ..draft
     })
 }
@@ -493,6 +508,7 @@ mod tests {
             credential_flows: Vec::new(),
             rule_packs: Vec::new(),
             health_checks: Vec::new(),
+            environment_sources: Vec::new(),
         };
         let PluginDraft {
             name,

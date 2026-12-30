@@ -29,6 +29,7 @@ mod rules;
 mod settings;
 mod shell;
 mod socket;
+mod sources;
 mod subscriptions;
 mod terminal;
 mod tools;

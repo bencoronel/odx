@@ -97,8 +97,8 @@ function pluginFromFile(data: unknown): PluginDraft | null {
   return { ...draft, id: null };
 }
 
-const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield" } as const;
-const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules" } as const;
+const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield", environment_sources: "server" } as const;
+const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules", environment_sources: "environmentSources" } as const;
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
 
@@ -121,6 +121,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.credential_flows && plugin.credential_flows.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.credentialFlows")}:</span>{plugin.credential_flows.map((flow) => <code key={flow.id} className={metaPill}>{flow.label} ({flow.steps.map((step) => step.kind).join(" → ")}{flow.browser_profile === "persistent" ? ` · ${t("plugins.persistentProfile")}` : ""})</code>)}</li>}
     {plugin.rule_packs && plugin.rule_packs.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.rulePacks")}:</span>{plugin.rule_packs.map((pack) => <code key={pack.id} className={metaPill}>{pack.name} ({t("rules.count", { count: pack.rules.length })})</code>)}</li>}
     {plugin.health_checks && plugin.health_checks.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.healthChecks")}:</span>{plugin.health_checks.map((check) => <code key={check.id} className={metaPill}>{check.label} ({check.kind})</code>)}</li>}
+    {plugin.environment_sources && plugin.environment_sources.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.environmentSources")}:</span>{plugin.environment_sources.map((src) => <code key={src.id} className={metaPill}>{src.label} ({src.kind})</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;
@@ -186,7 +187,7 @@ export function PluginsPanel({ plugins, reload }: { plugins: Plugin[] | null; re
             <Icon name="trash" />{t("plugins.clearProfile", { flow: flow.label })}
           </Button>)}
         </div>}
-        {(plugin.permissions.includes("net") || plugin.permissions.includes("credentials")) && <PluginSecrets plugin={plugin} />}
+        {(plugin.permissions.includes("net") || plugin.permissions.includes("credentials") || plugin.permissions.includes("environment_sources")) && <PluginSecrets plugin={plugin} />}
       </li>)}
     </ul>
     <ConfirmDialog open={enabling !== null} busy={false} tone={enabling && (enabling.permissions.includes("odoo:write") || readsAndSends(enabling)) ? "danger" : "warn"} wide

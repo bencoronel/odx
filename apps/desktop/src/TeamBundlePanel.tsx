@@ -293,6 +293,7 @@ export const bundlePlugin = (plugin: Plugin): BundlePlugin => ({
   ...(plugin.credential_flows?.length ? { credential_flows: plugin.credential_flows } : {}),
   ...(plugin.rule_packs?.length ? { rule_packs: plugin.rule_packs } : {}),
   ...(plugin.health_checks?.length ? { health_checks: plugin.health_checks } : {}),
+  ...(plugin.environment_sources?.length ? { environment_sources: plugin.environment_sources } : {}),
 });
 
 const objects = (raw: unknown): Record<string, unknown>[] =>
@@ -314,7 +315,7 @@ function parseThemes(raw: unknown): BundleTheme[] {
 }
 
 export function parsePlugins(raw: unknown): BundlePlugin[] {
-  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules"];
+  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources"];
   const placements = ["page", "environment", "environment_tab", "widget", "approval", "status"];
   return objects(raw).filter((p) => asText(p.name).trim() && asText(p.html).trim()).map((p) => ({
     ref: asText(p.ref),
@@ -332,6 +333,7 @@ export function parsePlugins(raw: unknown): BundlePlugin[] {
     ...(Array.isArray(p.credential_flows) ? { credential_flows: p.credential_flows as BundlePlugin["credential_flows"] } : {}),
     ...(Array.isArray(p.rule_packs) ? { rule_packs: p.rule_packs as BundlePlugin["rule_packs"] } : {}),
     ...(Array.isArray(p.health_checks) ? { health_checks: p.health_checks as BundlePlugin["health_checks"] } : {}),
+    ...(Array.isArray(p.environment_sources) ? { environment_sources: p.environment_sources as BundlePlugin["environment_sources"] } : {}),
   }));
 }
 

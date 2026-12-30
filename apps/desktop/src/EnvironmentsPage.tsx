@@ -46,7 +46,7 @@ function readPinned(): string[] {
 
 const NO_PLUGINS: Plugin[] = [];
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, onBatchSignIn }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, onSyncSource, onBatchSignIn }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -76,6 +76,10 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   renderPlugin?: (plugin: Plugin, env: Environment) => ReactNode;
   /** Turned-on plugins declaring credential flows. */
   credentialPlugins?: Plugin[];
+  /** Turned-on plugins declaring environment sources. */
+  sourcePlugins?: Plugin[];
+  /** Trigger a declarative HTTP environment source sync and diff review. */
+  onSyncSource?: (pluginId: string, sourceId: string) => void;
   /** Chain credential flows for a list of environment ids. */
   onBatchSignIn?: (ids: string[]) => void;
 }) {
@@ -287,11 +291,22 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     return () => window.removeEventListener("keydown", onKey);
   }, [pageVisible, busy, creating, setCreating]);
 
+  const httpSources = useMemo(
+    () => sourcePlugins.flatMap((plugin) => (plugin.environment_sources ?? [])
+      .filter((src) => src.kind === "http")
+      .map((src) => ({ plugin, src }))),
+    [sourcePlugins],
+  );
   if (envs.length === 0 && !creating) return <div className={empty}>
     <span className={emptyIcon()}><Icon name="server" /></span>
     <h2>{t("environments.emptyTitle")}</h2>
-    <div className="flex items-center gap-2 mt-2">
+    <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
       <Button variant="primary" disabled={busy} onClick={() => setCreating(true)}><Icon name="plus" />{t("environmentForm.createAction")}</Button>
+      {onSyncSource && httpSources.map(({ plugin, src }) => (
+        <Button key={`${plugin.id}:${src.id}`} disabled={busy} onClick={() => onSyncSource(plugin.id, src.id)}>
+          <Icon name="refresh" />{t("environments.sources.syncMenu", { plugin: plugin.name, source: src.label })}
+        </Button>
+      ))}
     </div>
   </div>;
 
@@ -334,6 +349,12 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
               icon: "key" as const,
               run: () => onBatchSignIn(signInTargets.ids),
             }] : [],
+            ...onSyncSource ? httpSources.map(({ plugin, src }) => ({
+              label: t("environments.sources.syncMenu", { plugin: plugin.name, source: src.label }),
+              icon: "server" as const,
+              disabled: busy,
+              run: () => onSyncSource(plugin.id, src.id),
+            })) : [],
             ...(() => {
               const keys = !filtered ? groups.filter((g) => g.kind !== "plain").map((g) => g.key) : [];
               if (!keys.length) return [];

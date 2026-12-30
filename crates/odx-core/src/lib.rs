@@ -36,7 +36,8 @@ pub use clients::{
     IssuedToken, McpConnectionInfo,
 };
 pub use config::{
-    CredentialProvider, Environment, EnvironmentDraft, Protocol, Settings, Stage, WriteMode,
+    CredentialProvider, Environment, EnvironmentDraft, EnvironmentSourceRef, Protocol, Settings,
+    Stage, WriteMode,
 };
 pub use dashboards::{
     ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
@@ -50,13 +51,15 @@ pub use execution::{Core, SettingsView};
 pub use extensions::{
     BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, BrowserCapture,
     BrowserFlowDriver, BrowserProfile, BrowserStepOutcome, BrowserStepRequest, CredentialApply,
-    CredentialFlow, CredentialFlowOutcome, CredentialStep, EnabledRulePack, HealthCheckKind,
-    HealthCheckResult, HealthCheckStatus, HttpCapture, Plugin, PluginAction, PluginDraft,
+    CredentialFlow, CredentialFlowOutcome, CredentialStep, EnabledRulePack, EnvironmentSourceApply,
+    EnvironmentSourceApplyReport, EnvironmentSourceDiff, EnvironmentSourceDraft,
+    EnvironmentSourceKind, EnvironmentSourceMapping, HealthCheckKind, HealthCheckResult,
+    HealthCheckStatus, HttpCapture, Plugin, PluginAction, PluginDraft, PluginEnvironmentSource,
     PluginFetch, PluginHealthCheck, PluginPermission, PluginPlacement, PluginRulePack,
-    PluginRuleSpec, PluginTool, RulePackView, Theme, ThemeAnimation, ThemeBackground, ThemeBase,
-    ThemeDraft, browser_capture_url_allowed, capture_from_cookies, capture_from_fragment,
-    capture_from_query, decode_plugin_file, evaluate_thresholds, extract_expires_in_from_url,
-    url_matches_pattern,
+    PluginRuleSpec, PluginTool, RulePackView, SourceDiffChanged, SourceDiffRemoved, SourceHeader,
+    Theme, ThemeAnimation, ThemeBackground, ThemeBase, ThemeDraft, browser_capture_url_allowed,
+    capture_from_cookies, capture_from_fragment, capture_from_query, decode_plugin_file,
+    evaluate_thresholds, extract_expires_in_from_url, url_matches_pattern,
 };
 pub use limits::Limits;
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};
