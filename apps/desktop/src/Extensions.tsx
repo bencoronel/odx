@@ -97,8 +97,8 @@ function pluginFromFile(data: unknown): PluginDraft | null {
   return { ...draft, id: null };
 }
 
-const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key" } as const;
-const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials" } as const;
+const PERMISSION_ICON = { "odoo:read": "eye", "odoo:write": "pencil", storage: "database", net: "globe", credentials: "key", rules: "shield" } as const;
+const PERMISSION_TEXT = { "odoo:read": "read", "odoo:write": "write", storage: "storage", net: "net", credentials: "credentials", rules: "rules" } as const;
 /** Reads Odoo and talks to other hosts: what it reads could leave through them. */
 const readsAndSends = (plugin: Plugin) => plugin.permissions.includes("net") && plugin.permissions.some((p) => p === "odoo:read" || p === "odoo:write");
 
@@ -119,6 +119,7 @@ function PermissionList({ plugin, envNames = {} }: { plugin: Plugin; envNames?: 
     {plugin.models.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.models")}:</span>{plugin.models.map((model) => <code key={model} className={metaPill}>{model}</code>)}</li>}
     {plugin.hosts.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.hosts")}:</span>{plugin.hosts.map((host) => <code key={host} className={metaPill}>{host}</code>)}</li>}
     {plugin.credential_flows && plugin.credential_flows.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.credentialFlows")}:</span>{plugin.credential_flows.map((flow) => <code key={flow.id} className={metaPill}>{flow.label} ({flow.steps.map((step) => step.kind).join(" → ")}{flow.browser_profile === "persistent" ? ` · ${t("plugins.persistentProfile")}` : ""})</code>)}</li>}
+    {plugin.rule_packs && plugin.rule_packs.length > 0 && <li className="flex flex-wrap items-center gap-1.5 text-fg-3"><span>{t("plugins.rulePacks")}:</span>{plugin.rule_packs.map((pack) => <code key={pack.id} className={metaPill}>{pack.name} ({t("rules.count", { count: pack.rules.length })})</code>)}</li>}
     {plugin.actions.length > 0 && <li className="text-fg-3">{t("plugins.actions")}: <span className="text-fg-2">{plugin.actions.map((action) => action.model ? `${action.label} (${action.model})` : `${action.label} (Ctrl+K)`).join(", ")}</span></li>}
     {tools}
   </ul></>;

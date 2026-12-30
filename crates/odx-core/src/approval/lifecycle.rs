@@ -68,12 +68,12 @@ pub(crate) fn authorization_current(
         args,
         kwargs,
     };
-    let rules = &v.data().rules;
+    let rules = crate::extensions::effective_rules(v);
     // Blocks are checked with the delete-aware classification, as at dispatch; the authorization
     // itself is revalidated as the write it was requested as (authorize below, never a second decide).
     let block_effect = Effect::classify(&call.method, &call.args);
     if matches!(
-        policy::decide(rules, env, &effective, &block_effect, now),
+        policy::decide(&rules, env, &effective, &block_effect, now),
         policy::Decision::Blocked(_)
     ) {
         return false;
@@ -458,7 +458,7 @@ impl Core {
                 let latest = v.data().connection_environment(&env.id)?;
                 // Revalidate against current mode, deadline and rule.
                 let now = v.now();
-                let latest_rules = &v.data().rules;
+                let latest_rules = crate::extensions::effective_rules(v);
                 let block_rule = if let (Some(args), Some(kwargs)) =
                     (call.args.as_array(), call.kwargs.as_object())
                 {
@@ -470,7 +470,7 @@ impl Core {
                         kwargs,
                     };
                     let effect = Effect::classify(&call.method, &call.args);
-                    match policy::decide(latest_rules, &latest, &effective, &effect, now) {
+                    match policy::decide(&latest_rules, &latest, &effective, &effect, now) {
                         policy::Decision::Blocked(blocks) => blocks.rule.or(blocks.opaque),
                         _ => None,
                     }
@@ -561,6 +561,7 @@ impl Core {
             let mut s = self.inner.lock().await;
             let v = s.vault()?;
             let now = v.now();
+            let rules = crate::extensions::effective_rules(v);
             let decision =
                 if let (Some(positional), Some(named)) = (args.as_array(), kwargs.as_object()) {
                     let call = policy::EffectiveCall {
@@ -570,7 +571,7 @@ impl Core {
                         args: positional,
                         kwargs: named,
                     };
-                    policy::decide(&v.data().rules, env, &call, &effect, now)
+                    policy::decide(&rules, env, &call, &effect, now)
                 } else {
                     // Uninspected arguments: no block or rule lookup, and never an automatic approval.
                     match policy::authorize(env, effect.clone(), now) {

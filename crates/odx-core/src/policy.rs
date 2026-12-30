@@ -473,6 +473,22 @@ pub struct RuleView {
     #[serde(flatten)]
     pub rule: Rule,
     pub expired: bool,
+    /// Origin plugin id when this rule comes from an active plugin rule pack (read-only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plugin_id: Option<String>,
+    /// Origin plugin display name when this rule comes from an active plugin rule pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plugin_name: Option<String>,
+    /// Origin rule pack id when this rule comes from an active plugin rule pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pack_id: Option<String>,
+    /// Origin rule pack name when this rule comes from an active plugin rule pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pack_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1543,33 +1559,19 @@ impl crate::execution::Core {
         let v = s.vault()?;
         let now = v.now();
         Ok((
-            v.data()
-                .rules
-                .iter()
+            crate::extensions::effective_rules(v)
+                .into_iter()
                 .filter(|r| r.scope == RuleScope::Global || r.environment_id == environment_id)
-                .cloned()
                 .collect(),
             now,
         ))
     }
 
-    /// Stored rules for one or all environments with current validity.
+    /// Stored user rules plus active plugin pack rules for one or all environments with current validity.
     pub async fn rules(&self, environment_id: Option<&str>) -> Result<Vec<RuleView>> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
-        let now = v.now();
-        Ok(v.data()
-            .rules
-            .iter()
-            .filter(|r| {
-                r.scope == RuleScope::Global
-                    || environment_id.is_none_or(|id| r.environment_id == id)
-            })
-            .map(|rule| RuleView {
-                rule: rule.clone(),
-                expired: rule.is_expired(now),
-            })
-            .collect())
+        Ok(crate::extensions::effective_rule_views(v, environment_id))
     }
     /// Validate creates/updates; editing increments revision and prevents dispatch under older authorizations.
     pub async fn save_rule(&self, draft: RuleDraft) -> Result<RuleView> {
@@ -1636,6 +1638,10 @@ impl crate::execution::Core {
         Ok(RuleView {
             expired: rule.is_expired(now),
             rule,
+            plugin_id: None,
+            plugin_name: None,
+            pack_id: None,
+            pack_name: None,
         })
     }
     /// Delete the rule and block its unsent authorizations.
@@ -1661,6 +1667,16 @@ impl crate::execution::Core {
 fn revoke_rule(s: &mut crate::execution::Inner, id: &str) {
     for approval in s.pending.values_mut() {
         if matches!(&approval.details.authorization, Some(Authorization::Rule { rule_id, .. }) if rule_id == id)
+        {
+            approval.revoke();
+        }
+    }
+}
+
+/// Revoke any pending requests authorized by rules whose ID begins with `prefix` (e.g. a plugin pack).
+pub(crate) fn revoke_rules_with_prefix(s: &mut crate::execution::Inner, prefix: &str) {
+    for approval in s.pending.values_mut() {
+        if matches!(&approval.details.authorization, Some(Authorization::Rule { rule_id, .. }) if rule_id.starts_with(prefix))
         {
             approval.revoke();
         }

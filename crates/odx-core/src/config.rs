@@ -342,6 +342,8 @@ pub(crate) struct VaultData {
     pub global_context: Value,
     pub clients: Vec<crate::clients::ClientGrant>,
     pub rules: Vec<crate::policy::Rule>,
+    /// Plugin rule packs enabled by the user (globally or per environment).
+    pub enabled_rule_packs: Vec<crate::extensions::EnabledRulePack>,
     pub dashboards: Vec<crate::dashboards::Dashboard>,
     /// Versions of dashboards an agent replaced, to restore.
     pub dashboard_revisions: Vec<crate::dashboards::DashboardRevision>,
@@ -510,6 +512,8 @@ struct StoredVaultData {
     clients: Vec<crate::clients::ClientGrant>,
     #[serde(default)]
     rules: Vec<crate::policy::Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    enabled_rule_packs: Vec<crate::extensions::EnabledRulePack>,
     #[serde(default)]
     dashboards: Vec<crate::dashboards::Dashboard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -546,6 +550,7 @@ impl Serialize for VaultData {
             global_context: self.global_context.clone(),
             clients: self.clients.clone(),
             rules: self.rules.clone(),
+            enabled_rule_packs: self.enabled_rule_packs.clone(),
             dashboards: Vec::new(),
             dashboard_revisions: Vec::new(),
             views: Vec::new(),
@@ -582,6 +587,7 @@ impl<'de> Deserialize<'de> for VaultData {
             global_context: stored.global_context,
             clients: stored.clients,
             rules: stored.rules,
+            enabled_rule_packs: stored.enabled_rule_packs,
             dashboards,
             dashboard_revisions: stored.dashboard_revisions,
             settings: stored.settings,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ipc, type ActivityEvent, type AuditPayload, type Environment, type Pending, type Rule, type RuleAction, type RuleKind, type RuleSelector } from "./ipc";
+import { ipc, type ActivityEvent, type AuditPayload, type Environment, type Pending, type Rule, type RuleAction, type RuleKind, type RulePackView, type RuleSelector } from "./ipc";
 import { Icon } from "./Icon";
 import { MoreMenu } from "./Menu";
 import Select from "./Select";
@@ -206,14 +206,34 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
   const { t } = useTranslation();
   const globalOnly = !env;
   const [rules, setRules] = useState<Rule[] | null>(null);
+  const [packs, setPacks] = useState<RulePackView[]>([]);
+  const [togglingPack, setTogglingPack] = useState<string | null>(null);
   const [error, setError] = useState<ErrorState>("");
   const [collapsed, setCollapsed] = useCollapsed(globalOnly ? "global-rules" : "rules", false);
   const folded = globalOnly && collapsed;
-  const load = () => ipc.rules(env?.id).then((all) => {
+  const load = () => Promise.all([
+    ipc.rules(env?.id),
+    Promise.resolve().then(() => ipc.rulePacks(env?.id)).catch(() => [] as RulePackView[]),
+  ]).then(([all, packList]) => {
     const filtered = globalOnly ? all.filter((r) => r.scope?.kind === "global") : all;
     setRules([...filtered].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+    setPacks(Array.isArray(packList) ? packList : []);
     onCount?.(filtered.length);
   }, (reason) => setError(normalizeAppError(reason)));
+  const togglePack = async (view: RulePackView, enabled: boolean) => {
+    const key = `${view.plugin_id}:${view.pack.id}`;
+    setTogglingPack(key);
+    setError("");
+    try {
+      const next = await ipc.setRulePackEnabled(view.plugin_id, view.pack.id, enabled, env?.id);
+      setPacks(next);
+      await load();
+    } catch (reason) {
+      setError(normalizeAppError(reason));
+    } finally {
+      setTogglingPack(null);
+    }
+  };
   useEffect(() => { setRules(null); setError(""); void load(); }, [env?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editing, setEditing] = useState<Rule | null>(null);
   const [deleting, setDeleting] = useState<Rule | null>(null);
@@ -259,29 +279,57 @@ export default function RulesPanel({ env, onCount }: { env?: Environment; onCoun
     </PanelHeader>
     {!folded && <>
       {error && <div className={panelBody}><Banner tone="danger" compact role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
+      {packs.length > 0 && <div className={cx(panelBody, "grid gap-2 border-b border-line")}>
+        <strong className="text-xs font-semibold uppercase tracking-[.05em] text-fg-3">{t("rules.packsTitle")}</strong>
+        <ul className="grid gap-1.5">
+          {packs.map((view) => {
+            const key = `${view.plugin_id}:${view.pack.id}`;
+            const checked = globalOnly ? view.enabled_global : view.enabled_environments.includes(env!.id);
+            const busyPack = togglingPack === key;
+            return <li key={key} className="flex items-start gap-2.5 text-sm">
+              <label className="flex items-start gap-2 flex-1 min-w-0 cursor-pointer">
+                <input type="checkbox" className="mt-1 accent-[var(--accent)]" checked={checked} disabled={busyPack}
+                  onChange={(e) => void togglePack(view, e.target.checked)} />
+                <span className="min-w-0 flex-1 grid gap-0.5">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-fg">{view.pack.name}</span>
+                    <Chip tone="accent">{t("rules.fromPlugin", { name: view.plugin_name })}</Chip>
+                    <span className="text-xs text-fg-3">{t("rules.count", { count: view.pack.rules.length })}</span>
+                    {!globalOnly && view.enabled_global && <Chip tone="info">{t("rules.packGlobalActive")}</Chip>}
+                  </span>
+                  {view.pack.description && <small className="text-xs text-fg-3">{view.pack.description}</small>}
+                </span>
+              </label>
+            </li>;
+          })}
+        </ul>
+      </div>}
       {rules && !rules.length && <p className={cx(panelBody, "text-fg-3 text-sm")}>{emptyText}</p>}
       {rules && rules.length > 0 && <div className={valuesTables}><table className={valuesTable}>
         <tbody>{rules.map((rule) => {
           const isBlock = (rule.action ?? "approve") === "block";
           const isGlobal = (rule.scope?.kind ?? "environment") === "global";
+          const fromPlugin = !!rule.plugin_name;
           return <tr key={rule.id} className={rule.expired ? "opacity-55" : undefined}>
             <th scope="row" className="mono">{title(rule)}</th>
             <td>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Chip tone={isBlock ? "danger" : "ok"}>{t(isBlock ? "rules.badges.block" : "rules.badges.approve")}</Chip>
                 {!globalOnly && <Chip tone={isGlobal ? "info" : undefined}>{t(`rules.scopes.${isGlobal ? "global" : "environment"}`)}</Chip>}
+                {rule.plugin_name && <Chip tone="accent">{t("rules.fromPlugin", { name: rule.plugin_name })}</Chip>}
                 <code>{condition(rule)}</code>
               </div>
               <small className="block text-fg-3 text-xs mt-1">
+                {rule.pack_name ? `${rule.pack_name} · ` : ""}
                 {!isBlock ? `${t("rules.records", { count: rule.max_records })} · ` : ""}
                 {rule.expired ? t("rules.expired")
                   : rule.expires_at ? t("rules.until", { time: formatDateTime(new Date(rule.expires_at), { dateStyle: "short", timeStyle: "short" }) }) : t("rules.expiry.never")}
               </small>
             </td>
-            <td className="w-[1%] whitespace-nowrap text-right!"><span className="inline-flex items-center gap-1">
+            <td className="w-[1%] whitespace-nowrap text-right!">{!fromPlugin && <span className="inline-flex items-center gap-1">
               <IconButton size="sm" aria-label={t("rules.edit")} data-tip={t("rules.edit")} onClick={() => setEditing(rule)}><Icon name="pencil" /></IconButton>
               <IconButton size="sm" aria-label={t("rules.delete")} data-tip={t("rules.delete")} onClick={() => setDeleting(rule)}><Icon name="trash" /></IconButton>
-            </span></td>
+            </span>}</td>
           </tr>;
         })}</tbody>
       </table></div>}

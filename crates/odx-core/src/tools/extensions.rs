@@ -144,7 +144,7 @@ impl Core {
             .map(|p| {
                 json!({
                     "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "enabled": p.enabled,
+                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "enabled": p.enabled,
                     "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
                 })
             })
@@ -365,6 +365,7 @@ impl Core {
             tools: parse(&mut args, "tools")?,
             environments: parse(&mut args, "environments")?,
             credential_flows: parse(&mut args, "credential_flows")?,
+            rule_packs: parse(&mut args, "rule_packs")?,
         };
         if let Some(id) = &draft.id {
             self.may_change_plugin(client, id, "plugin_save").await?;

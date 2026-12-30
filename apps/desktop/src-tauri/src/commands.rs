@@ -667,6 +667,27 @@ pub async fn rule_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), A
     core.delete_rule(&id).await.map_err(AppError::from)
 }
 #[tauri::command]
+pub async fn rule_packs_list(
+    environment_id: Option<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::RulePackView>, AppError> {
+    core.rule_packs(environment_id.as_deref())
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
+pub async fn rule_pack_set_enabled(
+    plugin_id: String,
+    pack_id: String,
+    environment_id: Option<String>,
+    enabled: bool,
+    core: State<'_, Arc<Core>>,
+) -> Result<Vec<odx_core::RulePackView>, AppError> {
+    core.set_rule_pack_enabled(&plugin_id, &pack_id, environment_id.as_deref(), enabled)
+        .await
+        .map_err(AppError::from)
+}
+#[tauri::command]
 pub async fn views_list(core: State<'_, Arc<Core>>) -> Result<Vec<odx_core::SavedView>, AppError> {
     core.views().await.map_err(AppError::from)
 }

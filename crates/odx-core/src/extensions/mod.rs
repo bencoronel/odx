@@ -26,9 +26,11 @@ use uuid::Uuid;
 mod bridge;
 mod credentials;
 mod fetch;
+mod rules;
 mod validate;
 
 pub use credentials::*;
+pub use rules::*;
 pub(crate) use validate::clean_css;
 use validate::*;
 
@@ -279,6 +281,9 @@ pub enum PluginPermission {
     /// The plugin page never sees the captured credential.
     #[serde(rename = "credentials")]
     Credentials,
+    /// Declare policy rule packs (`rule_packs`) that the user can activate globally or per environment.
+    #[serde(rename = "rules")]
+    Rules,
 }
 
 /// Where a plugin shows up.
@@ -411,6 +416,10 @@ pub struct Plugin {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(as = "Option<Vec<CredentialFlow>>", optional))]
     pub credential_flows: Vec<CredentialFlow>,
+    /// Declarative policy rule packs offered by this plugin when it holds the `rules` permission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginRulePack>>", optional))]
+    pub rule_packs: Vec<PluginRulePack>,
     /// Only the user turns a plugin on, after reviewing its permissions.
     #[serde(default)]
     pub enabled: bool,
@@ -460,6 +469,10 @@ pub struct PluginDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(as = "Option<Vec<CredentialFlow>>", optional))]
     pub credential_flows: Vec<CredentialFlow>,
+    /// Declarative policy rule packs offered when the plugin declares the `rules` permission.
+    #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<PluginRulePack>>", optional))]
+    pub rule_packs: Vec<PluginRulePack>,
 }
 
 fn list<T: DeserializeOwned>(vault: &Vault, kind: &str) -> Result<Vec<T>> {
@@ -659,7 +672,7 @@ impl Core {
     }
     pub(crate) async fn save_plugin_as(&self, draft: PluginDraft, author: &str) -> Result<Plugin> {
         let draft = clean_plugin(draft)?;
-        let s = self.inner.lock().await;
+        let mut s = self.inner.lock().await;
         let v = s.vault()?;
         let existing: Vec<Plugin> = list(v, PLUGIN)?;
         let ids: Vec<&str> = existing.iter().map(|p| p.id.as_str()).collect();
@@ -674,6 +687,7 @@ impl Core {
                 && p.tools == draft.tools
                 && p.environments == environments
                 && p.credential_flows == draft.credential_flows
+                && p.rule_packs == draft.rule_packs
         };
         // Renaming or new actions keep it on; anything that changes what it runs or reaches turns it off,
         // except new code of a plugin the user lets take code updates.
@@ -681,15 +695,16 @@ impl Core {
             p.enabled && same_reach(p) && (p.html == draft.html || p.code_updates)
         });
         let code_updates = previous.is_some_and(|p| p.code_updates && same_reach(p));
+        let reach_changed = previous.is_some_and(|p| !same_reach(p));
         if let Some(p) = previous {
             keep_revision(v, p)?;
             // What it logged under its old reach must not reach a client allowed only on the new one.
-            if !same_reach(p) {
+            if reach_changed {
                 self.forget_plugin_logs(&id);
             }
         }
         let plugin = Plugin {
-            id,
+            id: id.clone(),
             name: draft.name,
             description: draft.description,
             icon: draft.icon,
@@ -702,6 +717,7 @@ impl Core {
             tools: draft.tools,
             environments,
             credential_flows: draft.credential_flows,
+            rule_packs: draft.rule_packs,
             enabled,
             code_updates,
             author: author.to_owned(),
@@ -714,13 +730,30 @@ impl Core {
             plugin.updated_at,
             &serde_json::to_vec(&plugin)?,
         )?;
+        if reach_changed || !enabled {
+            let prefix = rules::plugin_rule_id_prefix(&id, None);
+            crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
+        }
         Ok(plugin)
     }
     pub async fn delete_plugin(&self, id: &str) -> Result<()> {
-        let s = self.inner.lock().await;
+        let mut s = self.inner.lock().await;
         if !delete(s.vault()?, PLUGIN, id)? {
             return Err(invalid(format!("plugin {id} not found")));
         }
+        if let Ok(v) = s.vault_mut()
+            && v.data()
+                .enabled_rule_packs
+                .iter()
+                .any(|a| a.plugin_id == id)
+        {
+            let _ = v.update(|data| {
+                data.enabled_rule_packs.retain(|a| a.plugin_id != id);
+                Ok(())
+            });
+        }
+        let prefix = rules::plugin_rule_id_prefix(id, None);
+        crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
         drop(s);
         self.forget_plugin_logs(id);
         let _ = self.clear_credential_profile(id, None);
@@ -791,6 +824,7 @@ impl Core {
                 tools: old.tools,
                 environments: old.environments,
                 credential_flows: old.credential_flows,
+                rule_packs: old.rule_packs,
             },
             author,
         )
@@ -808,7 +842,7 @@ impl Core {
         enabled: bool,
         reviewed: Option<DateTime<Utc>>,
     ) -> Result<Plugin> {
-        let s = self.inner.lock().await;
+        let mut s = self.inner.lock().await;
         let v = s.vault()?;
         let mut plugin: Plugin =
             get(v, PLUGIN, id)?.ok_or_else(|| invalid(format!("plugin {id} not found")))?;
@@ -826,6 +860,10 @@ impl Core {
             plugin.updated_at,
             &serde_json::to_vec(&plugin)?,
         )?;
+        if !enabled {
+            let prefix = rules::plugin_rule_id_prefix(&plugin.id, None);
+            crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
+        }
         Ok(plugin)
     }
 }

@@ -8,7 +8,23 @@ import type { Selector } from "./Selector";
 /**
  * Admin rule view with validity based on the vault clock.
  */
-export type RuleView = { expired: boolean, id: string, action: RuleAction, scope: RuleScope, name: string, model_selector: ModelSelector, 
+export type RuleView = { expired: boolean, 
+/**
+ * Origin plugin id when this rule comes from an active plugin rule pack (read-only).
+ */
+plugin_id?: string, 
+/**
+ * Origin plugin display name when this rule comes from an active plugin rule pack.
+ */
+plugin_name?: string, 
+/**
+ * Origin rule pack id when this rule comes from an active plugin rule pack.
+ */
+pack_id?: string, 
+/**
+ * Origin rule pack name when this rule comes from an active plugin rule pack.
+ */
+pack_name?: string, id: string, action: RuleAction, scope: RuleScope, name: string, model_selector: ModelSelector, 
 /**
  * read/write/delete. Never empty; approval rules are always `["write"]`.
  */

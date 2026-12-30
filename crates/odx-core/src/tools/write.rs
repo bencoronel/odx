@@ -719,7 +719,8 @@ impl Core {
             let s = self.inner.lock().await;
             let v = s.vault()?;
             let now = v.now();
-            match policy::decide(&v.data().rules, &target.env, &call, effect, now) {
+            let rules = crate::extensions::effective_rules(v);
+            match policy::decide(&rules, &target.env, &call, effect, now) {
                 policy::Decision::Blocked(_) => "blocked",
                 policy::Decision::ReadOnly => "read_only",
                 policy::Decision::Free => "free",

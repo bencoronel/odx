@@ -263,6 +263,13 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         ));
     }
     let credential_flows = credentials::clean_credential_flows(&draft.credential_flows, &hosts)?;
+    let has_rules = permissions.contains(&PluginPermission::Rules);
+    if has_rules == draft.rule_packs.is_empty() {
+        return Err(invalid(
+            "rules permission needs rule_packs, and rule_packs need rules",
+        ));
+    }
+    let rule_packs = rules::clean_rule_packs(&draft.rule_packs)?;
     Ok(PluginDraft {
         name: clean_text(&draft.name, "name", MAX_NAME, true)?,
         description: clean_text(&draft.description, "description", MAX_DESCRIPTION, false)?,
@@ -278,6 +285,7 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         placements,
         hosts,
         credential_flows,
+        rule_packs,
         ..draft
     })
 }
@@ -481,6 +489,7 @@ mod tests {
             tools: Vec::new(),
             environments: Vec::new(),
             credential_flows: Vec::new(),
+            rule_packs: Vec::new(),
         };
         let PluginDraft {
             name,

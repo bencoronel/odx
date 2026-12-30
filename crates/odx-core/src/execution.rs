@@ -502,7 +502,9 @@ impl Core {
                 Ok((mut value, bytes)) => {
                     let current = {
                         let s = self.inner.lock().await;
-                        s.vault().ok().map(|v| (v.data().rules.clone(), v.now()))
+                        s.vault()
+                            .ok()
+                            .map(|v| (crate::extensions::effective_rules(v), v.now()))
                     };
                     match (current, initial_policy) {
                         (Some(current), Some(initial)) => crate::policy::apply_read_policy(

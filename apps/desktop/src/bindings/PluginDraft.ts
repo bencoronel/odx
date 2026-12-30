@@ -3,6 +3,7 @@ import type { CredentialFlow } from "./CredentialFlow";
 import type { PluginAction } from "./PluginAction";
 import type { PluginPermission } from "./PluginPermission";
 import type { PluginPlacement } from "./PluginPlacement";
+import type { PluginRulePack } from "./PluginRulePack";
 import type { PluginTool } from "./PluginTool";
 
 export type PluginDraft = { id?: string | null, name: string, description: string, icon: string, html: string, permissions: Array<PluginPermission>, models: Array<string>, 
@@ -17,4 +18,8 @@ environments?: Array<string>,
 /**
  * Declarative credential flows offered when the plugin declares the `credentials` permission.
  */
-credential_flows?: Array<CredentialFlow>, };
+credential_flows?: Array<CredentialFlow>, 
+/**
+ * Declarative policy rule packs offered when the plugin declares the `rules` permission.
+ */
+rule_packs?: Array<PluginRulePack>, };

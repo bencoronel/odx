@@ -1165,3 +1165,180 @@ async fn temporary_mode_writes_freely_but_unlink_stays_individual() {
     assert_eq!(flow::error_code(unlink.0).await, "approval_rejected");
     assert_eq!(f.sim.counts.writes(), 1);
 }
+
+#[tokio::test]
+async fn plugin_rule_packs_precedence_scoping_and_disable_cleanup() {
+    let f = fixture(WriteMode::Approval).await;
+    // Add a second environment B in Approval mode to verify per-env scoping.
+    let env_b = f
+        .core
+        .save_environment(odx_core::EnvironmentDraft {
+            name: "B".into(),
+            url: f.sim.url.clone(),
+            database: "base-b".into(),
+            login: "fixture-user".into(),
+            protocol: odx_core::Protocol::LegacyJsonrpc,
+            context: json!({}),
+            secret: "fixture-secret".into(),
+            credential_provider: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    f.core
+        .set_write_mode(&env_b, WriteMode::Approval, None)
+        .await
+        .unwrap();
+    let client = flow::client(&f.core).await;
+
+    // Plugin declaring both an auto-approval pack and a blocking pack.
+    let draft: odx_core::PluginDraft = serde_json::from_value(json!({
+        "name": "Safety Guard",
+        "html": "<p>Rule pack plugin</p>",
+        "permissions": ["rules"],
+        "rule_packs": [
+            {
+                "id": "partner-auto",
+                "name": "Partner name auto-approve",
+                "description": "Approves small res.partner name updates.",
+                "rules": [{
+                    "action": "approve",
+                    "name": "Approve partner name",
+                    "model": "res.partner",
+                    "method": "write",
+                    "kind": "fields",
+                    "fields": ["name"],
+                    "context": { "lang": "es_ES" },
+                    "max_records": 5
+                }]
+            },
+            {
+                "id": "block-deletes",
+                "name": "Block partner deletes",
+                "description": "Denies deleting partners.",
+                "rules": [{
+                    "action": "block",
+                    "name": "No partner delete",
+                    "model_selector": { "kind": "exact", "value": "res.partner" },
+                    "operations": ["delete"],
+                    "method": "all",
+                    "kind": "method"
+                }]
+            }
+        ]
+    }))
+    .unwrap();
+    let plugin = f.core.save_plugin(draft.clone()).await.unwrap();
+    // Disabled plugin exposes no rule packs and cannot be activated.
+    assert!(f.core.rule_packs(None).await.unwrap().is_empty());
+    assert!(
+        f.core
+            .set_rule_pack_enabled(&plugin.id, "partner-auto", Some(&f.env), true)
+            .await
+            .is_err()
+    );
+
+    f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    f.core
+        .set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+    assert_eq!(f.core.rule_packs(None).await.unwrap().len(), 2);
+
+    // Enable `partner-auto` ONLY on environment A.
+    f.core
+        .set_rule_pack_enabled(&plugin.id, "partner-auto", Some(&f.env), true)
+        .await
+        .unwrap();
+    let rules_a = f.core.rules(Some(&f.env)).await.unwrap();
+    assert_eq!(rules_a.len(), 1);
+    assert_eq!(rules_a[0].plugin_name.as_deref(), Some("Safety Guard"));
+    assert_eq!(rules_a[0].pack_id.as_deref(), Some("partner-auto"));
+    assert!(f.core.rules(Some(&env_b)).await.unwrap().is_empty());
+
+    // Environment A auto-approves partner name write via the active plugin pack.
+    f.core
+        .run_tool(&client, "write", write(json!({"name": "updated"})))
+        .await
+        .unwrap();
+    assert_eq!(f.sim.counts.writes(), 1);
+
+    // Environment B is NOT covered, so the same write queues for human approval.
+    let pending_b = flow::queue(
+        &f.core,
+        &client,
+        "write",
+        json!({"env":"B","model":"res.partner","ids":[1],"values":{"name":"updated"}}),
+    )
+    .await;
+    f.core.decide(&pending_b.1.id, false).await.unwrap();
+    assert_eq!(flow::error_code(pending_b.0).await, "approval_rejected");
+
+    // PRECEDENCE: a user Block rule MUST beat the plugin's Approve rule!
+    let user_block = f
+        .core
+        .save_rule(save(
+            &f,
+            json!({
+                "action": "block",
+                "scope": { "kind": "environment" },
+                "operations": ["write"],
+                "model_selector": { "kind": "exact", "value": "res.partner" },
+                "method": "all",
+                "kind": "method",
+                "max_records": 0
+            }),
+        ))
+        .await
+        .unwrap();
+    let blocked_err = f
+        .core
+        .run_tool(&client, "write", write(json!({"name": "blocked"})))
+        .await
+        .unwrap_err();
+    assert_eq!(blocked_err.code, "forbidden");
+    assert_eq!(f.sim.counts.writes(), 1, "user block beat plugin approve");
+    f.core.delete_rule(&user_block.rule.id).await.unwrap();
+
+    // Global activation of `block-deletes` blocks unlink on both A and B.
+    f.core
+        .set_rule_pack_enabled(&plugin.id, "block-deletes", None, true)
+        .await
+        .unwrap();
+    let del_err = f
+        .core
+        .run_tool(
+            &client,
+            "unlink",
+            json!({"env":"B","model":"res.partner","ids":[1]}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(del_err.code, "forbidden");
+
+    // Disabling the plugin immediately removes its rules from UI and policy evaluation!
+    f.core.set_plugin_enabled(&plugin.id, false).await.unwrap();
+    assert!(f.core.rules(Some(&f.env)).await.unwrap().is_empty());
+    assert!(f.core.rule_packs(None).await.unwrap().is_empty());
+    // Write on A now requires human approval again.
+    let pending_a = flow::queue(&f.core, &client, "write", write(json!({"name": "x"}))).await;
+    f.core.decide(&pending_a.1.id, false).await.unwrap();
+    assert_eq!(flow::error_code(pending_a.0).await, "approval_rejected");
+
+    // Changing rule_packs turns the plugin off and clears code_updates.
+    f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    f.core
+        .set_plugin_code_updates(&plugin.id, true)
+        .await
+        .unwrap();
+    let mut changed = draft;
+    changed.id = Some(plugin.id.clone());
+    changed.rule_packs.pop();
+    let updated = f.core.save_plugin(changed).await.unwrap();
+    assert!(!updated.enabled);
+    assert!(!updated.code_updates);
+
+    // Deleting the plugin cleans up stored activations.
+    f.core.delete_plugin(&plugin.id).await.unwrap();
+    assert!(f.core.rules(None).await.unwrap().is_empty());
+}

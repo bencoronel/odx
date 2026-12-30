@@ -286,6 +286,42 @@ the Environments list menu, the multi-select bulk panel, or the command palette 
 each flow sequentially, lets you cancel at any point, skips failures without stopping the rest, and
 writes one Activity record summarizing the batch.
 
+## Plugins: rule packs
+
+A plugin with the `rules` permission can declare named `rule_packs` using the same rule format as
+Odx's built-in rules (block rules for read, write or delete with exact or bounded-regex selectors, or
+write auto-approval rules). Any change to `rule_packs` turns the plugin off until you review and
+re-enable it.
+
+```json
+{
+  "name": "Example Safety Rules",
+  "html": "<p>Policy rule pack provider.</p>",
+  "permissions": ["rules"],
+  "rule_packs": [
+    {
+      "id": "protect-partners",
+      "name": "Protect partner deletes",
+      "description": "Blocks deleting res.partner records.",
+      "rules": [
+        {
+          "action": "block",
+          "name": "No partner delete",
+          "model_selector": { "kind": "exact", "value": "res.partner" },
+          "operations": ["delete"],
+          "method": "all",
+          "kind": "method"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Enable or disable packs globally in **Settings → Security** or per environment in the environment's
+**Rules** tab. Rules from an active pack appear read-only tagged with their plugin name, disappear
+immediately when the plugin is turned off, and can never relax a block rule you defined yourself.
+
 ## MCP tools
 
 | Group | Tools |

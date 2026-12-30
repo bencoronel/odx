@@ -1546,7 +1546,10 @@
     "records_one": "hasta {{count}} registro",
     "records_other": "hasta {{count}} registros",
     "globalTitle": "Reglas globales",
-    "globalEmpty": "Todavía no hay reglas globales."
+    "globalEmpty": "Todavía no hay reglas globales.",
+    "packsTitle": "Paquetes de reglas de plugins",
+    "fromPlugin": "del plugin {{name}}",
+    "packGlobalActive": "Activo globalmente"
   },
   "stage": {
     "label": "Etapa del entorno",
@@ -2026,7 +2029,8 @@
       "write": "pide escrituras en estos modelos; confirmas cada una",
       "storage": "guarda hasta 256 KiB de datos propios en el vault",
       "net": "llama a estos dominios por HTTPS a través de Odx, con registro en Actividad",
-      "credentials": "declara flujos de inicio de sesión que Odx ejecuta para proveer credenciales a sus entornos"
+      "credentials": "declara flujos de inicio de sesión que Odx ejecuta para proveer credenciales a sus entornos",
+      "rules": "declara paquetes de reglas de política que puedes activar globalmente o por entorno"
     },
     "writeTitle": "{{name}} quiere escribir",
     "writeDescription": "Se aplican los modos de escritura y las reglas como a cualquier escritura tuya. Confirma solo si lo esperabas.",
@@ -2056,7 +2060,7 @@
     "restored": "{{name}} restaurado.",
     "restoredOff": "{{name}} restaurado; queda desactivado hasta que lo revises.",
     "codeUpdates": "Aceptar cambios de código sin revisar (desarrollo)",
-    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales ni entornos",
+    "codeUpdatesTip": "El código nuevo del autor lo mantiene activado mientras no cambien sus permisos, modelos, ubicaciones, dominios, herramientas, flujos de credenciales, paquetes de reglas ni entornos",
     "hosts": "Dominios",
     "actions": "Acciones",
     "readsAndSends": "Este plugin lee Odoo y puede enviar lo que lee a {{hosts}}. Actívalo solo si confías en su código y en esos servicios.",
@@ -2069,6 +2073,7 @@
     "saveSecret": "Guardar secreto",
     "secretsHint": "Se guarda en el vault. Odx lo pone en las cabeceras que lo nombran como {{example}}; el plugin nunca ve el valor.",
     "credentialFlows": "Flujos de credenciales",
+    "rulePacks": "Paquetes de reglas",
     "credentialsSandbox": "Odx ejecuta los flujos de inicio de sesión declarados y guarda la credencial en el vault; la página del plugin nunca ve el valor capturado.",
     "persistentProfile": "perfil persistente",
     "persistentProfileHint": "Perfil persistente del navegador de inicio de sesión (recuerda cookies del proveedor entre ejecuciones):",

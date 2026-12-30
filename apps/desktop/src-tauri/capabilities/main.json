@@ -89,6 +89,8 @@
     "allow-rules-list",
     "allow-rule-save",
     "allow-rule-delete",
+    "allow-rule-packs-list",
+    "allow-rule-pack-set-enabled",
     "allow-views-list",
     "allow-view-save",
     "allow-view-delete",

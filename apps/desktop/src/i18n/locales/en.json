@@ -1546,7 +1546,10 @@
     "records_one": "up to {{count}} record",
     "records_other": "up to {{count}} records",
     "globalTitle": "Global rules",
-    "globalEmpty": "No global rules yet."
+    "globalEmpty": "No global rules yet.",
+    "packsTitle": "Plugin rule packs",
+    "fromPlugin": "from plugin {{name}}",
+    "packGlobalActive": "Active globally"
   },
   "stage": {
     "label": "Environment stage",
@@ -2026,7 +2029,8 @@
       "write": "asks for writes on these models; you confirm each one",
       "storage": "keeps up to 256 KiB of its own data in the vault",
       "net": "calls these hosts over HTTPS through Odx, recorded in Activity",
-      "credentials": "declares sign-in flows that Odx runs to provide credentials for its environments"
+      "credentials": "declares sign-in flows that Odx runs to provide credentials for its environments",
+      "rules": "declares policy rule packs you can activate globally or per environment"
     },
     "writeTitle": "{{name}} wants to write",
     "writeDescription": "Write modes and rules apply as to any write you make. Confirm only if you expected it.",
@@ -2056,7 +2060,7 @@
     "restored": "{{name}} restored.",
     "restoredOff": "{{name}} restored; it is off until you review it.",
     "codeUpdates": "Take code updates without review (development)",
-    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows and environments stay the same",
+    "codeUpdatesTip": "New code from the author keeps it on while its permissions, models, places, hosts, tools, credential flows, rule packs and environments stay the same",
     "hosts": "Hosts",
     "actions": "Actions",
     "readsAndSends": "This plugin reads Odoo and can send what it reads to {{hosts}}. Turn it on only if you trust its code and those services.",
@@ -2069,6 +2073,7 @@
     "saveSecret": "Save secret",
     "secretsHint": "Kept in the vault. Odx puts each one in the headers that name it as {{example}}; the plugin never sees the value.",
     "credentialFlows": "Credential flows",
+    "rulePacks": "Rule packs",
     "credentialsSandbox": "Odx runs the declared sign-in flows itself and stores the credential in the vault; the plugin page never sees the captured value.",
     "persistentProfile": "persistent profile",
     "persistentProfileHint": "Persistent sign-in browser profile (remembers provider cookies between runs):",

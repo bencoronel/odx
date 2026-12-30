@@ -2613,11 +2613,12 @@
               "odoo:write",
               "storage",
               "net",
-              "credentials"
+              "credentials",
+              "rules"
             ]
           },
           "uniqueItems": true,
-          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
+          "description": "odoo:read: query its models; odoo:write: ask for writes on its models (the user confirms each); storage: keep up to 256 KiB of JSON; net: call its hosts over HTTPS through Odx (odx.fetch); credentials: declare credential_flows that Odx runs to sign into environments in its scope without exposing the captured value to the plugin page; rules: declare policy rule_packs that the user can activate globally or per environment. The user sees them before turning the plugin on; odoo:read with net gets a strong warning, so ask for net only when needed."
         },
         "models": {
           "type": "array",
@@ -2765,6 +2766,27 @@
             "additionalProperties": false
           },
           "description": "What the plugin does without its page, run hidden: each is a Terminal command (typing 'name rest of line' gives input {args: 'rest of line', environment: {id, name}} and prints the answer: text, a list of objects as a table, or JSON) and, through plugin_run, a tool for MCP agents (input as the agent sends it). The html answers with window.odx.onTool(function (name, input) { return value or a Promise }). Changing them turns the plugin off."
+        },
+        "rule_packs": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "With rules permission: named bundles of policy rules (block or approve) that the user may activate globally or per environment. Changing them turns the plugin off.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 40 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "description": { "type": "string", "maxLength": 300 },
+              "rules": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "items": { "type": "object" }
+              }
+            },
+            "required": ["id", "name", "rules"],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

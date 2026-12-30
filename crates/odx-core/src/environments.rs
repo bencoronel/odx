@@ -234,6 +234,8 @@ impl Core {
                 data.rules.retain(|r| {
                     r.scope == crate::policy::RuleScope::Global || r.environment_id != id
                 });
+                data.enabled_rule_packs
+                    .retain(|p| p.environment_id.as_deref() != Some(id));
             }
             Ok(())
         })?;
@@ -355,6 +357,8 @@ impl Core {
             // Recreating an environment name inherits neither grants nor local rules.
             data.rules
                 .retain(|r| r.scope == crate::policy::RuleScope::Global || r.environment_id != id);
+            data.enabled_rule_packs
+                .retain(|p| p.environment_id.as_deref() != Some(id));
             for grant in &mut data.clients {
                 // Keep the token revision unchanged to preserve other connections.
                 grant.environment_ids.retain(|e| e != id);
