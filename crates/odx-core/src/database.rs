@@ -178,10 +178,16 @@ impl Database {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let file = options.open(target)?;
-        self.lock()?.execute(
-            "VACUUM INTO ?1",
-            [target.to_str().ok_or(OdxError::Persistence)?],
-        )?;
+        self.lock()?
+            .execute(
+                "VACUUM INTO ?1",
+                [target.to_str().ok_or(OdxError::Persistence)?],
+            )
+            .map_err(|error| {
+                // OdxError keeps no cause, and a full disk is the usual one.
+                crate::log(format_args!("the vault could not be copied: {error}"));
+                OdxError::Persistence
+            })?;
         file.sync_all()?;
         Ok(())
     }
@@ -298,7 +304,9 @@ impl Database {
             return Err(OdxError::Persistence);
         }
         if let Err(error) = restored {
-            eprintln!("odx: password changed, but WAL could not be restored: {error}");
+            crate::log(format_args!(
+                "password changed, but WAL could not be restored: {error}"
+            ));
         }
         Ok(())
     }

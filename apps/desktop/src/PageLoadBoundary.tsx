@@ -1,12 +1,14 @@
-import { Component, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { logError } from "./log";
 import { Button, banner } from "./ui";
 
 class Boundary extends Component<{ children: ReactNode; reloadLabel: string; failedMessage: string }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(_error: Error, _info: ErrorInfo) { /* Offer reload without exposing loader details. */ }
+  // The screen offers a reload without exposing loader details.
+  componentDidCatch(error: Error) { logError("page", error); }
 
   render() {
     if (this.state.failed) return <div className={banner({ tone: "danger" })} role="alert">

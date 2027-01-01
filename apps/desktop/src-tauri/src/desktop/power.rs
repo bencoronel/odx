@@ -6,7 +6,9 @@ pub fn lock_on_sleep(app: AppHandle) {
     #[cfg(target_os = "linux")]
     std::thread::spawn(move || {
         if let Err(error) = watch_sleep(&app) {
-            eprintln!("odx: sleep is not watched through logind, using clock gaps: {error}");
+            odx_core::log(format_args!(
+                "sleep is not watched through logind, using clock gaps: {error}"
+            ));
             lock_on_clock_gap(app);
         }
     });
@@ -27,7 +29,11 @@ pub(super) fn watch_sleep(app: &AppHandle) -> zbus::Result<()> {
     let delay = || -> Option<zbus::zvariant::OwnedFd> {
         manager
             .call("Inhibit", &("sleep", "Odx", "Lock the vault", "delay"))
-            .inspect_err(|error| eprintln!("odx: sleep will not wait for the vault lock: {error}"))
+            .inspect_err(|error| {
+                odx_core::log(format_args!(
+                    "sleep will not wait for the vault lock: {error}"
+                ))
+            })
             .ok()
     };
     let signals = manager.receive_signal("PrepareForSleep")?;
@@ -76,7 +82,7 @@ pub(super) async fn lock_if_unlocked(app: &AppHandle) {
 pub fn lock_on_screen_lock(app: AppHandle) {
     std::thread::spawn(move || {
         if let Err(error) = watch_screen_lock(&app) {
-            eprintln!("odx: screen lock is not watched: {error}");
+            odx_core::log(format_args!("screen lock is not watched: {error}"));
         }
     });
 }

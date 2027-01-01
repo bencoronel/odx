@@ -9,7 +9,7 @@ pub fn setup_tray(app: &tauri::App, desktop: &Desktop) {
         });
     let result = built.and_then(|()| status_notifier_available());
     if let Err(e) = &result {
-        eprintln!("odx: tray unavailable: {e}");
+        odx_core::log(format_args!("tray unavailable: {e}"));
     }
     desktop.set_tray(result);
 }
@@ -224,7 +224,7 @@ pub fn set_tray_attention(app: &AppHandle, on: bool) {
         icon.clone().to_owned()
     };
     if let Err(error) = tray.set_icon(Some(icon)) {
-        eprintln!("odx: could not update the tray icon: {error}");
+        odx_core::log(format_args!("could not update the tray icon: {error}"));
     }
 }
 

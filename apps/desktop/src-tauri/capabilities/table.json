@@ -20,6 +20,7 @@
     "allow-table-window-take",
     "allow-shell-call",
     "allow-shell-export",
+    "allow-log-error",
     "allow-plugin-open",
     "allow-window-present",
     "allow-window-keep-above",

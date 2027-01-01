@@ -73,6 +73,8 @@
     "allow-shell-history-add",
     "allow-shell-history-clear",
     "allow-shell-export",
+    "allow-log-error",
+    "allow-log-export",
     "allow-shell-sessions-load",
     "allow-shell-sessions-save",
     "allow-environments-list",

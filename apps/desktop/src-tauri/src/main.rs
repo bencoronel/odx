@@ -117,12 +117,7 @@ fn main() {
             _ => {}
         })
         .setup(move |app| {
-            desktop::place_main(app.handle());
-            desktop::configure_main(app.handle());
-            desktop::setup_tray(app, &desktop);
-            desktop::probe_notifications(app.handle().clone());
-            desktop::lock_on_sleep(app.handle().clone());
-            desktop::lock_on_screen_lock(app.handle().clone());
+            // First, so the log has what fails below.
             let data_dir = if cfg!(debug_assertions) {
                 match std::env::var_os("ODX_TEST_DATA_DIR") {
                     Some(value) => {
@@ -141,8 +136,16 @@ fn main() {
             } else {
                 app.path().app_data_dir()?
             };
-            let path = data_dir.join("vault.sqlite3");
             std::fs::create_dir_all(data_dir.as_path())?;
+            odx_core::start_log(data_dir.join("odx.log"));
+            odx_core::log(format_args!("started {}", app.package_info().version));
+            desktop::place_main(app.handle());
+            desktop::configure_main(app.handle());
+            desktop::setup_tray(app, &desktop);
+            desktop::probe_notifications(app.handle().clone());
+            desktop::lock_on_sleep(app.handle().clone());
+            desktop::lock_on_screen_lock(app.handle().clone());
+            let path = data_dir.join("vault.sqlite3");
             let core = odx_core::Core::new(path)?;
             let services = Arc::new(services::Services::default());
             {

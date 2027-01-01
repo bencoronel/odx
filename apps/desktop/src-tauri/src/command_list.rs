@@ -58,6 +58,8 @@ macro_rules! for_each_command {
             shell_history_add,
             shell_history_clear,
             shell_export,
+            log_error,
+            log_export,
             shell_sessions_load,
             shell_sessions_save,
             environments_list,

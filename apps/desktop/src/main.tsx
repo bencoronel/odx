@@ -3,9 +3,11 @@ import { i18nReady as loaded } from "./i18n";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import ContextMenu from "./ContextMenu";
+import { logError, logUncaughtErrors } from "./log";
 
+logUncaughtErrors();
 // A locale that fails to load must not leave the window blank: render anyway (keys show instead of text).
-const i18nReady = loaded.catch((error) => console.error("Could not load translations", error));
+const i18nReady = loaded.catch((error) => logError("translations", error));
 import { restoreWindowState } from "./windowState";
 // Bundled so every machine renders the same fonts, installed or not.
 import "@fontsource-variable/inter";
@@ -31,5 +33,5 @@ if (new URLSearchParams(location.search).get("window")?.startsWith("table-")) {
   void i18nReady.then(() => createRoot(document.getElementById("root")!).render(<React.StrictMode><Suspense fallback={null}><TableWindow /></Suspense><ContextMenu dev={import.meta.env.DEV} /></React.StrictMode>));
 } else {
   const render = () => createRoot(document.getElementById("root")!).render(<React.StrictMode><App /><ContextMenu dev={import.meta.env.DEV} /></React.StrictMode>);
-  void Promise.all([restoreWindowState().catch((error) => console.error("Could not restore window state", error)), i18nReady]).then(render);
+  void Promise.all([restoreWindowState().catch((error) => logError("window state", error)), i18nReady]).then(render);
 }

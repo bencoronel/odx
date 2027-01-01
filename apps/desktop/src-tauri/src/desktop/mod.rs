@@ -375,7 +375,7 @@ pub fn show_main(app: &AppHandle) {
     })();
     desktop.window.lock().unwrap().creating = false;
     if let Err(error) = result {
-        eprintln!("odx: could not open window: {error}");
+        odx_core::log(format_args!("could not open window: {error}"));
     }
 }
 
@@ -437,7 +437,9 @@ fn recover_stalled_destroy(app: &AppHandle, ticket: u64) {
         if !state.stalled(ticket) {
             return;
         }
-        eprintln!("odx: window was not destroyed within {DESTROY_TIMEOUT:?}");
+        odx_core::log(format_args!(
+            "window was not destroyed within {DESTROY_TIMEOUT:?}"
+        ));
         // A surviving WebView keeps its live state; the snapshot would be stale.
         if app.get_webview_window("main").is_some() {
             state.snapshot = None;
@@ -541,18 +543,18 @@ pub fn quit(app: &AppHandle, restart: bool) {
     tauri::async_runtime::spawn(async move {
         // Quit must always finish: a stuck lock (a peer hung after sleep, a blocked store) cannot hold the exit.
         if tokio::time::timeout(EXIT_LOCK, lock(&app)).await.is_err() {
-            eprintln!(
-                "odx: exiting after {} s without finishing the lock",
+            odx_core::log(format_args!(
+                "exiting after {} s without finishing the lock",
                 EXIT_LOCK.as_secs()
-            );
+            ));
         }
         if let Some(core) = app.try_state::<Arc<Core>>() {
             let core = core.inner().clone();
             if !core.drain(EXIT_DRAIN).await {
-                eprintln!(
-                    "odx: exiting after {} s with operations still in progress",
+                odx_core::log(format_args!(
+                    "exiting after {} s with operations still in progress",
                     EXIT_DRAIN.as_secs()
-                );
+                ));
             }
         }
         desktop.exit.finish();

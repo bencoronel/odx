@@ -75,6 +75,7 @@ pub use extensions::{
 };
 pub use host::host_command;
 pub use limits::Limits;
+pub use log::{log, log_text, start_log};
 pub use output::{ErrorCode, Format, Outcome, ToolError, ToolOutput};
 pub use policy::{Authorization, Rule, RuleDraft, RuleKind, RuleTrace, RuleView};
 pub use shell::{HistoryEntry, ShellCall, ShellResult};
@@ -91,3 +92,4 @@ pub use views::{
 
 mod database;
 mod host;
+mod log;

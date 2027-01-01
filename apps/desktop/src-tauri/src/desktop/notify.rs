@@ -21,7 +21,7 @@ pub fn probe_notifications(app: AppHandle) {
 
 pub(super) fn record_notification(app: &AppHandle, error: Option<String>) {
     if let Some(e) = &error {
-        eprintln!("odx: notifications unavailable: {e}");
+        odx_core::log(format_args!("notifications unavailable: {e}"));
     }
     let changed = app.state::<Arc<Desktop>>().set_notifications(error);
     if changed {
@@ -100,7 +100,8 @@ pub fn watch_backups(app: AppHandle, core: Arc<Core>) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             tick.tick().await;
-            if core.backup_if_due().await.is_err() {
+            if let Err(error) = core.backup_if_due().await {
+                odx_core::log(format_args!("daily backup failed: {}", error.code()));
                 notify(
                     &app,
                     crate::APP_NAME.into(),

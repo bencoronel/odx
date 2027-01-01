@@ -1576,7 +1576,11 @@
     "manual": "Esta instalación no puede actualizarse sola. Descarga la nueva versión desde la página de versiones.",
     "command": "O actualiza desde una terminal: este comando comprueba la suma de verificación del paquete antes de instalarlo.",
     "checkFailed": "No se pudo buscar actualizaciones. Comprueba la conexión e inténtalo de nuevo.",
-    "installFailed": "No se pudo instalar la actualización. La versión actual sigue en uso."
+    "installFailed": "No se pudo instalar la actualización. La versión actual sigue en uso.",
+    "exportLog": "Exportar registro",
+    "logHint": "Guarda los errores de Odx en un archivo que puedes adjuntar a un informe. No incluye credenciales ni datos de Odoo.",
+    "logExported": "Registro guardado en {{path}}",
+    "logFailed": "No se pudo guardar el registro."
   },
   "palette": {
     "title": "Paleta de comandos",

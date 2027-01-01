@@ -45,7 +45,9 @@ pub fn activate(window: &tauri::WebviewWindow) {
         .map_err(|e| e.to_string())
         .and_then(|title| kwin_window_script(&title, ACTIVATE));
     if let Err(error) = result {
-        eprintln!("odx: could not bring the window to the front: {error}");
+        odx_core::log(format_args!(
+            "could not bring the window to the front: {error}"
+        ));
     }
 }
 
@@ -113,7 +115,7 @@ pub(super) fn terminate_web_process(window: &tauri::WebviewWindow) {
         use webkit2gtk::WebViewExt;
         webview.inner().terminate_web_process();
     }) {
-        eprintln!("odx: could not stop the web process: {error}");
+        odx_core::log(format_args!("could not stop the web process: {error}"));
     }
 }
 
@@ -131,11 +133,13 @@ pub fn disable_trackpad_zoom(app: &AppHandle) {
                 // SAFETY: `gesture` is the live GObject returned just above, still owned by the view; the pointer is valid for this call and we only disconnect its handlers.
                 unsafe { gobject_ffi::g_signal_handlers_destroy(gesture.as_ptr()) };
             } else {
-                eprintln!("odx: WebKitGTK pinch handler unavailable");
+                odx_core::log(format_args!("WebKitGTK pinch handler unavailable"));
             }
         })
     {
-        eprintln!("odx: could not disable WebKitGTK trackpad zoom: {error}");
+        odx_core::log(format_args!(
+            "could not disable WebKitGTK trackpad zoom: {error}"
+        ));
     }
 }
 
@@ -149,6 +153,6 @@ pub(super) fn enable_clipboard_access(window: &tauri::WebviewWindow) {
             settings.set_javascript_can_access_clipboard(true);
         }
     }) {
-        eprintln!("odx: could not enable clipboard access: {error}");
+        odx_core::log(format_args!("could not enable clipboard access: {error}"));
     }
 }

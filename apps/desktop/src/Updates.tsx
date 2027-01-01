@@ -89,11 +89,12 @@ export function UpdateNotice() {
   </div>;
 }
 
-/** Settings panel: current version and a manual check. */
+/** Settings panel: current version, a manual check and the diagnostic log. */
 export function UpdatesPanel() {
   const { t } = useTranslation();
   const [version, setVersion] = useState("");
   const [result, setResult] = useState<Found | "checking" | "none" | "failed" | null>(null);
+  const [log, setLog] = useState<{ path?: string } | null>(null);
   useEffect(() => { getVersion().then(setVersion, () => undefined); }, []);
   const run = () => { setResult("checking"); find().then((f) => setResult(f ?? "none"), () => setResult("failed")); };
   const found = typeof result === "object" ? result : null;
@@ -105,11 +106,13 @@ export function UpdatesPanel() {
         {result === "none" && <p className="text-fg-3 text-sm mt-px" role="status">{t("updates.upToDate")}</p>}
         {result === "failed" && <p className="text-danger text-sm mt-px" role="alert">{t("updates.checkFailed")}</p>}
         {found && <p className="text-fg-3 text-sm mt-px" role="status">{t("updates.available", { version: found.update.version })}{!found.installable && ` ${t("updates.manual")}`}</p>}
+        {log && <p className={`text-sm mt-px break-all ${log.path ? "text-fg-3" : "text-danger"}`} role={log.path ? "status" : "alert"}>{log.path ? t("updates.logExported", { path: log.path }) : t("updates.logFailed")}</p>}
         {command && <><p className="text-fg-3 text-sm mt-px">{t("updates.command")}</p>
           <div className="flex items-center gap-2"><pre className="grow m-0 whitespace-pre-wrap wrap-anywhere">{command}</pre><CopyButton text={command} /></div></>}
       </div>
       <span className="flex items-center gap-2">
         {found && <UpdateAction found={found} />}
+        <Button variant="ghost" title={t("updates.logHint")} onClick={() => void ipc.exportLog().then((path) => setLog({ path }), () => setLog({}))}>{t("updates.exportLog")}</Button>
         <Button disabled={result === "checking"} onClick={run}>{result === "checking" ? t("updates.checking") : t("updates.check")}</Button>
       </span>
     </div>

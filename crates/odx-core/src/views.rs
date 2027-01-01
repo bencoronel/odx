@@ -569,10 +569,10 @@ impl Core {
             if let Ok(v) = s.vault_mut()
                 && let Err(error) = v.record_monitor_run(&dash.id, now, summaries)
             {
-                eprintln!(
-                    "odx: the results of monitor {} were not saved: {error}",
+                crate::log(format_args!(
+                    "the results of monitor {} were not saved: {error}",
                     dash.id
-                );
+                ));
             }
         }
         Ok(alerts)

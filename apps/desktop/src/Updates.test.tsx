@@ -124,3 +124,14 @@ it("checks manually in Settings with version, up-to-date, error and available re
   await screen.findByRole("button", { name: "Update and restart" });
   expect(screen.getByRole("status").textContent).toBe("Odx 0.1.0-alpha.4 is available.");
 });
+
+it("saves the diagnostic log and says where", async () => {
+  const { UpdatesPanel } = await load();
+  vi.mocked(invoke).mockImplementation(async (command) => command === "log_export" ? "/home/u/Downloads/odx-log.txt" : undefined);
+  render(<UpdatesPanel />);
+  fireEvent.click(await screen.findByRole("button", { name: "Export log" }));
+  expect((await screen.findByRole("status")).textContent).toBe("Log saved to /home/u/Downloads/odx-log.txt");
+  vi.mocked(invoke).mockRejectedValue({ code: "system.operation_failed" });
+  fireEvent.click(screen.getByRole("button", { name: "Export log" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("The log could not be saved.");
+});

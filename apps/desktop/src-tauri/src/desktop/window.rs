@@ -126,7 +126,7 @@ pub(super) fn save_main_placement(app: &AppHandle) {
         .map_err(std::io::Error::from)
         .and_then(|bytes| std::fs::write(&path, bytes));
     if let Err(error) = written {
-        eprintln!("odx: could not save window placement: {error}");
+        odx_core::log(format_args!("could not save window placement: {error}"));
     }
 }
 

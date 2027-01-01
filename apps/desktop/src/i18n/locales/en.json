@@ -1576,7 +1576,11 @@
     "manual": "This installation cannot update itself. Download the new version from the release page.",
     "command": "Or update from a terminal: this command checks the package checksum before installing it.",
     "checkFailed": "Could not check for updates. Check your connection and try again.",
-    "installFailed": "The update could not be installed. The current version keeps running."
+    "installFailed": "The update could not be installed. The current version keeps running.",
+    "exportLog": "Export log",
+    "logHint": "Saves Odx's own errors to a file you can attach to a report. It has no credentials or Odoo data.",
+    "logExported": "Log saved to {{path}}",
+    "logFailed": "The log could not be saved."
   },
   "palette": {
     "title": "Command palette",

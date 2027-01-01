@@ -215,7 +215,7 @@ impl Services {
                 tauri::async_runtime::spawn(socket::serve(core, listener));
             }
             Err(e) => {
-                eprintln!("odx: MCP socket unavailable: {e}");
+                odx_core::log(format_args!("MCP socket unavailable: {e}"));
                 state.socket_error = Some("service.mcp_socket_failed".into());
             }
         }

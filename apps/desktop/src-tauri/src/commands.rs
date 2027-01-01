@@ -217,16 +217,28 @@ pub async fn shell_export(name: String, content: String) -> Result<String, AppEr
     if content.len() > 16 * MAX_EXPORT {
         return Err(AppError::new("app.invalid_input"));
     }
+    save_download(stem, ext, content.as_bytes())
+}
+/// Save a new file in the download folder; its path.
+fn save_download(stem: &str, ext: &str, content: &[u8]) -> Result<String, AppError> {
     let home = odx_core::home_dir().ok_or_else(|| AppError::new("system.operation_failed"))?;
     let config = odx_core::config_dir(&home);
-    let path = write_new(
-        &downloads_dir(&home, &config),
-        stem,
-        ext,
-        content.as_bytes(),
-    )
-    .map_err(|_| AppError::new("system.operation_failed"))?;
+    let path = write_new(&downloads_dir(&home, &config), stem, ext, content)
+        .map_err(|_| AppError::new("system.operation_failed"))?;
     Ok(path.display().to_string())
+}
+/// An error of the window, already without data (log.ts).
+#[tauri::command]
+pub fn log_error(message: String) {
+    odx_core::log(format_args!(
+        "window: {}",
+        message.chars().take(4000).collect::<String>()
+    ));
+}
+/// Save the diagnostic log in the download folder; its path.
+#[tauri::command]
+pub async fn log_export() -> Result<String, AppError> {
+    save_download("odx-log", "txt", odx_core::log_text().as_bytes())
 }
 
 #[tauri::command]
