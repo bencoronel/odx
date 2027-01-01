@@ -18,7 +18,7 @@ import { relativeTime, useNow } from "./time";
 import { usePageVisible, useOnShow } from "./pageVisibility";
 import { useFillIn } from "./fillIn";
 import { useDismiss } from "./ContextMenu";
-import { modalOpen } from "./modal";
+import { useSearchShortcut } from "./useSearchShortcut";
 import { Banner, Button, Chip, StatusDot, cx, detail as detailClass, detailHeader, detailPane, empty, emptyIcon, envList, filterBadge, filterHeading, filterOption, filterOptions, filterPanel, filterSection, iconButton, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, outcomes, split, tones } from "./ui";
 
 /** Ten core pages; past this, narrow the filters instead of growing an unvirtualized list. */
@@ -261,26 +261,8 @@ function ActivityPage({ envs, refreshKey, openInShell, initialEnvironment }: {
   const list = useRef<HTMLUListElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const extra = useRef(false); // Disable automatic refresh after loading more pages.
-  // Ctrl+F or / focuses the search box, matching Environments and Approvals.
+  useSearchShortcut(search);
   const pageVisible = usePageVisible();
-  useEffect(() => {
-    if (!pageVisible) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || modalOpen()) return;
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]");
-      if ((command && key === "f") || (!command && key === "/" && !typing)) {
-        if (!search.current) return;
-        event.preventDefault();
-        search.current.focus();
-        search.current.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pageVisible]);
   // Discard responses requested with an earlier filter.
   const generation = useRef(0);
   const now = useNow(events.length > 0, 30_000);

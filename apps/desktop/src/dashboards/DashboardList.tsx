@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import type { Dashboard } from "../ipc";
 import { Icon } from "../Icon";
 import { MoreMenu, type MenuItem } from "../Menu";
 import SearchField from "../SearchField";
 import Select from "../Select";
-import { modalOpen } from "../modal";
-import { usePageVisible } from "../pageVisibility";
 import { readPref, writePref } from "../prefs";
+import { useSearchShortcut } from "../useSearchShortcut";
 import { DASHBOARD_TEMPLATES, type DashboardTemplate } from "./templates";
 import { Button, Chip, IconButton, StatusDot, cx, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar } from "../ui";
 
@@ -68,7 +67,6 @@ export function DashboardList({
 }) {
   const { t } = useTranslation();
   const searchRef = useRef<HTMLInputElement>(null);
-  const pageVisible = usePageVisible();
   const [sort, setSort] = useState<DashboardSort>(readSort);
   const [pinnedIds, setPinnedIds] = useState<string[]>(readPinned);
 
@@ -85,25 +83,7 @@ export function DashboardList({
     });
   };
 
-  // Ctrl+F or / focuses the dashboard search while the list is visible.
-  useEffect(() => {
-    if (!pageVisible) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || modalOpen()) return;
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]");
-      if ((command && key === "f") || (!command && key === "/" && !typing)) {
-        if (!searchRef.current) return;
-        event.preventDefault();
-        searchRef.current.focus();
-        searchRef.current.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pageVisible]);
+  useSearchShortcut(searchRef);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
