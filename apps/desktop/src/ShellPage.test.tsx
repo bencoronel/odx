@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import ShellPage, { HINT_DELAY_MS, SAVE_DELAY_MS } from "./ShellPage";
+import ShellPage, { HINT_DELAY_MS } from "./ShellPage";
+import { SAVE_DELAY_MS } from "./shell/useShellSessions";
 import App from "./App";
+import en from "./i18n/locales/en.json";
 import { ipc, type AgentRequest, type Environment, type Health, type HistoryEntry } from "./ipc";
 import { captureWindowState } from "./windowState";
 import { envNamed, pluginFixture, shellResult } from "./test/fixtures";
@@ -244,6 +246,16 @@ it("saves pending session changes before locking the vault", async () => {
     expect(saves.calls.at(-1)?.[0]).toContain("es_ES");
     expect(saves.invocationCallOrder.at(-1)).toBeLessThan(vi.mocked(ipc.lock).mock.invocationCallOrder[0]);
   } finally { localStorage.removeItem("odx.page"); }
+});
+
+it("saves pending changes at once when the window goes away, and says when a save fails", async () => {
+  vi.mocked(ipc.saveShellSessions).mockRejectedValue({ code: "storage" });
+  render(<ShellPage envs={envs} />);
+  await openSession("A");
+  command("\\context {\"lang\":\"es_ES\"}");
+  window.dispatchEvent(new Event("pagehide"));
+  await waitFor(() => expect(vi.mocked(ipc.saveShellSessions).mock.calls.at(-1)?.[0]).toContain("es_ES"));
+  expect(await screen.findByText(en.shell.sessionsNotSaved)).toBeTruthy();
 });
 
 it("does not save every tab just because the active tab changed", async () => {
