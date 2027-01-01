@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EnvIcon } from "./EnvIcon";
 import { ipc } from "./ipc";
@@ -87,4 +87,19 @@ it("invalidates the image when URL or database changes and ignores stale discove
   rerender(<EnvIcon env={{ ...env, url: "https://new.test", database: "other" }} />);
   await waitFor(() => expect(ipc.faviconPage).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(container.querySelector("img")?.src).toBe("data:image/png;base64,AQID"));
+});
+
+it("asks for an icon only once its row is near the viewport", async () => {
+  let show: () => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { show = () => callback([{ isIntersecting: true }]); }
+    observe() { /* `show` reports it. */ }
+    disconnect() { /* Nothing to release. */ }
+  });
+  vi.mocked(ipc.faviconPage).mockResolvedValue({ url: "https://odoo.test/", html: "" });
+  const { container } = render(<EnvIcon env={environment("off-screen")} />);
+  await act(async () => undefined);
+  expect(ipc.faviconPage).not.toHaveBeenCalled();
+  act(() => show());
+  await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
 });

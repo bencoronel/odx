@@ -291,29 +291,13 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     };
     create();
   }
-  const row = (env: Environment, groupedByHost: boolean) => <li key={env.id} role="option" data-id={env.id} aria-selected={activeBulkMode ? bulkIds.has(env.id) : (!creating && env.id === selected?.id)}
-    // One tab stop; arrows move within the list.
-    tabIndex={env.id === selected?.id || (env.id === shown[0]?.id && !shown.some((v) => v.id === selected?.id)) ? 0 : -1}
-    onClick={() => activeBulkMode ? toggleBulkId(env.id) : select(env.id)}
-    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activeBulkMode ? toggleBulkId(env.id) : select(env.id); } }}
-    // Our own menu instead of the app-wide text menu.
-    onContextMenu={(e) => { if (activeBulkMode) return; e.preventDefault(); e.stopPropagation(); const at = { env, x: e.clientX, y: e.clientY }; select(env.id, () => setListMenu(at)); }}
-  >
-    {activeBulkMode && <input type="checkbox" tabIndex={-1} checked={bulkIds.has(env.id)} aria-label={env.name}
-      onClick={(e) => e.stopPropagation()} onChange={() => toggleBulkId(env.id)} />}
-    {/* Read-only is the norm: only modes that can write get a badge, with the write mode's own icon so color is not the only cue. */}
-    <span className={envAvatar()}><EnvIcon env={env} />{env.write_mode !== "read_only" && <span className={cx(tones[modeTone[env.write_mode]], "status-dot absolute -right-1 -bottom-1 grid place-items-center size-3.5 rounded-full bg-tone text-bg shadow-[0_0_0_2px_var(--bg)] [&>.icon]:size-2.25!")}
-      role="img" aria-label={t(modeLabels[env.write_mode] as "mode.readOnly")} data-tip={t(modeLabels[env.write_mode] as "mode.readOnly")}><Icon name={modeIcons[env.write_mode]} /></span>}</span>
-    {/* Stage badge and tags share the name's line so every row has the same height; the name keeps its room, tags get what is left. */}
-    <span className={envListText}><span className="flex items-center gap-1.5 min-w-0">
-      <StageBadge stage={env.stage} compact />
-      <strong className="flex-initial min-w-0">{env.name}</strong>
-      {env.tags.length > 0 && <RowTags tags={env.tags} chip={(tag) => <span key={tag} className={listChip(tagTone(tagColors, tag), activeTags.some((active) => sameTag(active, tag)))} style={tagChipStyle(tagColors, tag)}>{tag}</span>} />}</span>
-      {/* In a host group the header names the host; the login tells apart two users of one database. */}
-      <small>{groupedByHost ? `${env.database} · ${env.login}` : `${hostOf(env.url)} · ${env.database}`}</small>
-    </span>
-    <HealthDot env={env} />
-  </li>;
+  const choose = useStable((id: string) => activeBulkMode ? toggleBulkId(id) : select(id));
+  // Our own menu instead of the app-wide text menu.
+  const openMenu = useStable((env: Environment, x: number, y: number) => select(env.id, () => setListMenu({ env, x, y })));
+  const tabStop = shown.some((env) => env.id === selected?.id) ? selected?.id : shown[0]?.id;
+  const row = (env: Environment, groupedByHost: boolean) => <EnvironmentRow key={env.id} env={env} groupedByHost={groupedByHost} bulk={activeBulkMode}
+    selected={activeBulkMode ? bulkIds.has(env.id) : !creating && env.id === selected?.id} tabStop={env.id === tabStop || env.id === selected?.id}
+    activeTags={activeTags} choose={choose} openMenu={openMenu} />;
 
   useSearchShortcut(search);
   // Ctrl+N starts a new environment.
@@ -517,6 +501,37 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     />}
   </div>;
 }
+
+/** One environment in the list. Memoized: selecting, filtering or returning to the page re-renders only the rows that change. */
+const EnvironmentRow = memo(function EnvironmentRow({ env, groupedByHost, bulk, selected, tabStop, activeTags, choose, openMenu }: {
+  env: Environment; groupedByHost: boolean; bulk: boolean; selected: boolean; tabStop: boolean; activeTags: string[];
+  choose: (id: string) => void; openMenu: (env: Environment, x: number, y: number) => void;
+}) {
+  const { t } = useTranslation();
+  const tagColors = useTagColors();
+  return <li role="option" data-id={env.id} aria-selected={selected}
+    // One tab stop; arrows move within the list.
+    tabIndex={tabStop ? 0 : -1}
+    onClick={() => choose(env.id)}
+    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(env.id); } }}
+    onContextMenu={(e) => { if (bulk) return; e.preventDefault(); e.stopPropagation(); openMenu(env, e.clientX, e.clientY); }}
+  >
+    {bulk && <input type="checkbox" tabIndex={-1} checked={selected} aria-label={env.name}
+      onClick={(e) => e.stopPropagation()} onChange={() => choose(env.id)} />}
+    {/* Read-only is the norm: only modes that can write get a badge, with the write mode's own icon so color is not the only cue. */}
+    <span className={envAvatar()}><EnvIcon env={env} />{env.write_mode !== "read_only" && <span className={cx(tones[modeTone[env.write_mode]], "status-dot absolute -right-1 -bottom-1 grid place-items-center size-3.5 rounded-full bg-tone text-bg shadow-[0_0_0_2px_var(--bg)] [&>.icon]:size-2.25!")}
+      role="img" aria-label={t(modeLabels[env.write_mode] as "mode.readOnly")} data-tip={t(modeLabels[env.write_mode] as "mode.readOnly")}><Icon name={modeIcons[env.write_mode]} /></span>}</span>
+    {/* Stage badge and tags share the name's line so every row has the same height; the name keeps its room, tags get what is left. */}
+    <span className={envListText}><span className="flex items-center gap-1.5 min-w-0">
+      <StageBadge stage={env.stage} compact />
+      <strong className="flex-initial min-w-0">{env.name}</strong>
+      {env.tags.length > 0 && <RowTags tags={env.tags} chip={(tag) => <span key={tag} className={listChip(tagTone(tagColors, tag), activeTags.some((active) => sameTag(active, tag)))} style={tagChipStyle(tagColors, tag)}>{tag}</span>} />}</span>
+      {/* In a host group the header names the host; the login tells apart two users of one database. */}
+      <small>{groupedByHost ? `${env.database} · ${env.login}` : `${hostOf(env.url)} · ${env.database}`}</small>
+    </span>
+    <HealthDot env={env} />
+  </li>;
+});
 
 /** Whole tags that fit the row's leftover width, then "+N" for the rest. */
 function RowTags({ tags, chip }: { tags: string[]; chip: (tag: string) => ReactNode }) {

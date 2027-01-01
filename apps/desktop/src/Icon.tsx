@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { useSyncExternalStore, type CSSProperties, type Ref } from "react";
 
 export type IconName = "server" | "check" | "clients" | "activity" | "settings" | "lock" | "unlock" | "sun" | "moon" | "refresh" | "undo" | "arrow" | "shield"
   | "plus" | "search" | "x" | "clock" | "database" | "user" | "globe" | "key" | "plug" | "alert" | "eye" | "eyeOff" | "pencil" | "message" | "infinity" | "code" | "trash" | "copy" | "terminal" | "chevron" | "external" | "table" | "rows" | "caretUp" | "caretDown" | "filter" | "monitor" | "pin" | "spinner" | "calendar" | "tick";
@@ -64,7 +64,7 @@ export function setThemeIcons(icons: Record<string, string> | undefined) {
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const themedIcons = () => themed;
 
-export function Icon({ name, className, style }: { name: IconName; className?: string; style?: CSSProperties }) {
+export function Icon({ name, className, style, ref }: { name: IconName; className?: string; style?: CSSProperties; ref?: Ref<SVGSVGElement> }) {
   const icons = useSyncExternalStore(subscribe, themedIcons);
-  return <svg className={className ? `icon ${className}` : "icon"} style={{ strokeWidth: "var(--icon-stroke, 1.75)", ...style }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name] ?? paths[name]} /></svg>;
+  return <svg ref={ref} className={className ? `icon ${className}` : "icon"} style={{ strokeWidth: "var(--icon-stroke, 1.75)", ...style }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name] ?? paths[name]} /></svg>;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "./Icon";
 import { ipc, type Environment } from "./ipc";
+import { useSeen } from "./useSeen";
 
 type IconEnvironment = Pick<Environment, "id" | "url" | "database">;
 const cache = new Map<string, { until: number; image: Promise<string | null> }>();
@@ -60,21 +61,24 @@ async function loadIcon(env: IconEnvironment): Promise<string | null> {
 export function EnvIcon({ env }: { env: IconEnvironment }) {
   const key = JSON.stringify([env.id, env.url, env.database]);
   const [state, setState] = useState({ key: "", src: null as string | null });
+  // Each icon costs requests to its server: rows nobody has scrolled to wait.
+  const { ref, seen } = useSeen<SVGSVGElement>();
   useEffect(() => {
+    if (!seen) return;
     let active = true;
     let entry = cache.get(key);
     if (!entry || entry.until <= Date.now()) {
       const fresh = { until: Infinity, image: loadIcon(env) };
       // Retry failures after five minutes; cache images for the session.
       void fresh.image.then(src => { if (!src) fresh.until = Date.now() + 300_000; });
-      if (cache.size >= 128) cache.delete(cache.keys().next().value!);
+      if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
       cache.set(key, fresh);
       entry = fresh;
     }
     void entry.image.then(src => { if (active) setState({ key, src }); });
     return () => { active = false; };
-  }, [key, env.id, env.url, env.database]);
+  }, [seen, key, env.id, env.url, env.database]);
   const src = state.key === key ? state.src : null;
-  if (!src) return <Icon name="server" />;
+  if (!src) return <Icon ref={ref} name="server" />;
   return <img className="favicon object-contain rounded-[3px]" src={src} alt="" draggable={false} />;
 }

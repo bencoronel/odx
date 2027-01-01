@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ipc, type Environment, type Health, type HealthCheckResult, type Plugin } from "./ipc";
 import { covers } from "./pluginHost";
 import { Icon } from "./Icon";
@@ -8,6 +8,7 @@ import { formatDateTime } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
 import { protocolLabels } from "./EnvironmentForm";
 import { StatusDot } from "./ui";
+import { useSeen } from "./useSeen";
 
 /** `run`: the check in progress, if any. `checks`: plugin checks, kept apart from the connection's result since they also
  * arrive on their own (a plugin's page, the slow poll). `at` 0: the connection itself was never checked. */
@@ -200,17 +201,7 @@ function errorText(entry: Entry | undefined) {
 /** Compact environment health indicator; checks lazily once scrolled near the viewport. */
 export function HealthDot({ env }: { env: Environment }) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLSpanElement>(null);
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
-  useEffect(() => {
-    if (seen || !ref.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => { if (entries.some((e) => e.isIntersecting)) { setSeen(true); observer.disconnect(); } },
-      { rootMargin: "120px" },
-    );
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [seen]);
+  const { ref, seen } = useSeen<HTMLSpanElement>();
   const entry = useHealth(env, seen);
   const described = describe(entry, autoCheck(env), t);
   const tone = env.needs_sign_in ? "warn" : described.tone;
