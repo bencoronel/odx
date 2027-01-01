@@ -121,7 +121,7 @@ it("drops the active status when the vault is locked outside the window", async 
 });
 
 it("locking from the sidebar drops pending work and navigation and shows the unlock screen", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T10:05:00Z" } as Pending]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T10:05:00Z" } as Pending]);
   render(<App />);
   await within(await screen.findByRole("contentinfo", { name: "Service status" })).findByRole("button", { name: "1 pending approval" });
   vi.mocked(ipc.lock).mockImplementation(async () => {
@@ -208,7 +208,7 @@ it("follows the system theme live by default and keeps an explicit choice", asyn
 });
 
 it("approves a write in place and reports a refresh failure without blocking", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   const approve = await screen.findByRole("button", { name: "Approve" });
@@ -220,7 +220,7 @@ it("approves a write in place and reports a refresh failure without blocking", a
 });
 
 it("confirms an unlink approval and closes the dialog at once", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "unlink", args: [[1]], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "unlink", effect: "delete", args: [[1]], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   vi.mocked(ipc.decide).mockReturnValue(new Promise(() => undefined));
@@ -232,10 +232,23 @@ it("confirms an unlink approval and closes the dialog at once", async () => {
   expect((screen.getByRole("button", { name: "Processing…" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
+it("asks before approving a write that deletes through a relation", async () => {
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "delete", args: [[1], { line_ids: [[2, 9]] }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() }]);
+  localStorage.setItem("odx.page", "approvals");
+  render(<App />);
+  vi.mocked(ipc.decide).mockResolvedValue(undefined);
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(ipc.decide).not.toHaveBeenCalled();
+  const confirm = within(dialog).getByRole("button", { name: "Confirm send" });
+  expect(confirm.className).toContain("bg-danger");
+  fireEvent.click(confirm);
+  await waitFor(() => expect(ipc.decide).toHaveBeenCalledWith("p1", true));
+});
 
 it("asks before approving a write on a production environment", async () => {
   vi.mocked(ipc.environments).mockResolvedValue([{ id: "e", name: "A", url: "https://a.test", database: "a", login: "u", protocol: "auto", context: {}, write_mode: "approval", write_until: null, has_secret: true, needs_sign_in: false, notes: "", tags: [], stage: "pro" }]);
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   vi.mocked(ipc.decide).mockResolvedValue(undefined);
@@ -248,7 +261,7 @@ it("asks before approving a write on a production environment", async () => {
 });
 
 it("rejects a selected batch after one confirmation, with a reason for the agent", async () => {
-  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
+  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
   vi.mocked(ipc.approvals).mockResolvedValue([write("a"), write("b")]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
@@ -264,8 +277,20 @@ it("rejects a selected batch after one confirmation, with a reason for the agent
   expect(vi.mocked(ipc.decide).mock.calls).toEqual([["a", false, "duplicated"], ["b", false, "duplicated"]]);
 });
 
+it("counts only unlinks as deletions that cannot be undone when approving a batch", async () => {
+  const pending = (id: string, method: string, effect: Pending["effect"]): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method, effect, args: [[1], { line_ids: [[2, 9]] }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
+  vi.mocked(ipc.approvals).mockResolvedValue([pending("a", "unlink", "delete"), pending("b", "write", "delete")]);
+  localStorage.setItem("odx.page", "approvals");
+  render(<App />);
+  fireEvent.click((await screen.findAllByRole("option"))[1], { shiftKey: true, detail: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Approve 2" }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Includes 1 deletion that cannot be undone.")).toBeTruthy();
+  expect(within(dialog).getByText("May delete linked records.")).toBeTruthy();
+});
+
 it("starts a batch rejection in the reason field, so Enter rejects", async () => {
-  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
+  const write = (id: string): Pending => ({ id, client_id: null, client_label: null, environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [[1], { x: 1 }], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() });
   vi.mocked(ipc.approvals).mockResolvedValue([write("a"), write("b")]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
@@ -280,7 +305,7 @@ it("starts a batch rejection in the reason field, so Enter rejects", async () =>
 });
 
 it("keeps the approvals filter when switching pages", async () => {
-  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
+  vi.mocked(ipc.approvals).mockResolvedValue([{ id: "p1", environment_id: "e", environment_name: "A", model: "res.partner", method: "write", effect: "write", args: [], kwargs: {}, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString() } as Pending]);
   localStorage.setItem("odx.page", "approvals");
   render(<App />);
   fireEvent.change(await screen.findByRole("searchbox", { name: "Filter requests" }), { target: { value: "partner" } });

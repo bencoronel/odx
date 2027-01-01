@@ -8,13 +8,14 @@ import SearchField from "./SearchField";
 import { relativeTime, useNow } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
-import { CallDetails, RecordIds, RecordNames, ValuesTable, correctable, formatCompactValue, recordIds, useCurrentRecords, withCorrections, writtenValues } from "./ApprovalDetails";
+import { CallDetails, RecordIds, RecordNames, ValuesTable, correctable, formatCompactValue, recordIds, requestTone, useCurrentRecords, withCorrections, writtenValues } from "./ApprovalDetails";
 import { shellCommand } from "./shell/commands";
 import CopyButton from "./CopyButton";
 import { RuleDialog, fromApproval } from "./RulesPanel";
 import { modalOpen } from "./modal";
 import { usePageVisible } from "./pageVisibility";
-import { Banner, Button, Props, banner, button, chip, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, methodTone, panel, searchIcon, searchInput, split, valuesTable, type Tone } from "./ui";
+import { useSearchShortcut } from "./useSearchShortcut";
+import { Banner, Button, Props, banner, button, chip, count, countdown, cx, detail, detailHeader, detailPane, empty, emptyIcon, envList, envListText, listEmpty, listEmptyIcon, listPane, listToolbar, method, methodColumn, panel, searchIcon, searchInput, split, valuesTable, type Tone } from "./ui";
 
 function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShell, openEnvironment, filter, setFilter, focusId, renderPlugins }: {
   pending: Pending[];
@@ -132,7 +133,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   // After the effect above, so it compares with the rows shown before this render.
   useEffect(() => { shown.current = visible; });
 
-  // Ctrl+F or / filters; ↑/↓ or j/k selects (Shift extends), Space toggles, Ctrl+A selects all, Esc clears;
+  useSearchShortcut(search, true);
+  // ↑/↓ or j/k selects (Shift extends), Space toggles, Ctrl+A selects all, Esc clears;
   // A approves, R rejects and Shift+R asks for a reason first. With several selected, A and R act on all of them.
   const pageVisible = usePageVisible();
   useEffect(() => {
@@ -142,12 +144,6 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       const typing = (event.target as Element).closest?.("input, textarea, select, [contenteditable]");
-      if ((command && key === "f") || (!command && key === "/" && !typing)) {
-        event.preventDefault();
-        search.current?.focus();
-        search.current?.select();
-        return;
-      }
       if (key === "?" && !typing) { event.preventDefault(); setShowKeys((open) => !open); return; }
       if (!selected || typing) return;
       // A held key must not decide one request after another.
@@ -240,7 +236,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
       : <ul className={cx(envList, "scroll-list")} role="listbox" aria-multiselectable="true" aria-label={t("approvals.listLabel")} ref={list}>
         {withLeaving(visible, leaving).map((p) => {
           if ("leaving" in p) return <li key={`leaving-${p.item.id}`} aria-hidden="true" className="grid! grid-rows-[0fr] p-0! opacity-0 pointer-events-none transition-[grid-template-rows,opacity] duration-150 ease-in starting:grid-rows-[1fr] starting:opacity-100">
-            <span className="flex items-center gap-2.5 min-h-0 overflow-hidden px-2 py-[7px]"><code className={cx(method(methodTone(p.item.method)), methodColumn)}><span>{p.item.method}</span></code><span className={envListText}><strong className="mono">{p.item.model}</strong><small>{p.item.environment_name}</small></span></span>
+            <span className="flex items-center gap-2.5 min-h-0 overflow-hidden px-2 py-[7px]"><code className={cx(method(requestTone(p.item)), methodColumn)}><span>{p.item.method}</span></code><span className={envListText}><strong className="mono">{p.item.model}</strong><small>{p.item.environment_name}</small></span></span>
           </li>;
           if (!fresh.current.has(p.id)) fresh.current.set(p.id, mounted.current);
           const remaining = remainingOf(p);
@@ -257,7 +253,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
               aria-label={tr("approvals.selectRequest", "Select {{method}} on {{model}}", { method: p.method, model: p.model })}
               onClick={(event) => event.stopPropagation()}
               onChange={() => choose(p.id, "mark")} />}
-            <code className={cx(method(methodTone(p.method)), methodColumn)}><span>{p.method}</span></code>
+            <code className={cx(method(requestTone(p)), methodColumn)}><span>{p.method}</span></code>
             <span className={cx(envListText, "grow")}>
               <strong className="mono">{p.model}</strong>
               <span className="flex items-center gap-1.5 min-w-0"><StageBadge stage={envs.find((e) => e.id === p.environment_id)?.stage} compact /><small className="min-w-0">{p.environment_name} · {p.client_label ?? t("approvals.local")} · {relativeTime(p.created_at, now)}</small>
@@ -289,13 +285,13 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
       {multi ? <BatchDetail batch={batch} deciding={deciding} now={now} decideMany={decideMany} clear={() => setPicked(new Set())} />
       : item && <div className={detail} aria-busy={busy}>
         <header className={detailHeader}>
-          <code className={method(methodTone(item.method))}>{item.method}</code>
+          <code className={method(requestTone(item))}>{item.method}</code>
           <StageBadge stage={env?.stage} />
           <strong className="mono truncate">{item.model}</strong>
           <span className="flex items-center gap-2 ml-auto">
             <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => setRejecting(true)} aria-keyshortcuts="Shift+R" data-tip="⇧R"><Icon name="message" />{t("approvals.rejectWithReason")}</Button>
             <Button variant="dangerGhost" size="sm" disabled={busy || replaced} onClick={() => decide(item, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.reject")}</Button>
-            <Button variant={item.method === "unlink" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired || replaced} onClick={() => approve(item)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t(corrections ? "approvals.approveCorrected" : "approvals.approve")}</Button>
+            <Button variant={item.effect === "delete" || env?.stage === "pro" ? "danger" : "primary"} size="sm" disabled={busy || expired || replaced} onClick={() => approve(item)} aria-keyshortcuts="A"><Icon name="check" />{busy ? t("common.processing") : t(corrections ? "approvals.approveCorrected" : "approvals.approve")}</Button>
           </span>
         </header>
         {rejecting && <div className="flex items-center gap-2 w-full">
@@ -314,6 +310,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           <Button size="sm" onClick={() => setReplaced(false)}>{t("approvals.replacedContinue")}</Button></Banner>}
         {expired && <Banner key={nudge} tone="warn" compact className={nudge ? "animate-[nudge_.3s_ease-in-out]" : undefined} role="status"><Icon name="clock" />{t("approvals.expiredHint")}</Banner>}
         {item.method === "unlink" && ids && <div className={banner({ tone: "danger" })} role="note"><Icon name="alert" /><div className="grid gap-1.5 min-w-0"><strong>{t("approvals.unlinkWarning", { count: ids.length })}</strong><RecordNames ids={ids} records={current} limit={20} /></div></div>}
+        {item.effect === "delete" && item.method !== "unlink" && <div className={banner({ tone: "danger" })} role="note"><Icon name="alert" /><strong>{t("approvals.relationalDelete")}</strong></div>}
         <div className={cx(panel, busy && "opacity-60")}>
           <Props compact>
             <div><dt>{t("common.environment")}</dt><dd className="flex items-center gap-2">{env
@@ -323,7 +320,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             <div><dt>{t("approvals.requestedAt")}</dt><dd><time dateTime={item.created_at} data-tip={formatDateTime(new Date(item.created_at), { hour: "2-digit", minute: "2-digit", second: "2-digit" })}>{relativeTime(item.created_at, now)}</time></dd></div>
             <div><dt>{t("approvals.expires")}</dt><dd>{countdownOf(item)}</dd></div>
             {ids && <div><dt>{t("approvals.records", { count: ids.length })}</dt><dd className="flex flex-wrap items-center gap-1.5">
-              <strong className={cx(count(ids.length > 1 && methodTone(item.method) === "warn" ? "warn" : undefined))}>{ids.length}</strong>
+              <strong className={cx(count(ids.length > 1 && requestTone(item) === "warn" ? "warn" : undefined))}>{ids.length}</strong>
               {item.method !== "unlink" && <RecordNames ids={ids} records={current} />}
               <Button size="sm" onClick={() => openInShell(item, readCommand(item, ids, values))} aria-keyshortcuts="V" data-tip={`${t("approvals.viewRecordsHint")} · V`}><Icon name="terminal" />{t("approvals.viewRecords", { count: ids.length })}</Button>
             </dd></div>}
@@ -341,7 +338,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
           </div> : <CallDetails item={item} />}
           <div className="flex justify-end gap-1.5 px-2 py-1.5 border-t border-line">
             {canCorrect && <Button variant="ghost" size="sm" disabled={busy || expired} onClick={() => setCorrecting(corrections ? null : { id: item.id, values: [] })}><Icon name={corrections ? "undo" : "pencil"} />{t(corrections ? "approvals.discardCorrections" : "approvals.correct")}</Button>}
-            {item.method !== "unlink" && <Button variant="ghost" size="sm" disabled={busy || expired} onClick={() => setRuleFor(item)}><Icon name="shield" />{t("rules.create")}</Button>}
+            {item.effect !== "delete" && <Button variant="ghost" size="sm" disabled={busy || expired} onClick={() => setRuleFor(item)}><Icon name="shield" />{t("rules.create")}</Button>}
             <CopyButton text={() => shellCommand(item)} label={t("approvals.copyCommand")} className={button({ variant: "ghost", size: "sm" })} />
           </div>
         </div>
@@ -397,7 +394,7 @@ function BatchDetail({ batch, deciding, now, decideMany, clear }: {
       <span className="flex items-center gap-2 ml-auto">
         <Button variant="ghost" size="sm" onClick={clear}>{t("approvals.clearSelection")}</Button>
         <Button variant="dangerGhost" size="sm" disabled={!ready.length} onClick={() => decideMany(ready, false)} aria-keyshortcuts="R"><Icon name="x" />{t("approvals.rejectAll", { count: ready.length })}</Button>
-        <Button variant={approvable.some((p) => p.method === "unlink") ? "danger" : "primary"} size="sm" disabled={!approvable.length} onClick={() => decideMany(approvable, true)} aria-keyshortcuts="A"><Icon name="check" />{t("approvals.approveAll", { count: approvable.length })}</Button>
+        <Button variant={approvable.some((p) => p.effect === "delete") ? "danger" : "primary"} size="sm" disabled={!approvable.length} onClick={() => decideMany(approvable, true)} aria-keyshortcuts="A"><Icon name="check" />{t("approvals.approveAll", { count: approvable.length })}</Button>
       </span>
     </header>
     {approvable.length < ready.length && <Banner tone="warn" compact role="status"><Icon name="clock" />{t("approvals.expiredSkipped", { count: ready.length - approvable.length })}</Banner>}
@@ -413,7 +410,7 @@ function BatchDetail({ batch, deciding, now, decideMany, clear }: {
           const isExpanded = expandedIds.has(p.id);
           return <Fragment key={p.id}>
             <tr>
-              <td><code className={method(methodTone(p.method))}>{p.method}</code></td>
+              <td><code className={method(requestTone(p))}>{p.method}</code></td>
               <td className="mono">{p.model}</td>
               <td>{p.environment_name}</td>
               <td>{deciding.has(p.id) ? <Icon name="refresh" className="animate-spin" />

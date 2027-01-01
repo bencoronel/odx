@@ -8,7 +8,7 @@ afterEach(cleanup);
 // jsdom lacks scrollIntoView, which the page uses for keyboard selection.
 Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 const request = (id: string, method: string, args: unknown, kwargs: unknown = {}, expiresIn = 600_000): Pending => ({
-  id, environment_id: "env-A", environment_name: "A", model: "res.partner", method,
+  id, environment_id: "env-A", environment_name: "A", model: "res.partner", method, effect: method === "unlink" ? "delete" : "write",
   args, kwargs, context: {}, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + expiresIn).toISOString(),
 } as Pending);
 type Props = Parameters<typeof ApprovalsPage>[0];
@@ -410,6 +410,23 @@ it("reads the target records once to show their names and current → new values
   expect(cells("name")).toEqual(["Varies", "Zoe"]);
   expect(cells("email")).toEqual(["a@x", "z@x"]);
   shell.mockRestore();
+});
+
+it("marks a write that deletes through a relation as a deletion, without counting its records as deleted", () => {
+  const decideMany = vi.fn();
+  page([{ ...request("rel", "write", [[3], { line_ids: [[2, 9]] }]), effect: "delete" }, request("w", "write", [[4], { name: "x" }])], new Set(), vi.fn(), vi.fn(), decideMany);
+  const option = (index: number) => within(screen.getAllByRole("option")[index]).getByText("write").parentElement!.className;
+  expect(option(0)).not.toBe(option(1));
+  expect(screen.getByRole("note").textContent).toBe("May delete linked records.");
+  expect(screen.queryByText(/permanently deletes/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" }).className).toContain("bg-danger");
+  expect(screen.queryByRole("button", { name: "Create rule" })).toBeNull();
+  fireEvent.keyDown(document.body, { key: "a", ctrlKey: true });
+  const approveAll = screen.getAllByRole("button", { name: "Approve 2" }).find((button) => button.getAttribute("aria-keyshortcuts") === "A")!;
+  expect(approveAll.className).toContain("bg-danger");
+  fireEvent.click(screen.getAllByRole("option")[1], { detail: 1 });
+  expect(screen.queryByRole("note")).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve" }).className).not.toContain("bg-danger");
 });
 
 it("marks an unlink as destructive, with the records it deletes, and counts time down without the operation color", () => {

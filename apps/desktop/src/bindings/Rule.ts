@@ -20,7 +20,7 @@ operations: Array<string>,
  */
 field_selectors: Array<Selector>, environment_id: string, 
 /**
- * Kept for vaults read by alpha.8 builds, which require it. Matching uses `model_selector`.
+ * Reading a stored rule requires it (see `StoredRule`). Matching uses `model_selector`.
  */
 model: string, method: string, kind: RuleKind, 
 /**

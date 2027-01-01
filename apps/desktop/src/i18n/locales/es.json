@@ -505,6 +505,7 @@
     "proWarning": "Entorno de producción (PRO): al aprobar se modifican datos reales.",
     "batchDeletes_one": "Incluye {{count}} borrado que no se puede deshacer.",
     "batchDeletes_other": "Incluye {{count}} borrados que no se pueden deshacer.",
+    "relationalDelete": "Puede borrar registros vinculados.",
     "batchReasonPlaceholder": "Motivo para el agente (opcional)",
     "approvedNotice_one": "Solicitud aprobada",
     "approvedNotice_other": "{{count}} solicitudes aprobadas",

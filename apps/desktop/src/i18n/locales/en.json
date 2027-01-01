@@ -505,6 +505,7 @@
     "proWarning": "Production environment (PRO): approving changes live data.",
     "batchDeletes_one": "Includes {{count}} deletion that cannot be undone.",
     "batchDeletes_other": "Includes {{count}} deletions that cannot be undone.",
+    "relationalDelete": "May delete linked records.",
     "batchReasonPlaceholder": "Reason for the agent (optional)",
     "approvedNotice_one": "Request approved",
     "approvedNotice_other": "{{count}} requests approved",

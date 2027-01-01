@@ -4,4 +4,8 @@ export type PendingApproval = { id: string,
 /**
  * Originating API/MCP client; absent for local administration.
  */
-client_id: string | null, client_label: string | null, environment_id: string, environment_name: string, model: string, method: string, args: unknown, kwargs: unknown, context: Record<string, unknown>, created_at: string, expires_at: string, };
+client_id: string | null, client_label: string | null, environment_id: string, environment_name: string, model: string, method: string, 
+/**
+ * `delete` for unlink and relational deletes, x2many shorthand included. Never `read`.
+ */
+effect: "write" | "delete", args: unknown, kwargs: unknown, context: Record<string, unknown>, created_at: string, expires_at: string, };

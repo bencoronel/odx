@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { formatNumber } from "./i18n/format";
 import { Json } from "./json";
 import { isRecord } from "./shell/commands";
-import { chip, cx, valuesTable, valuesTables } from "./ui";
+import { chip, cx, methodTone, valuesTable, valuesTables, type Tone } from "./ui";
 
 const isEmpty = (value: unknown) => value == null || (typeof value === "object" && Object.keys(value).length === 0);
 
@@ -19,6 +19,9 @@ export function recordIds(item: Pick<Pending, "method" | "args" | "kwargs">): nu
   const ids = param(item, 0, "ids");
   return Array.isArray(ids) && ids.length > 0 && ids.every(Number.isInteger) ? ids as number[] : null;
 }
+
+/** Tone of a pending request: a `write` can also delete, through its relational commands. */
+export const requestTone = (item: Pick<Pending, "method" | "effect">): Tone => item.effect === "delete" ? "danger" : methodTone(item.method);
 
 /** Field values a create or write sends: one map per record. */
 export function writtenValues(item: Pick<Pending, "method" | "args" | "kwargs">): Record<string, unknown>[] | null {
