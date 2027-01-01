@@ -196,12 +196,13 @@ pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
 /// Linux requires StatusNotifierWatcher. Without it, closing exits instead of hiding.
 #[cfg(target_os = "linux")]
 pub(super) fn status_notifier_available() -> Result<(), String> {
-    use zbus::blocking::{Connection, fdo::DBusProxy};
-    let connection = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
-    let proxy = DBusProxy::new(&connection).map_err(|e| e.to_string())?;
+    use zbus::{Connection, fdo::DBusProxy};
+    let connection =
+        zbus::block_on(Connection::session()).map_err(|e| format!("no session bus: {e}"))?;
+    let proxy = zbus::block_on(DBusProxy::new(&connection)).map_err(|e| e.to_string())?;
     let name = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher")
         .map_err(|e| e.to_string())?;
-    match proxy.name_has_owner(name) {
+    match zbus::block_on(proxy.name_has_owner(name)) {
         Ok(true) => Ok(()),
         Ok(false) => Err("desktop has no notification area (StatusNotifierWatcher)".into()),
         Err(e) => Err(e.to_string()),

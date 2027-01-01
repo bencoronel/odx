@@ -6,29 +6,29 @@ resolver = "2"
 version = "0.1.0-alpha.12"
 edition = "2024"
 license = "AGPL-3.0-or-later"
-rust-version = "1.88"
+rust-version = "1.92"
 
 [workspace.dependencies]
-axum = { version = "=0.8.8", features = ["json"] }
-bytes = "=1.12.1"
-chrono = { version = "=0.4.42", features = ["serde", "clock"] }
-digest_auth = "=0.3.1"
+axum = { version = "=0.8.9", features = ["json"] }
+bytes = "=1.12.2"
+chrono = { version = "=0.4.46", features = ["serde", "clock"] }
+digest_auth = "=0.4.0"
 hex = "=0.4.3"
-libsodium-rs = "=0.3.0"
-libc = "=0.2.190"
-reqwest = { version = "=0.13.1", default-features = false, features = ["json", "rustls", "socks"] }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
-quick-xml = { version = "=0.42.0", default-features = false }
-regex = "=1.12.2"
-serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.157", features = ["preserve_order"] }
-thiserror = "=2.0.17"
+libsodium-rs = "=0.3.3"
+libc = "=0.2.192"
+reqwest = { version = "=0.13.6", default-features = false, features = ["json", "rustls", "socks"] }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+quick-xml = { version = "=0.43.0", default-features = false }
+regex = "=1.13.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.158", features = ["preserve_order"] }
+thiserror = "=2.0.30"
 # Generates apps/desktop/src/bindings from the Rust IPC types; test builds only (cfg_attr(test, ..)), never in the release graph.
 ts-rs = { version = "=12.0.1", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
-tokio = { version = "=1.51.6", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs"] }
+tokio = { version = "=1.55.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "io-std", "fs"] }
 url = { version = "=2.5.9", features = ["serde"] }
-uuid = { version = "=1.18.1", features = ["v4", "serde"] }
-zeroize = { version = "=1.9.1", features = ["derive"] }
+uuid = { version = "=1.30.1", features = ["v4", "serde"] }
+zeroize = { version = "=1.9.2", features = ["derive"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

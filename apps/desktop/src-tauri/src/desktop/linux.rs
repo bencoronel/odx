@@ -71,8 +71,8 @@ pub(super) fn kwin_window_script(caption: &str, action: &str) -> Result<(), Stri
         std::process::id()
     );
     std::fs::write(&path, script).map_err(|e| e.to_string())?;
-    let run = || -> zbus::Result<()> {
-        let bus = zbus::blocking::Connection::session()?;
+    let run = async || -> zbus::Result<()> {
+        let bus = zbus::Connection::session().await?;
         let script = path.to_string_lossy();
         let id: i32 = bus
             .call_method(
@@ -81,7 +81,8 @@ pub(super) fn kwin_window_script(caption: &str, action: &str) -> Result<(), Stri
                 Some("org.kde.kwin.Scripting"),
                 "loadScript",
                 &(script.as_ref(), plugin.as_str()),
-            )?
+            )
+            .await?
             .body()
             .deserialize()?;
         bus.call_method(
@@ -90,7 +91,8 @@ pub(super) fn kwin_window_script(caption: &str, action: &str) -> Result<(), Stri
             Some("org.kde.kwin.Script"),
             "run",
             &(),
-        )?;
+        )
+        .await?;
         // KWin runs it on its own loop; give it a moment before unloading.
         std::thread::sleep(std::time::Duration::from_millis(200));
         bus.call_method(
@@ -99,10 +101,11 @@ pub(super) fn kwin_window_script(caption: &str, action: &str) -> Result<(), Stri
             Some("org.kde.kwin.Scripting"),
             "unloadScript",
             &(plugin.as_str(),),
-        )?;
+        )
+        .await?;
         Ok(())
     };
-    let result = run();
+    let result = zbus::block_on(run());
     let _ = std::fs::remove_file(&path);
     result.map_err(|e| e.to_string())
 }

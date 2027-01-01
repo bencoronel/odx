@@ -6,30 +6,32 @@ license.workspace = true
 rust-version.workspace = true
 
 [build-dependencies]
-tauri-build = { version = "=2.7.3", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
 odx-core = { path = "../../../crates/odx-core" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tauri = { version = "=2.10.3", features = ["tray-icon"] }
+tauri = { version = "=2.13.1", features = ["tray-icon"] }
 # Not imported: pinned so tauri resolves exactly these runtime and macro versions (reproducible builds).
-tauri-runtime = "=2.10.1"
-tauri-runtime-wry = "=2.10.1"
-tauri-macros = "=2.5.5"
-notify-rust = "=4.18.2"
-tauri-plugin-single-instance = "=2.4.5"
+tauri-runtime = "=2.13.1"
+tauri-runtime-wry = "=2.14.0"
+tauri-macros = "=2.8.1"
+notify-rust = "=4.19.1"
+tauri-plugin-single-instance = "=2.5.5"
 # Default features add rustls/ring next to the workspace aws-lc-rs and break rustls provider auto-selection;
 # reqwest TLS comes from the workspace. No `zip`: the release ships a raw (signed) AppImage.
-tauri-plugin-updater = { version = "=2.10.1", default-features = false }
+tauri-plugin-updater = { version = "=2.14.1", default-features = false }
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "=5.19.2"
+zbus = "=6.12.0"
+# Reads the D-Bus signal streams.
+futures-util = { version = "=0.3.34", default-features = false }
 # The file dialogs; the same copy webkit2gtk uses.
-gtk = "=0.18.2"
-webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+gtk = "=0.19.0"
+webkit2gtk = { version = "=3.1.0", features = ["v2_40"] }
 
 [dev-dependencies]
 ts-rs.workspace = true

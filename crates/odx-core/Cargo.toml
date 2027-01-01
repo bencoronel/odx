@@ -26,8 +26,8 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-rcgen = "=0.13.2"
-tempfile = "=3.23.0"
+rcgen = "=0.14.12"
+tempfile = "=3.27.0"
 ts-rs.workspace = true
 tokio-rustls = { version = "=0.26.6", default-features = false }
 tokio = { workspace = true, features = ["test-util"] }

@@ -5,7 +5,7 @@ use super::*;
 pub fn lock_on_sleep(app: AppHandle) {
     #[cfg(target_os = "linux")]
     std::thread::spawn(move || {
-        if let Err(error) = watch_sleep(&app) {
+        if let Err(error) = zbus::block_on(watch_sleep(&app)) {
             odx_core::log(format_args!(
                 "sleep is not watched through logind, using clock gaps: {error}"
             ));
@@ -17,18 +17,21 @@ pub fn lock_on_sleep(app: AppHandle) {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn watch_sleep(app: &AppHandle) -> zbus::Result<()> {
-    let connection = zbus::blocking::Connection::system()?;
-    let manager = zbus::blocking::Proxy::new(
+pub(super) async fn watch_sleep(app: &AppHandle) -> zbus::Result<()> {
+    use futures_util::StreamExt;
+    let connection = zbus::Connection::system().await?;
+    let manager = zbus::Proxy::new(
         &connection,
         "org.freedesktop.login1",
         "/org/freedesktop/login1",
         "org.freedesktop.login1.Manager",
-    )?;
+    )
+    .await?;
     // Held while awake, it makes logind wait (5 s by default) for the lock before suspending.
-    let delay = || -> Option<zbus::zvariant::OwnedFd> {
+    let delay = async || -> Option<zbus::OwnedFd> {
         manager
             .call("Inhibit", &("sleep", "Odx", "Lock the vault", "delay"))
+            .await
             .inspect_err(|error| {
                 odx_core::log(format_args!(
                     "sleep will not wait for the vault lock: {error}"
@@ -36,15 +39,15 @@ pub(super) fn watch_sleep(app: &AppHandle) -> zbus::Result<()> {
             })
             .ok()
     };
-    let signals = manager.receive_signal("PrepareForSleep")?;
-    let mut inhibitor = delay();
-    for signal in signals {
+    let mut signals = manager.receive_signal("PrepareForSleep").await?;
+    let mut inhibitor = delay().await;
+    while let Some(signal) = signals.next().await {
         // true before sleeping, false after waking.
         if signal.body().deserialize::<bool>()? {
             tauri::async_runtime::block_on(lock_if_unlocked(app));
             drop(inhibitor.take());
         } else {
-            inhibitor = delay();
+            inhibitor = delay().await;
         }
     }
     Ok(())
@@ -81,7 +84,7 @@ pub(super) async fn lock_if_unlocked(app: &AppHandle) {
 #[cfg(target_os = "linux")]
 pub fn lock_on_screen_lock(app: AppHandle) {
     std::thread::spawn(move || {
-        if let Err(error) = watch_screen_lock(&app) {
+        if let Err(error) = zbus::block_on(watch_screen_lock(&app)) {
             odx_core::log(format_args!("screen lock is not watched: {error}"));
         }
     });
@@ -91,28 +94,29 @@ pub fn lock_on_screen_lock(app: AppHandle) {
 pub fn lock_on_screen_lock(_app: AppHandle) {}
 
 #[cfg(target_os = "linux")]
-pub(super) fn watch_screen_lock(app: &AppHandle) -> zbus::Result<()> {
-    use zbus::{
-        blocking::{Connection, Proxy},
-        zvariant::OwnedObjectPath,
-    };
-    let connection = Connection::system()?;
+pub(super) async fn watch_screen_lock(app: &AppHandle) -> zbus::Result<()> {
+    use futures_util::StreamExt;
+    use zbus::{Connection, OwnedObjectPath, Proxy};
+    let connection = Connection::system().await?;
     // The user's graphical session, even when Odx itself was started outside it.
     let user = Proxy::new(
         &connection,
         "org.freedesktop.login1",
         "/org/freedesktop/login1/user/self",
         "org.freedesktop.login1.User",
-    )?;
-    let (_, path): (String, OwnedObjectPath) = user.get_property("Display")?;
+    )
+    .await?;
+    let (_, path): (String, OwnedObjectPath) = user.get_property("Display").await?;
     let session = Proxy::new(
         &connection,
         "org.freedesktop.login1",
         path,
         "org.freedesktop.login1.Session",
-    )?;
-    for change in session.receive_property_changed::<bool>("LockedHint") {
-        if change.get()? {
+    )
+    .await?;
+    let mut changes = session.receive_property_changed::<bool>("LockedHint").await;
+    while let Some(change) = changes.next().await {
+        if change.get().await? {
             tauri::async_runtime::block_on(lock_if_unlocked(app));
         }
     }

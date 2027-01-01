@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ipc, type Environment, type Health, type HealthCheckResult, type Plugin } from "./ipc";
 import { covers } from "./pluginHost";
 import { Icon } from "./Icon";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
 import { formatAppError, normalizeAppError, type AppError } from "./appError";
@@ -15,7 +16,6 @@ const FRESH_MS = 60_000;
 const statusKeys = { ok: "health.connected", unreachable: "health.offline", auth_failed: "health.credentialRejected" } as const;
 const networkKeys = { timeout: "health.network.timeoutLabel", dns: "health.network.dnsLabel", tls: "health.network.tlsLabel", refused: "health.network.refusedLabel", unreachable: "health.network.unreachableLabel", reset: "health.network.resetLabel", network: "health.network.networkLabel" } as const;
 const networkHelpKeys = { timeout: "health.network.timeout", dns: "health.network.dns", tls: "health.network.tls", refused: "health.network.refused", unreachable: "health.network.unreachable", reset: "health.network.reset", network: "health.network.network" } as const;
-type HealthKey = typeof statusKeys[keyof typeof statusKeys] | "health.checking" | "health.notChecked" | "health.needsSignIn" | "health.httpStatus" | typeof networkKeys[keyof typeof networkKeys] | typeof networkHelpKeys[keyof typeof networkHelpKeys] | "health.offline";
 
 /** Share health results between list and detail by environment and connection. */
 const cache = new Map<string, Entry>();
@@ -164,7 +164,7 @@ export function useHealth(env: Environment, auto: boolean) {
 }
 
 /** Show latency on success or an error code on failure; `title` has full status. */
-function describe(entry: Entry | undefined, auto: boolean, t: (key: HealthKey, options?: { status: number }) => string) {
+function describe(entry: Entry | undefined, auto: boolean, t: TFunction) {
   const report = entry?.report;
   const checking = entry?.run !== undefined && !report && !entry.error;
   const checks = entry?.checks ?? [];

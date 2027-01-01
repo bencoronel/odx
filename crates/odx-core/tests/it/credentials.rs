@@ -11,10 +11,6 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_rustls::rustls::{
-    ServerConfig,
-    pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
-};
 use zeroize::Zeroizing;
 
 /// Local HTTPS provider stub bound to `127.0.0.1:0` with a self-signed cert for `login.example.test`.
@@ -28,12 +24,7 @@ impl FakeServer {
     async fn start(handler: impl Fn(&str, &str, &str) -> String + Send + Sync + 'static) -> Self {
         let cert = rcgen::generate_simple_self_signed(vec!["login.example.test".into()]).unwrap();
         let cert_der = cert.cert.der().as_ref().to_vec();
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
-        let config = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], key)
-            .unwrap();
-        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let acceptor = support::tls_acceptor(&cert);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr: SocketAddr = listener.local_addr().unwrap();
         let port = addr.port();
