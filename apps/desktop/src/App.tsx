@@ -2,7 +2,7 @@ import { forgetHealth, pruneHealth } from "./HealthChip";
 import { usePluginHealthPolling } from "./usePluginHealthPolling";
 import { useSignIns } from "./useSignIns";
 import { useBatchSignIn } from "./useBatchSignIn";
-import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -19,6 +19,7 @@ import EnvironmentsPage from "./EnvironmentsPage";
 import type { FormDraft } from "./EnvironmentForm";
 import { CallDetails, recordIds, requestTone, withCorrections } from "./ApprovalDetails";
 import { PageLoadBoundary } from "./PageLoadBoundary";
+import { lazyComponent } from "./lazyComponent";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
 import { Icon, isIconName } from "./Icon";
@@ -36,23 +37,13 @@ import { modalOpen } from "./modal";
 import { PageVisibleProvider, useStable } from "./pageVisibility";
 
 // Secondary pages load on first visit; Environments, the default page, stays in the main chunk.
-/** A lazy page whose chunk may be prefetched: once loaded, new mounts render it at once instead of suspending
-    (a fallback that shows even for a moment holds the page back for React's 300 ms reveal throttle). */
-function lazyPage<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
-  const Lazy = lazy(load);
-  let ready: ComponentType<P> | undefined;
-  const prefetch = () => load().then((module) => { ready = module.default; }, () => undefined);
-  // Chosen at mount: swapping the component type later would remount a visible page.
-  const Page = (props: P) => { const [Component] = useState<ComponentType<P>>(() => ready ?? Lazy); return <Component {...props as P & object} />; };
-  return Object.assign(Page, { prefetch });
-}
-const SettingsPage = lazyPage(() => import("./SettingsPage"));
-const ApprovalsPage = lazyPage(() => import("./ApprovalsPage"));
-const McpLocalPage = lazyPage(() => import("./McpLocalPage"));
-const ActivityPage = lazyPage(() => import("./ActivityPage"));
-const ShellPage = lazyPage(() => import("./ShellPage"));
-const ViewsPage = lazyPage(() => import("./ViewsPage"));
-const PluginPage = lazyPage(() => import("./PluginPage"));
+const SettingsPage = lazyComponent(() => import("./SettingsPage"));
+const ApprovalsPage = lazyComponent(() => import("./ApprovalsPage"));
+const McpLocalPage = lazyComponent(() => import("./McpLocalPage"));
+const ActivityPage = lazyComponent(() => import("./ActivityPage"));
+const ShellPage = lazyComponent(() => import("./ShellPage"));
+const ViewsPage = lazyComponent(() => import("./ViewsPage"));
+const PluginPage = lazyComponent(() => import("./PluginPage"));
 /** A built-in page, or a turned-on plugin's. */
 type AppPage = Page | ReturnType<typeof pluginPage>;
 // Not Views: its chunk (dashboards) is the biggest, and most sessions never open it.
@@ -232,19 +223,24 @@ export default function App() {
     take();
     const stopPage = listen<string>("desktop-open-page", (event) => apply(event.payload));
     const stopEnvs = listen("environments-changed", () => void refresh());
+    return () => {
+      void stopPage.then((unlisten) => unlisten(), () => undefined);
+      void stopEnvs.then((unlisten) => unlisten(), () => undefined);
+    };
+  }, []);
+  // The vault answers only once unlocked; a locked start would otherwise leave the alerts and the palette without dashboards.
+  useEffect(() => {
+    if (status !== "unlocked") { setDashboardList(null); setViewAlerts(0); return; }
+    let live = true;
     const loadViewAlerts = () => void Promise.resolve().then(() => ipc.dashboards()).then((list) => {
-      if (!Array.isArray(list)) return;
+      if (!live || !Array.isArray(list)) return;
       setDashboardList(list);
       setViewAlerts(list.filter((v) => v.schedule?.enabled && v.schedule.last_runs.some((r) => r.triggered || r.error)).length);
     }).catch(() => undefined);
     loadViewAlerts();
     const stopViews = listen("views-changed", loadViewAlerts);
-    return () => {
-      void stopPage.then((unlisten) => unlisten(), () => undefined);
-      void stopEnvs.then((unlisten) => unlisten(), () => undefined);
-      void stopViews.then((unlisten) => unlisten(), () => undefined);
-    };
-  }, []);
+    return () => { live = false; void stopViews.then((unlisten) => unlisten(), () => undefined); };
+  }, [status]);
   // MCP agents' Terminal requests: taken on each notice and when the window (re)loads; the Terminal mounts to run them.
   const [agentRequests, setAgentRequests] = useState<AgentRequest[]>([]);
   useEffect(() => {
@@ -369,10 +365,13 @@ export default function App() {
       setOpenWritesSignal(0);
       setModeDecision(null);
       setDashboardFocus(null);
+      // The unlock form does not wait for the services below it.
+      setStatus(next);
       // MCP listens while locked and rejects requests until unlock.
       const serviceStatus = await ipc.serviceStatus().catch(() => null);
       if (current !== refreshes.current) return read;
       setServices(serviceStatus);
+      return read;
     }
     setStatus(next);
     return read;

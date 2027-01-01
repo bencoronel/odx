@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from "react";
+import React from "react";
 import { i18nReady as loaded } from "./i18n";
 import { createRoot } from "react-dom/client";
 import App from "./App";
@@ -29,8 +29,7 @@ window.addEventListener("keydown", (event) => {
 
 // A table window ("?window=table-n") shows one Terminal table; the main window restores its state first.
 if (new URLSearchParams(location.search).get("window")?.startsWith("table-")) {
-  const TableWindow = lazy(() => import("./TableWindow"));
-  void i18nReady.then(() => createRoot(document.getElementById("root")!).render(<React.StrictMode><Suspense fallback={null}><TableWindow /></Suspense><ContextMenu dev={import.meta.env.DEV} /></React.StrictMode>));
+  void Promise.all([import("./TableWindow"), i18nReady]).then(([{ default: TableWindow }]) => createRoot(document.getElementById("root")!).render(<React.StrictMode><TableWindow /><ContextMenu dev={import.meta.env.DEV} /></React.StrictMode>));
 } else {
   const render = () => createRoot(document.getElementById("root")!).render(<React.StrictMode><App /><ContextMenu dev={import.meta.env.DEV} /></React.StrictMode>);
   void Promise.all([restoreWindowState().catch((error) => logError("window state", error)), i18nReady]).then(render);

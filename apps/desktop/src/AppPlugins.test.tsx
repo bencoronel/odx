@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
 import { forgetHealth } from "./HealthChip";
 import { ipc, type Plugin, type ServiceStatus } from "./ipc";
@@ -52,6 +53,19 @@ async function startSignIn() {
   await screen.findByText("Continue in the browser window that opened.");
   return end;
 }
+
+it("shows the unlock form before the services answer and reads the dashboards once unlocked", async () => {
+  vi.mocked(ipc.status).mockResolvedValue("locked");
+  vi.mocked(ipc.serviceStatus).mockReturnValue(new Promise(() => undefined));
+  render(<App />);
+  await waitFor(() => expect(document.querySelector("input[type=password]")).not.toBeNull());
+  expect(ipc.dashboards).not.toHaveBeenCalled();
+  vi.mocked(ipc.status).mockResolvedValue("unlocked");
+  vi.mocked(ipc.serviceStatus).mockResolvedValue(services);
+  const refresh = vi.mocked(listen).mock.calls.filter(([name]) => name === "environments-changed").at(-1)![1];
+  await act(async () => refresh({} as never));
+  await waitFor(() => expect(ipc.dashboards).toHaveBeenCalledOnce());
+});
 
 it("keeps a sign-in, and then its error, while the user looks at another page", async () => {
   render(<App />);

@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import { ipc, type DashboardParam, type DashboardWidget, type Environment, type PivotRow, type WidgetAction, type WidgetEnvironment, type WidgetRunResult } from "../ipc";
@@ -16,11 +16,12 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { Banner, Button, Chip, IconButton, banner, cx } from "../ui";
 import CopyButton from "../CopyButton";
 import { useStable } from "../pageVisibility";
+import { lazyComponent } from "../lazyComponent";
 import { readPref, writePref } from "../prefs";
 import { ConfirmDialog, dialogContent, dialogOverlay } from "../ConfirmDialog";
 
 // echarts is most of the dashboards' code: it loads with the first chart.
-const ChartWidget = lazy(() => import("./ChartWidget"));
+const ChartWidget = lazyComponent(() => import("./ChartWidget"));
 
 // The grid follows the width of the dashboard pane (a container query), not the window's: narrow, widgets stack; medium,
 // they take at least half a row (--gc-md); wide, --gc places them on the 12 columns.
@@ -581,19 +582,18 @@ export const WidgetCard = memo(function WidgetCard({
       }
       const action = widget.action && widget.action.kind !== "open_record" ? widget.action : undefined;
       return (
-        <Suspense fallback={<div className={bodyFill ? "flex-1 min-h-[120px]" : "h-[240px]"} />}>
-          <ChartWidget
-            chartType={spec.chart_type}
-            points={result.data.points}
-            height={240}
-            title={widget.title}
-            fill={bodyFill}
-            pngRef={chartPng}
-            selectedValue={chartSelectedValue}
-            onPointClick={action ? (point) => act(point.key ?? point.label, undefined, point.label) : undefined}
-            onClearSelection={action?.kind === "set_param" ? () => onAction?.(action, null) : undefined}
-          />
-        </Suspense>
+        <ChartWidget
+          fallback={<div className={bodyFill ? "flex-1 min-h-[120px]" : "h-[240px]"} />}
+          chartType={spec.chart_type}
+          points={result.data.points}
+          height={240}
+          title={widget.title}
+          fill={bodyFill}
+          pngRef={chartPng}
+          selectedValue={chartSelectedValue}
+          onPointClick={action ? (point) => act(point.key ?? point.label, undefined, point.label) : undefined}
+          onClearSelection={action?.kind === "set_param" ? () => onAction?.(action, null) : undefined}
+        />
       );
     }
 

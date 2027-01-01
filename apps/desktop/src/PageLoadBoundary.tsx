@@ -1,4 +1,4 @@
-import { Component, Suspense, type ReactNode } from "react";
+import { Component, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { logError } from "./log";
 import { Button, banner } from "./ui";
@@ -21,5 +21,5 @@ class Boundary extends Component<{ children: ReactNode; reloadLabel: string; fai
 
 export function PageLoadBoundary({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  return <Boundary reloadLabel={t("common.retry")} failedMessage={t("app.errors.pageLoadFailed")}><Suspense fallback={null}>{children}</Suspense></Boundary>;
+  return <Boundary reloadLabel={t("common.retry")} failedMessage={t("app.errors.pageLoadFailed")}>{children}</Boundary>;
 }
