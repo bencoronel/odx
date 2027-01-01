@@ -558,7 +558,9 @@ const PAGE_SQL: &str = "SELECT at,activity_key,environment_id,client_id,operatio
                 AND (?10 IS NULL OR at>=?10) AND at>=?11 AND (at,activity_key)>=(?12,?13)
                 ORDER BY at DESC,activity_key DESC LIMIT 101";
 
-/// Rows one text-search page may scan before it returns with a continuation cursor.
+/// Requests in one page of Activity.
+const PAGE: usize = 100;
+/// Rows one filtered scan may read before it returns with a continuation cursor.
 const SCAN_BOUND: i64 = 10_000;
 /// Boundary of the scan window: the SCAN_BOUND-th row after the cursor, from the covering index only.
 const BOUND_SQL: &str =
@@ -679,6 +681,28 @@ impl AuditLog {
         envs: &std::collections::HashMap<String, String>,
         clients: &std::collections::HashMap<String, String>,
     ) -> Result<(Vec<AuditEvent>, Option<crate::activity::ActivityCursor>)> {
+        let (mut events, mut next) = self.window(cursor, filter, envs, clients, PAGE)?;
+        // A text search leaves the rest to "Load more"; the other filters fill the page, window by window.
+        while filter.q.as_deref().unwrap_or("").is_empty() && events.len() < PAGE && next.is_some()
+        {
+            // The connection is free between windows; without a pause this thread would take it straight back.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let (more, after) =
+                self.window(next.as_ref(), filter, envs, clients, PAGE - events.len())?;
+            events.extend(more);
+            next = after;
+        }
+        Ok((events, next))
+    }
+    /// Up to `limit` requests of one scan window, and where to continue.
+    fn window(
+        &self,
+        cursor: Option<&crate::activity::ActivityCursor>,
+        filter: &crate::activity::ActivityFilter,
+        envs: &std::collections::HashMap<String, String>,
+        clients: &std::collections::HashMap<String, String>,
+        limit: usize,
+    ) -> Result<(Vec<AuditEvent>, Option<crate::activity::ActivityCursor>)> {
         let q = filter.q.as_deref().unwrap_or("").to_lowercase();
         let matching_envs: Vec<_> = envs
             .iter()
@@ -696,8 +720,12 @@ impl AuditLog {
             - chrono::Duration::days(i64::from(self.retention_days.load(Ordering::Acquire))))
         .timestamp_micros(); // Retention applies to what is shown even between periodic prunes.
         let conn = self.database.lock()?;
-        // A text search scans rows, so it stops at the SCAN_BOUND-th and continues from there.
-        let bound: Option<(i64, String)> = if q.is_empty() {
+        // Filters without an index of their own scan rows, so they stop at the SCAN_BOUND-th and continue from there.
+        let scans = !q.is_empty()
+            || filter.errors_only
+            || filter.writes_only
+            || filter.environment_ids.is_some();
+        let bound: Option<(i64, String)> = if !scans {
             None
         } else {
             use rusqlite::OptionalExtension;
@@ -710,7 +738,7 @@ impl AuditLog {
         };
         let (low_at, low_key) = bound.clone().unwrap_or((i64::MIN, String::new()));
         // Name clauses only when a name matches, and plain equality so the (id, at, key) indexes apply.
-        let mut sql = PAGE_SQL.to_string();
+        let mut sql = PAGE_SQL.replace("LIMIT 101", &format!("LIMIT {}", limit + 1));
         if matching_envs.is_empty() {
             sql = sql.replace(
                 " OR environment_id IN (SELECT value FROM json_each(?6))",
@@ -765,10 +793,10 @@ impl AuditLog {
             },
         )?;
         let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        // Row 101 signals continuation; the cursor points to the last returned row.
-        let next = (rows.len() > 100).then(|| {
-            rows.truncate(100);
-            let (at, key, _) = &rows[99];
+        // One row past the limit signals continuation; the cursor points to the last returned row.
+        let next = (rows.len() > limit).then(|| {
+            rows.truncate(limit);
+            let (at, key, _) = &rows[limit - 1];
             crate::activity::ActivityCursor {
                 at: *at,
                 key: key.clone(),
@@ -1043,19 +1071,20 @@ mod tests {
             .database
             .transaction(|tx| {
                 for i in 0..n {
-                    insert_event(
-                        tx,
-                        &event(
-                            i,
-                            None,
-                            "e1",
-                            if i == 0 {
-                                "needle:x"
-                            } else {
-                                "read:res.partner"
-                            },
-                        ),
-                    )?;
+                    let mut event = event(
+                        i,
+                        None,
+                        "e1",
+                        if i == 0 {
+                            "needle:x"
+                        } else {
+                            "read:res.partner"
+                        },
+                    );
+                    if i == 0 {
+                        event.outcome = "failed".into();
+                    }
+                    insert_event(tx, &event)?;
                 }
                 Ok(())
             })
@@ -1071,6 +1100,19 @@ mod tests {
         let (page, next) = audit.page(next.as_ref(), &filter, &none, &none).unwrap();
         assert_eq!(page.len(), 1);
         assert!(next.is_none());
+        // Other filters go on through the windows by themselves.
+        let filter = crate::activity::ActivityFilter {
+            errors_only: true,
+            ..Default::default()
+        };
+        let (page, next) = audit.page(None, &filter, &none, &none).unwrap();
+        assert_eq!((page.len(), next.is_none()), (1, true));
+        let filter = crate::activity::ActivityFilter {
+            environment_ids: Some(vec!["e1".into()]),
+            ..Default::default()
+        };
+        let (page, next) = audit.page(None, &filter, &none, &none).unwrap();
+        assert_eq!((page.len(), next.is_some()), (100, true));
     }
     #[test]
     fn retention_setting_prunes_older_activity_now() {
