@@ -13,6 +13,9 @@ const baselinePath = `${root}scripts/ratchet-baseline.txt`;
 const rustSource = (path, text) => path.startsWith("crates/") || path.startsWith("apps/")
   ? !/(^|\/)tests\//.test(path) && text.split(/#\[cfg\(test\)\]\s*mod\s/)[0] : false;
 const tsSource = (path, text) => path.startsWith("apps/desktop/src/") && !/\.test\.tsx?$|test-setup\.ts$/.test(path) && text;
+// Whole test modules, wherever they sit: rustfmt closes them with a brace in the first column.
+const inlineTests = /^#\[cfg\(test\)\]\s*mod \w+ \{[\s\S]*?^\}$/gm;
+const oversized = (text) => text.split("\n").length > 1200 && text;
 
 export const rules = [
   { name: "rust-unwrap", ext: ".rs", source: rustSource, pattern: /(?<!\.lock\(\)\s*)\.(?:unwrap\(\)|expect\()/g,
@@ -25,6 +28,8 @@ export const rules = [
     source: (path, text) => !/^crates\/odx-core\/src\/(?:policy|tools\/mutations)\.rs$/.test(path) && rustSource(path, text),
     pattern: /\bmethod\s*==\s*"unlink"/g,
     fix: "call policy::Effect::classify and policy::decide instead of re-deriving the effect" },
+  { name: "manual-effect-classification", ext: ".ts", source: tsSource, pattern: /\bmethod\s*[!=]==?\s*["']unlink["']/g,
+    fix: "use the effect the core sends with the call instead of re-deriving it" },
   // Environment revisions only move through VaultData::touch, so pending approvals always notice; client grant revisions are another counter.
   { name: "revision-bump", ext: ".rs",
     source: (path, text) => path !== "crates/odx-core/src/clients.rs" && rustSource(path, text),
@@ -40,15 +45,27 @@ export const rules = [
   { name: "ts-page-import", ext: ".ts", source: (path, text) => path !== "apps/desktop/src/App.tsx" && tsSource(path, text),
     pattern: /\bfrom\s+["']\.\/(?:Settings|Approvals|McpLocal|Activity|Shell|Views)Page["']/g,
     fix: "load pages only through the lazy() imports in App.tsx; move shared code out of the page module" },
-  // The list of read methods lives in tools/registry.rs behind is_read_method.
+  // The list of read methods lives in odoo/vocabulary.rs behind is_read_method.
   { name: "rust-read-methods", ext: ".rs",
-    source: (path, text) => path !== "crates/odx-core/src/tools/registry.rs" && rustSource(path, text),
+    source: (path, text) => path !== "crates/odx-core/src/odoo/vocabulary.rs" && rustSource(path, text),
     pattern: /\bREAD_METHODS\.contains/g,
-    fix: "call tools::registry::is_read_method" },
-  // One hit per non-test Rust file over 1200 lines (tests inside the file count); split by responsibility, as tools/catalog.rs was.
+    fix: "call odoo::vocabulary::is_read_method" },
+  // Tools are an entry layer, like transports: the rest of the core must not know them. ui_limits.rs is test code as a whole.
+  { name: "core-uses-tools", ext: ".rs",
+    source: (path, text) => path.startsWith("crates/odx-core/src/") && !/^crates\/odx-core\/src\/(?:tools\/|transports\/|ui_limits\.rs$)/.test(path) && rustSource(path, text),
+    pattern: /\b(?:crate|super)::tools\b|\buse\s+(?:crate|super)::\{[^;]*?[{,]\s*tools\b(?!\s*\()[^;]*;/g,
+    fix: "move what the core needs out of tools, into the module responsible for it" },
+  // Each site must say what it drops: the caches are emptied together, by scope, in Core::forget_odoo_reads.
+  { name: "odoo-read-caches", ext: ".rs",
+    source: (path, text) => path.startsWith("crates/odx-core/src/") && rustSource(path, text.replace(/fn forget_odoo_reads\b[\s\S]*?^    \}$/m, "")),
+    pattern: /\b(?:dashboard_rpc_cache|health_check_cache|fact_cache)\s*\.\s*(?:clear|forget)\(/g,
+    fix: "call Core::forget_odoo_reads with the scope that changed" },
+  // One hit per non-test file over 1200 lines, without the test modules inside a Rust one; split by responsibility, as tools/catalog.rs was.
   { name: "rust-module-size", ext: ".rs",
-    source: (path, text) => (path.startsWith("crates/") || path.startsWith("apps/")) && !/(^|\/)tests\//.test(path) && text.split("\n").length > 1200 && text,
+    source: (path, text) => (path.startsWith("crates/") || path.startsWith("apps/")) && !/(^|\/)tests\//.test(path) && oversized(text.replace(inlineTests, "")),
     pattern: /^/g,
+    fix: "split the module by responsibility instead of growing it" },
+  { name: "ts-module-size", ext: ".ts", source: (path, text) => tsSource(path, text) && oversized(text), pattern: /^/g,
     fix: "split the module by responsibility instead of growing it" },
   // Heuristic: a double-quoted Rust literal with a Spanish-only character (á é í ó ú ñ ¿ ¡). Shell texts go through DesktopTexts.
   { name: "rust-spanish-literal", ext: ".rs",
@@ -60,8 +77,10 @@ export const rules = [
     fix: "keep these modules private (`mod`) and re-export only the intended API" },
 ];
 
+const applies = (rule, path) => path.endsWith(rule.ext) || (rule.ext === ".ts" && path.endsWith(".tsx"));
+
 export function count(rule, path, text) {
-  const source = path.endsWith(rule.ext) || (rule.ext === ".ts" && path.endsWith(".tsx")) ? rule.source(path, text) : false;
+  const source = applies(rule, path) ? rule.source(path, text) : false;
   return source ? (source.match(rule.pattern) ?? []).length : 0;
 }
 
@@ -100,7 +119,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { grew, stale } = compare(baseline, current);
   const init = process.argv.includes("--init") && !existsSync(baselinePath);
   for (const line of init ? [] : grew) {
-    const rule = rules.find((r) => line.startsWith(`${r.name} `));
+    const [name, path] = line.split(/[ :]/);
+    const rule = rules.find((r) => r.name === name && applies(r, path));
     console.error(`ratchet: ${line} (${rule.fix})`);
   }
   if (init) {

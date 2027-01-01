@@ -41,23 +41,57 @@ test("effect classification and revision bumps stay in their homes", () => {
     "crates/odx-core/src/tools/mutations.rs": "if method == \"unlink\" { d }",
     "crates/odx-core/src/clients.rs": "grant.revision += 1;",
     "crates/odx-core/src/config.rs": "env.revision += 1;",
+    "apps/desktop/src/App.tsx": "a.method === \"unlink\" || b.method !== 'unlink'; c.effect === \"delete\"; verb === \"unlink\";",
+    "apps/desktop/src/App.test.tsx": "a.method === \"unlink\"",
   };
   const counts = collect(Object.keys(files), (path) => files[path]);
-  assert.deepEqual([...counts].sort(), [["manual-effect-classification\tcrates/odx-core/src/shell.rs", 1],
+  assert.deepEqual([...counts].sort(), [["manual-effect-classification\tapps/desktop/src/App.tsx", 2], ["manual-effect-classification\tcrates/odx-core/src/shell.rs", 1],
     ["revision-bump\tcrates/odx-core/src/config.rs", 1], ["revision-bump\tcrates/odx-core/src/shell.rs", 1]]);
 });
 
-test("read-method list stays in the registry and big modules are flagged", () => {
+test("Odoo read caches are emptied only by forget_odoo_reads", () => {
   const files = {
-    "crates/odx-core/src/tools/registry.rs": "READ_METHODS.contains(&m)",
+    "crates/odx-core/src/execution.rs": "impl Core {\n    fn forget_odoo_reads(&self) {\n        if all {\n            self.dashboard_rpc_cache.clear();\n        }\n        self.fact_cache.forget(x);\n    }\n    fn lock(&self) {\n        self.health_check_cache.forget(x);\n    }\n}",
+    "crates/odx-core/src/policy.rs": "self.dashboard_rpc_cache\n    .clear();\nself.forget_odoo_reads(All);\nself.fact_cache.get(k);\n#[cfg(test)]\nmod tests { c.fact_cache.forget(x); }",
+  };
+  const counts = collect(Object.keys(files), (path) => files[path]);
+  assert.deepEqual([...counts], [["odoo-read-caches\tcrates/odx-core/src/execution.rs", 1], ["odoo-read-caches\tcrates/odx-core/src/policy.rs", 1]]);
+});
+
+test("only entry layers use tools", () => {
+  const grouped = "use crate::{\n    output::ToolError,\n    tools::{args::Args, registry::Target},\n};";
+  const files = {
+    "crates/odx-core/src/policy.rs": "crate::tools::args::kw(x);\nuse super::tools::registry;\n// tools are fine in a comment",
+    "crates/odx-core/src/shell.rs": grouped,
+    "crates/odx-core/src/undo.rs": "pub(crate) use crate::{clients, tools};",
+    "crates/odx-core/src/views.rs": "use crate::{output, shell};\nlet tools = 1;\n#[cfg(test)]\nmod tests { use crate::tools::args::Args; }",
+    "crates/odx-core/src/tools/read.rs": grouped,
+    "crates/odx-core/src/transports/mcp.rs": grouped,
+    "crates/odx-core/src/ui_limits.rs": "use crate::{shell, tools};",
+    "apps/desktop/src-tauri/src/main.rs": "use crate::tools::x;",
+  };
+  const counts = collect(Object.keys(files), (path) => files[path]);
+  assert.deepEqual([...counts], [["core-uses-tools\tcrates/odx-core/src/policy.rs", 2], ["core-uses-tools\tcrates/odx-core/src/shell.rs", 1],
+    ["core-uses-tools\tcrates/odx-core/src/undo.rs", 1]]);
+});
+
+test("read-method list stays in the Odoo vocabulary and big modules are flagged", () => {
+  const files = {
+    "crates/odx-core/src/odoo/vocabulary.rs": "READ_METHODS.contains(&m)",
     "crates/odx-core/src/shell.rs": "READ_METHODS.contains(&m)",
     "crates/odx-core/src/big.rs": "x\n".repeat(1200),
     "crates/odx-core/tests/big.rs": "x\n".repeat(1300),
     "crates/odx-core/src/small.rs": "x\n".repeat(100),
+    // Only the code around the test module counts, on either side of it.
+    "crates/odx-core/src/tested.rs": `${"x\n".repeat(900)}#[cfg(test)]\nmod tests {\n${"    x\n".repeat(900)}}\n`,
+    "crates/odx-core/src/after.rs": `#[cfg(test)]\nmod tests {\n    x\n}\n${"x\n".repeat(1300)}`,
+    "apps/desktop/src/Big.tsx": "x\n".repeat(1200),
+    "apps/desktop/src/Small.tsx": "x\n".repeat(1100),
+    "apps/desktop/src/Big.test.tsx": "x\n".repeat(1300),
   };
   const counts = collect(Object.keys(files), (path) => files[path]);
-  assert.deepEqual([...counts].sort(), [["rust-module-size\tcrates/odx-core/src/big.rs", 1],
-    ["rust-read-methods\tcrates/odx-core/src/shell.rs", 1]]);
+  assert.deepEqual([...counts].sort(), [["rust-module-size\tcrates/odx-core/src/after.rs", 1], ["rust-module-size\tcrates/odx-core/src/big.rs", 1],
+    ["rust-read-methods\tcrates/odx-core/src/shell.rs", 1], ["ts-module-size\tapps/desktop/src/Big.tsx", 1]]);
 });
 
 test("counts Spanish literals in the desktop shell outside tests", () => {
