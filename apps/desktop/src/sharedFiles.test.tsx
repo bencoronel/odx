@@ -105,7 +105,7 @@ it("moves a whole team bundle to another vault", async () => {
   from("save_rule", { ...rule, action: "approve", name: "Only in Spanish", context: { lang: "es_ES" } });
   from("save_rule", { ...rule, action: "block", name: "Never", method: "all", operations: ["delete"], model_selector: { kind: "exact", value: "res.partner" }, max_records: 0 });
   from("save_dashboard", {
-    name: "Ventas", description: "Todo", tags: ["mes"], pages: [{ id: "p1", title: "Uno" }],
+    name: "Ventas", description: "Todo", monitor_widget_id: "t", tags: ["mes"], pages: [{ id: "p1", title: "Uno" }],
     params: [{ id: "who", label: "Quién", kind: "record", model: "res.users", environment_id: pro.id }, { id: "month", label: "Mes", kind: "month" }],
     widgets: [
       { id: "k", title: "Clientes", environment_ids: [pro.id, dev.id], spec: { kind: "kpi", model: "res.partner" } },
@@ -138,6 +138,7 @@ it("moves a whole team bundle to another vault", async () => {
   const [dashboard] = to<Dashboard[]>("dashboards");
   expect(dashboard!.widgets.map((widget) => widget.environment_ids)).toEqual([[local.id], [], [local.id]]);
   expect(dashboard!.widgets[2]!.spec).toEqual(expect.objectContaining({ plugin: plugins.find((item) => item.name === "Panel")!.id }));
+  expect(dashboard!.monitor_widget_id).toBe("t");
   expect(dashboard!.params[0]).toEqual(expect.objectContaining({ environment_id: local.id }));
 
   // What named the other one waits for it.

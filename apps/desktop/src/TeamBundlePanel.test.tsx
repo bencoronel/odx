@@ -228,7 +228,8 @@ it("deduplicates global rules, auto-relinks dashboards by url|database, and test
   // Test connection and save with a selected proxy profile on Beta Test.
   expect(await screen.findByText("Beta Test")).toBeTruthy();
   const proxySelect = await screen.findByLabelText("Beta Test — Proxy");
-  fireEvent.change(proxySelect, { target: { value: "profile:px-1" } });
+  fireEvent.click(proxySelect);
+  fireEvent.mouseDown(screen.getByRole("option", { name: "Corp VPN" }));
   fireEvent.change(screen.getByLabelText("Beta Test — Email or username"), { target: { value: "user@acme.es" } });
   fireEvent.change(screen.getByLabelText("Beta Test — API key or password"), { target: { value: "key-123" } });
   fireEvent.click(screen.getByRole("button", { name: "Test" }));
@@ -380,6 +381,20 @@ it("imports the rest of a bundle when one item is refused, and names it", async 
   expect((await screen.findByRole("alert")).textContent).toMatch(/^Broken was not imported: /);
   expect(vi.mocked(ipc.saveDashboard).mock.calls.map(([draft]) => draft.name)).toEqual(["Broken", "Fine"]);
   expect(ipc.saveRule).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the monitored widget of a shared dashboard, and drops one that names no widget", async () => {
+  const widget = { id: "w2", title: "Orders", description: "", col_span: 6, environment_ids: [], spec: { kind: "kpi" as const, model: "sale.order", domain: [], aggregate: { kind: "count" as const }, format: "number" as const, suffix: "" } };
+  const dash = { id: "d1", name: "Kept", description: "", tags: [], pages: [], params: [], widgets: [{ ...widget, id: "w1" }, widget], monitor_widget_id: "w2", created_at: "", updated_at: "" };
+  vi.mocked(ipc.dashboards).mockResolvedValue([dash, { ...dash, id: "d2", name: "Gone", monitor_widget_id: "other" }]);
+  const { container } = render(<TeamBundlePanel />);
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  await waitFor(() => expect(ipc.shellExport).toHaveBeenCalledOnce());
+  vi.mocked(ipc.dashboards).mockResolvedValue([]);
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [new File([vi.mocked(ipc.shellExport).mock.calls[0][1]], "b.json")] } });
+  fireEvent.click(await screen.findByRole("button", { name: "Import selected" }));
+  await waitFor(() => expect(ipc.saveDashboard).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(ipc.saveDashboard).mock.calls.map(([draft]) => [draft.name, draft.monitor_widget_id])).toEqual([["Kept", "w2"], ["Gone", null]]);
 });
 
 it("does not export a bundle with a part missing", async () => {

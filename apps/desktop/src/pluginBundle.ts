@@ -1,4 +1,4 @@
-import type { DashboardWidget, Environment, Plugin, PluginDraft } from "./ipc";
+import type { DashboardWidget, Environment, Plugin, PluginDraft, PluginPermission, PluginPlacement } from "./ipc";
 
 /** A plugin as shared in a file. `ref`: its id where it was exported, so imported widgets that name it point at the local
  * copy. Every `environments` list holds names, since ids belong to one vault; one on the plugin itself, even empty, says
@@ -35,26 +35,28 @@ export function bundlePlugin(plugin: Plugin, names: ReadonlyMap<string, string>)
 export const objects = (raw: unknown): Record<string, unknown>[] =>
   Array.isArray(raw) ? raw.filter((item): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item)) : [];
 const strings = (raw: unknown): string[] => Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string") : [];
-export const asText = (raw: unknown): string => typeof raw === "string" ? raw : "";
+const asText = (raw: unknown): string => typeof raw === "string" ? raw : "";
 /** A scope as written, whatever its shape: dropping an entry that is not text could leave an empty list, which means "all". */
 const scopeNames = (raw: unknown): string[] | undefined => raw === undefined || raw === null ? undefined
   : (Array.isArray(raw) ? raw : [raw]).map((name) => typeof name === "string" ? name : JSON.stringify(name));
 const scopedItems = (raw: unknown) => objects(raw).map(({ environments, ...rest }) => { const names = scopeNames(environments); return names?.length ? { ...rest, environments: names } : rest; });
 
+// Records over the generated unions: a value Rust adds and these lack does not compile, instead of being dropped on import.
+const PERMISSIONS: Record<PluginPermission, true> = { "odoo:read": true, "odoo:write": true, storage: true, net: true, credentials: true, rules: true, environment_sources: true, mcp_context: true, context_rules: true };
+const PLACEMENTS: Record<PluginPlacement, true> = { page: true, environment: true, environment_tab: true, widget: true, approval: true, status: true, table_view: true };
+const members = <T extends string>(raw: unknown, union: Record<T, true>) => strings(raw).filter((item): item is T => Object.hasOwn(union, item));
+
 /** Shape only: the core validates everything again on save. */
 export function parsePlugins(raw: unknown): BundlePlugin[] {
-  const permissions = ["odoo:read", "odoo:write", "storage", "net", "credentials", "rules", "environment_sources", "mcp_context", "context_rules"];
-  const placements = ["page", "environment", "environment_tab", "widget", "approval", "status", "table_view"];
-  const cleanPlacements = (p: Record<string, unknown>) => strings(p.placements).filter((x) => placements.includes(x)) as BundlePlugin["placements"];
-  return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || cleanPlacements(p).length === 0)).map((p) => ({
+  return objects(raw).filter((p) => asText(p.name).trim() && (asText(p.html).trim() || members(p.placements, PLACEMENTS).length === 0)).map((p) => ({
     ref: asText(p.ref),
     name: asText(p.name).trim(),
     description: asText(p.description),
     icon: asText(p.icon),
     html: asText(p.html),
-    permissions: strings(p.permissions).filter((x) => permissions.includes(x)) as BundlePlugin["permissions"],
+    permissions: members(p.permissions, PERMISSIONS),
     models: strings(p.models),
-    placements: cleanPlacements(p),
+    placements: members(p.placements, PLACEMENTS),
     ...(scopeNames(p.environments) ? { environments: scopeNames(p.environments) } : {}),
     ...(Array.isArray(p.table_views) ? { table_views: p.table_views as BundlePlugin["table_views"] } : {}),
     actions: objects(p.actions).filter((a) => asText(a.id) && asText(a.label))

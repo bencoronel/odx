@@ -15,7 +15,7 @@ import { MoreMenu } from "./Menu";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { bundlePlugin, environmentNames, parsePlugins, relinkPluginWidgets } from "./pluginBundle";
-import { bundleDashboard, envKey, parseBundleDashboard, relinkBundleDashboard } from "./TeamBundlePanel";
+import { bundleDashboard, envKey, parseBundleDashboard, relinkBundleDashboard } from "./teamBundle";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { PageVisibleProvider, usePageVisible } from "./pageVisibility";
 import { modalOpen } from "./modal";
