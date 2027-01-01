@@ -1,4 +1,4 @@
-# Known vulnerabilities in Rust and npm dependencies: when a lockfile changes, and weekly for new advisories.
+# Known vulnerabilities in Rust and npm dependencies: when a lockfile changes, and weekly for new advisories, and before a release.
 name: Dependency audit
 
 on:
@@ -10,6 +10,8 @@ on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+  # release.yml publishes only if this passes.
+  workflow_call:
 
 permissions:
   contents: read

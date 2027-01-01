@@ -1,6 +1,6 @@
 # Publish Linux x86-64 packages (AppImage, .deb, .rpm) for each v<version> tag.
 # Tests and the package build run in parallel on separate runners (each compiles the whole
-# workspace and would fill one runner's disk); the release is published only if both pass.
+# workspace and would fill one runner's disk); the release is published only if both and the dependency audit pass.
 # The signing key reaches only the `sign` job, which builds nothing and runs no dependency's install script.
 name: Release Linux packages
 
@@ -47,6 +47,9 @@ jobs:
           cargo test --workspace --locked
           cargo build --locked -p odx-core --example rule_contract
           npm test --prefix apps/desktop
+
+  audit:
+    uses: ./.github/workflows/dependencies.yml
 
   appimage:
     # The oldest supported Ubuntu: binaries link against the runner's glibc and run only on systems at least as new.
@@ -125,6 +128,23 @@ jobs:
           echo "$answer"
           [[ "$answer" == *"Odx unavailable"* ]] || { echo "::error::the AppImage does not start"; exit 1; }
 
+      # The window stays hidden until its page has loaded, so a visible one means the interface works.
+      - name: Check the repacked AppImage opens its window
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          sudo apt-get install -y xvfb xdotool
+          export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
+          unset XDG_DATA_HOME XDG_CONFIG_HOME
+          timeout 120 xvfb-run -a dbus-run-session -- bash -c '
+            dist/odx-linux-x86_64.AppImage & app=$!
+            for _ in $(seq 60); do
+              xdotool search --onlyvisible --name "^Odx$" && { kill $app; exit 0; }
+              kill -0 $app || break
+              sleep 1
+            done
+            exit 1' || { cat "$HOME/.local/share/com.bencoronel.odx/odx.log" || true; echo "::error::the window does not open"; exit 1; }
+
       - uses: actions/upload-artifact@v7
         with:
           name: appimage
@@ -184,7 +204,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [test, sign]
+    needs: [test, audit, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
