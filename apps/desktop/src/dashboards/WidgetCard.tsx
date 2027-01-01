@@ -3,7 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "react-i18next";
 import { ipc, type DashboardParam, type DashboardWidget, type Environment, type PivotRow, type WidgetAction, type WidgetEnvironment, type WidgetRunResult } from "../ipc";
 import { DataTable, KpiDelta, KpiProgress, KpiSparkline, MarkdownBlock, PivotTable, TextBlock, clickValue, formatCell, pivotRowsTable, scroller } from "./NativeWidgets";
-import { defaultRowSpan } from "./gridLayout";
+import { GAP_PX, ROW_STEP, defaultRowSpan, rowsForHeight } from "./gridLayout";
 import { Icon, isIconName } from "../Icon";
 import { MoreMenu } from "../Menu";
 import { ArtifactFrame, artifactExportHtml, type ArtifactToastTone } from "./ArtifactFrame";
@@ -28,11 +28,7 @@ const NO_COLUMNS: never[] = [];
 const MIN_SPAN = 3;
 const MIN_SPAN_KPI = 2;
 // Heights snap to grid rows like widths snap to columns: each card spans whole rows, so a taller card never stretches
-// its neighbours and shorter cards pack into the rows beside it. Keep in sync with DashboardGrid's GRID classes.
-export const ROW_PX = 40;
-export const GAP_PX = 12;
-const ROW_STEP = ROW_PX + GAP_PX;
-export const rowsFor = (height: number) => Math.max(1, Math.round((height + GAP_PX) / ROW_STEP));
+// its neighbours and shorter cards pack into the rows beside it.
 export const heightFor = (rows: number) => rows * ROW_STEP - GAP_PX;
 const MIN_HEIGHT = heightFor(3);
 const MIN_HEIGHT_KPI = heightFor(3);
@@ -219,15 +215,15 @@ export const WidgetCard = memo(function WidgetCard({
     }
     if (edge === "corner") {
       const e = Math.max(start + minSpan - 1, Math.min(12, Math.round((pointerX - gridLeft) / step)));
-      const h = heightFor(rowsFor(Math.max(minHeight, Math.min(MAX_HEIGHT, height + dy))));
+      const h = heightFor(rowsForHeight(Math.max(minHeight, Math.min(MAX_HEIGHT, height + dy))));
       return { col_start: base.col_start, row_start: base.row_start, col_span: e - start + 1, height: h };
     }
-    const targetRows = rowsFor(Math.max(minHeight, Math.min(MAX_HEIGHT, height + (edge === "bottom" ? dy : -dy))));
+    const targetRows = rowsForHeight(Math.max(minHeight, Math.min(MAX_HEIGHT, height + (edge === "bottom" ? dy : -dy))));
     if (edge === "top" && base.row_start != null) {
-      const oldRows = rowsFor(height);
+      const oldRows = rowsForHeight(height);
       const bottomRow = base.row_start + oldRows - 1;
       const nextRowStart = Math.max(1, bottomRow - targetRows + 1);
-      const clampedRows = Math.max(rowsFor(minHeight), bottomRow - nextRowStart + 1);
+      const clampedRows = Math.max(rowsForHeight(minHeight), bottomRow - nextRowStart + 1);
       return { col_start: base.col_start, row_start: nextRowStart, col_span: base.col_span, height: heightFor(clampedRows) };
     }
     return { col_start: base.col_start, row_start: base.row_start, col_span: base.col_span, height: heightFor(targetRows) };
@@ -304,7 +300,7 @@ export const WidgetCard = memo(function WidgetCard({
     observer.observe(el);
     return () => observer.disconnect();
   }, [fill, full, isSection]);
-  const rows = fill ? rowsFor(shown.height!) : autoRows;
+  const rows = fill ? rowsForHeight(shown.height!) : autoRows;
   const gridColumn = shown.col_start ? `${shown.col_start} / span ${shown.col_span}` : `span ${shown.col_span} / span ${shown.col_span}`;
   const wideGridRow = shown.row_start != null
     ? `${shown.row_start} / span ${rows ?? defaultRowSpan(widget)}`

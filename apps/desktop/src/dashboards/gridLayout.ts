@@ -1,6 +1,7 @@
 import type { DashboardWidget } from "../ipc";
 
 export const GRID_COLS = 12;
+/** Keep in sync with DashboardGrid's GRID classes. */
 export const ROW_PX = 40;
 export const GAP_PX = 12;
 export const ROW_STEP = ROW_PX + GAP_PX;

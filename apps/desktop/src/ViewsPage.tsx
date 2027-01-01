@@ -32,6 +32,7 @@ import { HistoryDialog } from "./dashboards/HistoryDialog";
 import { FilterBar, type ParamValues } from "./dashboards/FilterBar";
 import { DashboardList } from "./dashboards/DashboardList";
 import { DASHBOARD_TEMPLATES, templateDraft, type DashboardTemplate } from "./dashboards/templates";
+import { useDashboards } from "./dashboards/useDashboards";
 import { useWidgetRuns } from "./dashboards/useWidgetRuns";
 import {
   Banner,
@@ -55,17 +56,6 @@ const MAX_AUTO_REFRESH_MINUTES = 60;
 const clampAutoRefresh = (n: number) => Number.isFinite(n) && n >= 1 ? Math.min(MAX_AUTO_REFRESH_MINUTES, Math.round(n)) : 0;
 const autoRefreshKey = (id: string) => `odx.dashboards.autoRefresh.${id}`;
 const storedAutoRefresh = (id: string) => readPref(autoRefreshKey(id), (raw) => clampAutoRefresh(Number(raw)) || undefined, 0);
-
-/** The list as loaded, reusing the version already held of each dashboard when it is the same or newer: unchanged
- * dashboards keep their identity (their widgets re-render nothing), and a list fetched before a save landed never undoes it. */
-export function mergeDashboards(held: Record<string, Dashboard>, all: Dashboard[]): Dashboard[] {
-  return all.map((d) => {
-    const h = held[d.id];
-    const use = h && (h.updated_at === d.updated_at || Date.parse(h.updated_at) > Date.parse(d.updated_at)) ? h : d;
-    held[d.id] = use;
-    return use;
-  }).sort((a, b) => a.name.localeCompare(b.name));
-}
 
 function dashboardToDraft(d: Dashboard, widgets = d.widgets): DashboardDraft {
   return {
@@ -118,8 +108,7 @@ export function parseImportedDashboard(text: string, envs: Environment[], plugin
       environment_ids: Array.isArray(w.environment_ids) ? w.environment_ids.filter((id) => validEnvIds.has(id)) : [],
     }));
     const params = relinked.params.map((p) => (p.kind === "record" && !validEnvIds.has(p.environment_id) ? { ...p, environment_id: "" } : p));
-    const monitor_widget_id = typeof obj.monitor_widget_id === "string" ? obj.monitor_widget_id : null;
-    return { id: null, name: d.name, description: d.description, tags: d.tags, pages: d.pages ?? [], params, widgets, schedule: null, monitor_widget_id };
+    return { id: null, name: d.name, description: d.description, tags: d.tags, pages: d.pages ?? [], params, widgets, schedule: null, monitor_widget_id: d.monitor_widget_id ?? null };
   } catch {
     return null;
   }
@@ -155,7 +144,6 @@ function ViewsPage({
 }) {
   const { t } = useTranslation();
   const [listWidth, setListWidth] = useListWidth("odx.views.listWidth");
-  const [dashboards, setDashboards] = useState<Dashboard[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
@@ -196,58 +184,14 @@ function ViewsPage({
   const wasNativeFullscreen = useRef(false);
   const pageVisible = usePageVisible();
 
-  // The last version the store confirmed for each dashboard: saves build on it and send its updated_at.
-  const confirmed = useRef<Record<string, Dashboard>>({});
-  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const savesPending = useRef(0);
-  const savesDone = useRef(0);
-
-  const apply = useCallback((all: Dashboard[]) => {
-    const merged = mergeDashboards(confirmed.current, all);
-    setDashboards((prev) => (prev && prev.length === merged.length && merged.every((d, i) => d === prev[i]) ? prev : merged));
-    setSelectedId((prev) => (prev && merged.some((d) => d.id === prev) ? prev : null));
-  }, []);
-
-  const load = useCallback(async () => {
-    // While saves run, the last one reloads; an earlier list would show their edits undone.
-    if (savesPending.current > 0) return;
-    const done = savesDone.current;
-    try {
-      const all = await ipc.dashboards();
-      if (done !== savesDone.current || savesPending.current > 0) return;
-      apply(all);
-    } catch (reason) {
-      showError(reason);
-    }
-  }, [showError, apply]);
-
-  /** Saves an existing dashboard. Saves run one at a time, each on top of the version the previous one stored, so quick
-   * edits never undo one another; `basedOn` pins the version a dialog's edit started from, and the store rejects the
-   * save if the dashboard changed since. Once the queue drains the list reloads, which also takes back failed edits. */
-  const save = useCallback((id: string, edit: (base: Dashboard) => DashboardDraft, basedOn?: string) => {
-    savesPending.current++;
-    const run = saveQueue.current.then(async () => {
-      const base = confirmed.current[id];
-      const saved = await ipc.saveDashboard({ ...edit(base), expected_updated_at: basedOn ?? base.updated_at });
-      confirmed.current[saved.id] = saved;
-      return saved;
-    });
-    const drain = () => {
-      savesDone.current++;
-      if (--savesPending.current === 0) void load();
-    };
-    saveQueue.current = run.then(drain, drain);
-    return run;
-  }, [load]);
-
+  const { dashboards, setDashboards, load, save, create } = useDashboards(listed, setSelectedId, showError);
   const createDashboard = useCallback(async (draft: DashboardDraft) => {
-    const saved = await ipc.saveDashboard(draft);
-    confirmed.current[saved.id] = saved;
+    const saved = await create(draft);
     setSelectedId(saved.id);
     setOpen(true);
     await load();
     return saved;
-  }, [load]);
+  }, [create, load]);
 
   // The version an open dialog's edit started from.
   const editBase = useRef<string | undefined>(undefined);
@@ -257,15 +201,6 @@ function ViewsPage({
       if (normalizeAppError(reason).code === CONFLICT) editBase.current = undefined;
       throw reason;
     });
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // Agents' edits and schedule alerts arrive through App's list.
-  useEffect(() => {
-    if (listed && savesPending.current === 0) apply(listed);
-  }, [listed, apply]);
 
   // Open a dashboard jumped to via the command palette.
   useEffect(() => {

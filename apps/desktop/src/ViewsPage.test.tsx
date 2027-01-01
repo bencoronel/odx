@@ -37,7 +37,8 @@ vi.mock("./ipc", () => ({
   },
 }));
 
-import ViewsPage, { mergeDashboards } from "./ViewsPage";
+import { mergeDashboards } from "./dashboards/useDashboards";
+import ViewsPage, { parseImportedDashboard, portableDashboard } from "./ViewsPage";
 
 const envs: Environment[] = [
   {
@@ -761,4 +762,11 @@ it("a reload keeps unchanged dashboards and never goes back to an older version"
   const newer = { ...b, updated_at: "2026-01-01T00:00:00.5Z" };
   expect(mergeDashboards(held, [a, newer])[1]).toBe(newer);
   expect(mergeDashboards(held, [a, b])[1]).toBe(newer);
+});
+
+it("imports a dashboard file with its monitored widget, unless that widget is not in it", () => {
+  const monitorOf = (monitor_widget_id: string) =>
+    parseImportedDashboard(JSON.stringify(portableDashboard({ ...sampleDashboard, monitor_widget_id }, envs, [])), envs, [])?.monitor_widget_id;
+  expect(monitorOf("kpi-1")).toBe("kpi-1");
+  expect(monitorOf("gone")).toBeNull();
 });
