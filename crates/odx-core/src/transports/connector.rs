@@ -24,7 +24,7 @@ use tokio::{
 };
 
 /// How often Odx is looked for while it is closed or locked.
-const RETRY: Duration = Duration::from_secs(2);
+const RETRY: Duration = Duration::from_millis(250);
 /// How long a request waits for Odx before it is answered with an error; the session stays open.
 const WAIT: Duration = Duration::from_secs(30);
 /// Requests waiting for Odx; one more is answered with an error.

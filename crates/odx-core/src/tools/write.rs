@@ -478,6 +478,8 @@ impl Core {
     ) -> Vec<Value> {
         let deadline = std::time::Instant::now() + wait;
         loop {
+            // Created before reading the statuses, so an outcome stored in between still wakes it.
+            let changed = self.detached_changed.notified();
             let statuses = self.detached_status(client_id, ids).await;
             let open = statuses
                 .iter()
@@ -485,8 +487,8 @@ impl Core {
             if !open || std::time::Instant::now() >= deadline {
                 break statuses;
             }
-            // shortcut: polls each second; a notify per decision would answer sooner if that ever matters.
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // The timeout covers what is not an outcome: the deadline, and a lock that empties the list.
+            let _ = tokio::time::timeout(Duration::from_secs(1), changed).await;
         }
     }
 

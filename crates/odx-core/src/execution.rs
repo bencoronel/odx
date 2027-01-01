@@ -224,6 +224,8 @@ pub struct Core {
     pub(crate) field_cache: crate::nested::FieldCache,
     pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
     pub(crate) plugin_logs: crate::extensions::PluginLogs,
+    /// Wakes the agents waiting in approval_status and batch_write.
+    pub(crate) detached_changed: tokio::sync::Notify,
     /// Wakes the agents waiting in plugin_events.
     pub(crate) plugin_events_changed: tokio::sync::Notify,
     pub(crate) event_programs: Arc<tokio::sync::Semaphore>,
@@ -258,6 +260,7 @@ impl Core {
             field_cache: Default::default(),
             dashboard_rpc_cache: Default::default(),
             plugin_logs: Default::default(),
+            detached_changed: Default::default(),
             plugin_events_changed: Default::default(),
             event_programs: Arc::new(tokio::sync::Semaphore::new(
                 crate::extensions::MAX_EVENT_PROGRAMS,

@@ -1513,17 +1513,25 @@ async fn dry_run_previews_detached_writes_wait_and_read_back_returns_records() {
     };
     assert_eq!(status(json!([id])).await[0]["status"], "pending");
     // Nothing cancels it once the call returned; the human decides later.
+    let waiting = tokio::spawn({
+        let (core, writer, id) = (f.core.clone(), writer.clone(), id.clone());
+        async move {
+            core.run_tool(
+                &writer,
+                "approval_status",
+                json!({"ids":[id],"wait_seconds":5}),
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
     f.core.decide(&id, true).await.unwrap();
-    let done = f
-        .core
-        .run_tool(
-            &writer,
-            "approval_status",
-            json!({"ids":[id],"wait_seconds":5}),
-        )
-        .await
-        .unwrap()
-        .data;
+    let decided = std::time::Instant::now();
+    let done = waiting.await.unwrap().unwrap().data;
+    assert!(
+        decided.elapsed() < Duration::from_millis(600),
+        "the outcome wakes the wait instead of its next poll"
+    );
     assert_eq!(done[0]["status"], "executed");
     assert_eq!(done[0]["result"], true);
     assert_eq!(f.sim.counts.writes(), 1);

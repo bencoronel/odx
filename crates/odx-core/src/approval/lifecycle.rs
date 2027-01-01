@@ -860,6 +860,7 @@ impl Core {
                 if let Some(entry) = core.inner.lock().await.detached.get_mut(&pending) {
                     entry.outcome = Some(outcome);
                 }
+                core.detached_changed.notify_waiters();
             });
             return Ok(Submitted::Pending { id, expires_at });
         }
