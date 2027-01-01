@@ -3,7 +3,8 @@ members = ["crates/odx-core", "apps/desktop/src-tauri"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0-alpha.12"
+# The only place with the app version: Tauri reads it from here, and the release tag must match it.
+version = "0.2.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 rust-version = "1.92"

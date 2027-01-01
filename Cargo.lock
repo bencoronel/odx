@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "odx-core"
-version = "0.1.0-alpha.12"
+version = "0.2.0"
 dependencies = [
  "axum",
  "bytes",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "odx-desktop"
-version = "0.1.0-alpha.12"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "gtk",

@@ -59,9 +59,9 @@ jobs:
 
       - name: Check the tag matches the app version
         run: |
-          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match tauri.conf.json version $version"
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
             exit 1
           fi
 
