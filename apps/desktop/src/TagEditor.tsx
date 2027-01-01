@@ -4,8 +4,8 @@ import { Icon } from "./Icon";
 import { EXTRA_HEX_SWATCHES, TAG_COLORS, isHexColor, setTagColor, tagChipStyle, tagColor, tagColorHex, tagDotProps, tagTone, useTagColors, type TagColor } from "./tagColors";
 import { useDismiss } from "./ContextMenu";
 import { chip, cx } from "./ui";
+import { MAX_TAGS, MAX_TAG_CHARS } from "./bindings/limits";
 
-export const MAX_TAGS = 20;
 export const sameTag = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 /** First spelling of each tag, ignoring case. */
 export const uniqueTags = (tags: string[]) => tags.filter((tag, i) => tags.findIndex((other) => sameTag(other, tag)) === i);
@@ -114,7 +114,7 @@ export default function TagEditor({ tags, suggestions, disabled, collapsed, onCh
     {tags.length < MAX_TAGS && (adding
       ? <div className="tag-picker-wrap relative min-w-0">
           <input ref={inputRef} role="combobox" aria-autocomplete="list" aria-expanded={showPopover}
-            className="w-[140px]! h-[22px]! px-1.75! text-xs!" aria-label={t("environments.addTag")} placeholder={t("environments.addTag")} maxLength={32} disabled={disabled} autoFocus={collapsed}
+            className="w-[140px]! h-[22px]! px-1.75! text-xs!" aria-label={t("environments.addTag")} placeholder={t("environments.addTag")} maxLength={MAX_TAG_CHARS} disabled={disabled} autoFocus={collapsed}
             value={draft}
             onFocus={() => { setPicking(null); setMenuOpen(true); }}
             onChange={(e) => { setDraft(e.target.value); setMenuOpen(true); }}

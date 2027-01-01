@@ -4,6 +4,7 @@
 import type { Theme as SavedTheme } from "./bindings/Theme";
 import type { ThemeBackground } from "./bindings/ThemeBackground";
 import type { ThemeBase } from "./bindings/ThemeBase";
+import type { ThemeDraft } from "./bindings/ThemeDraft";
 import { readPref, writePref } from "./prefs";
 import { scopeCss } from "./dashboards/scopedCss";
 import { setThemeIcons } from "./Icon";
@@ -27,7 +28,7 @@ export type ThemeDef = {
   builtin?: boolean;
 };
 
-/** Ids the core accepts in theme_apply (extensions.rs BUILTIN_THEMES, with "system"); keep in sync. */
+/** Ids the core accepts in theme_apply (bindings/limits.ts), except "system", which resolveTheme turns into dark or light. */
 export const BUILTIN_THEMES: ThemeDef[] = [
   // Dark and light are style.css itself.
   { id: "dark", name: "settingsPage.dark", base: "dark", tokens: {}, builtin: true },
@@ -133,13 +134,28 @@ export function applyTheme(theme: ThemeDef, root: HTMLElement = document.documen
   writePref(APPLIED_KEY, JSON.stringify(theme));
 }
 
+export type BundleTheme = Omit<ThemeDraft, "id">;
+/** What is shared of a saved theme, in its own file or in a team bundle; `parseTheme` reads it back. */
+export const bundleTheme = (theme: SavedTheme): BundleTheme => ({ name: theme.name, base: theme.base, tokens: theme.tokens, background: theme.background ?? null, widget_css: theme.widget_css ?? null, icons: theme.icons ?? {}, zone_css: theme.zone_css ?? {} });
+const textMap = (raw: unknown) => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+/** Shape only: the core validates tokens, images and CSS again on save. */
+export const parseTheme = (raw: Record<string, unknown>): BundleTheme => ({
+  name: typeof raw.name === "string" ? raw.name.trim() : "",
+  base: raw.base === "light" ? "light" : "dark",
+  tokens: textMap(raw.tokens),
+  background: raw.background && typeof raw.background === "object" ? raw.background as ThemeBackground : null,
+  widget_css: typeof raw.widget_css === "string" ? raw.widget_css : null,
+  icons: textMap(raw.icons),
+  zone_css: textMap(raw.zone_css),
+});
+
 /** A saved theme as a file to share; `themeFromFile` reads it back as a draft. */
-export const themeFile = (theme: SavedTheme) => JSON.stringify({ odx: "theme", version: 1, name: theme.name, base: theme.base, tokens: theme.tokens, background: theme.background, widget_css: theme.widget_css, icons: theme.icons, zone_css: theme.zone_css }, null, 2);
-export function themeFromFile(data: unknown) {
-  const file = data as { odx?: unknown; name?: unknown; base?: unknown; tokens?: unknown; background?: unknown; widget_css?: unknown; icons?: unknown; zone_css?: unknown } | null;
+export const themeFile = (theme: SavedTheme) => JSON.stringify({ odx: "theme", version: 1, ...bundleTheme(theme) }, null, 2);
+export function themeFromFile(data: unknown): ThemeDraft | null {
+  const file = data as Record<string, unknown> | null;
   if (!file || file.odx !== "theme" || typeof file.name !== "string" || (file.base !== "dark" && file.base !== "light")) return null;
-  return { id: null, name: file.name, base: file.base as ThemeBase, tokens: (file.tokens ?? {}) as Record<string, string>, background: (file.background ?? null) as ThemeBackground | null,
-    widget_css: typeof file.widget_css === "string" ? file.widget_css : null,
-    icons: (file.icons && typeof file.icons === "object" ? file.icons : {}) as Record<string, string>,
-    zone_css: (file.zone_css && typeof file.zone_css === "object" ? file.zone_css : {}) as Record<string, string> };
+  const draft = parseTheme(file);
+  // Values of the wrong type go to the core as they are, so the import fails instead of losing part of the theme.
+  const map = (raw: unknown) => (raw && typeof raw === "object" ? raw : {}) as Record<string, string>;
+  return { id: null, ...draft, tokens: (file.tokens ?? {}) as Record<string, string>, background: (file.background ?? null) as ThemeBackground | null, icons: map(file.icons), zone_css: map(file.zone_css) };
 }

@@ -15,18 +15,17 @@ import {
   ColumnsEditor,
   DatasetsEditor,
   DomainInput,
-  MAX_ARTIFACT_HTML_BYTES,
+  MarkdownFields,
   QueryFields,
-  TextFields,
   initQuery,
   parseColumns,
   parseDomainJson,
   parseTarget,
   querySpec,
   utf8ByteLength,
-  validateTemplateSyntax,
   type QueryState,
 } from "./WidgetForms";
+import { MAX_ARTIFACT_HTML_LEN, MAX_MARKDOWN_LEN, MAX_OPTION_TEXT } from "../bindings/limits";
 import { WidgetEditorDialog } from "./WidgetEditorDialog";
 import { DashboardSettingsDialog } from "./DashboardSettingsDialog";
 
@@ -134,15 +133,9 @@ describe("WidgetForms pure helpers", () => {
     expect(screen.getByLabelText("Order")).toBeTruthy();
   });
 
-  it("measures UTF-8 byte length and validates template block syntax", () => {
+  it("measures UTF-8 byte length", () => {
     expect(utf8ByteLength("abc")).toBe(3);
     expect(utf8ByteLength("€")).toBe(3);
-    expect(validateTemplateSyntax("{{#each rows}}{{name}}{{/each}}")).toBeNull();
-    expect(validateTemplateSyntax("{{#if rows}}yes{{else}}no{{/if}}")).toBeNull();
-    expect(validateTemplateSyntax("{{unclosed")).toContain("unclosed");
-    expect(validateTemplateSyntax("{{#each rows}}{{name}}")).toContain("not closed");
-    expect(validateTemplateSyntax("{{else}}")).toContain("inside");
-    expect(validateTemplateSyntax("{{#if ok}}{{/each}}")).toContain("does not match");
   });
 });
 
@@ -238,8 +231,8 @@ describe("WidgetForms interactive controls", () => {
     expect(screen.queryByLabelText("Computed columns (JSON)")).toBeNull();
   });
 
-  it("shows HTML byte size indicator and error over 512 KB in ArtifactFields, and syntax feedback in TextFields", () => {
-    const bigHtml = "a".repeat(MAX_ARTIFACT_HTML_BYTES + 1);
+  it("shows HTML byte size indicator and error over 512 KB in ArtifactFields", () => {
+    const bigHtml = "a".repeat(MAX_ARTIFACT_HTML_LEN + 1);
     render(
       React.createElement(ArtifactFields, {
         datasets: [],
@@ -252,19 +245,19 @@ describe("WidgetForms interactive controls", () => {
     );
     expect(screen.getByText(/512\.0 KB \/ 512 KB/)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("512 KB");
-    cleanup();
+  });
 
-    render(
-      React.createElement(TextFields, {
-        datasets: [],
-        setDatasets: () => undefined,
-        envs,
-        envIds: ["env-1"],
-        template: "{{#each rows}}{{name}}",
-        setTemplate: () => undefined,
-      }),
-    );
-    expect(screen.getByRole("alert").textContent).toContain("not closed");
+  it("counts Markdown and artifact HTML in UTF-8 bytes, accepting accents up to the exact limit", () => {
+    const invalid = (label: string) => screen.getByLabelText(label).getAttribute("aria-invalid");
+    for (const [extra, expected] of [["", "false"], ["a", "true"]]) {
+      const markdown = "é".repeat(MAX_MARKDOWN_LEN / 2) + extra;
+      render(React.createElement(MarkdownFields, { markdown, setMarkdown: () => undefined, section: false, setSection: () => undefined }));
+      expect(invalid("Markdown content")).toBe(expected);
+      const html = "é".repeat(MAX_ARTIFACT_HTML_LEN / 2) + extra;
+      render(React.createElement(ArtifactFields, { datasets: [], setDatasets: () => undefined, envs, envIds: ["env-1"], value: { html, height: 320, allowedModels: "", plugin: "" }, onChange: () => undefined }));
+      expect(invalid("HTML / JS (sandboxed)")).toBe(expected);
+      cleanup();
+    }
   });
 });
 
@@ -344,10 +337,53 @@ describe("WidgetEditorDialog & DashboardSettingsDialog", () => {
 
     // Fix domain, then exceed 512 KB HTML limit -> still blocks save.
     fireEvent.change(screen.getByLabelText("Domain (JSON)"), { target: { value: "[]" } });
-    fireEvent.change(screen.getByLabelText("HTML / JS (sandboxed)"), { target: { value: "x".repeat(MAX_ARTIFACT_HTML_BYTES + 1) } });
+    fireEvent.change(screen.getByLabelText("HTML / JS (sandboxed)"), { target: { value: "x".repeat(MAX_ARTIFACT_HTML_LEN + 1) } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getAllByRole("alert").some((el) => el.textContent?.includes("512 KB"))).toBe(true);
+  });
+
+  it("shows the error the core answers a broken template with beside Save, and keeps what was typed", async () => {
+    const onSave = vi.fn<(w: DashboardWidget) => Promise<void>>().mockRejectedValue({ code: "validation.dashboard.template_invalid", params: { reason: "unclosed {{#each}}" }, outcome: "not_sent" });
+    const initial: DashboardWidget = {
+      id: "w-text", title: "Summary", description: "", col_span: 6, environment_ids: ["env-1"],
+      spec: { kind: "text", template: "{{rows}}", datasets: [] },
+    };
+    render(React.createElement(WidgetEditorDialog, { initial, envs, onSave, onClose: () => undefined }));
+    const template = () => screen.getByLabelText("Template") as HTMLTextAreaElement;
+    fireEvent.change(template(), { target: { value: "{{#each rows}}{{name}}" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const alert = await screen.findByRole("alert");
+    expect(onSave.mock.calls[0][0].spec).toMatchObject({ kind: "text", template: "{{#each rows}}{{name}}" });
+    expect(alert.textContent).toBe("The widget template is not valid: unclosed {{#each}}");
+    // Outside the scrolled form, so it shows wherever the form is scrolled to.
+    expect(alert.closest(".overflow-y-auto")).toBeNull();
+    expect(template().value).toBe("{{#each rows}}{{name}}");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("limits the characters of a select option's value and label", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    // An emoji is one character for the core and two UTF-16 units here.
+    const longest = "😀".repeat(MAX_OPTION_TEXT);
+    const initial: Dashboard = {
+      id: "d-1", name: "Sales", description: "", tags: [], pages: [], widgets: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+      params: [{ id: "stage", label: "Stage", kind: "select", options: [{ value: longest, label: longest }], multiple: false }],
+    };
+    render(React.createElement(DashboardSettingsDialog, { initial, envs, onSave, onClose: () => undefined }));
+    for (const label of ["Value", "Label"]) {
+      // The filter's own label comes first.
+      const input = screen.getAllByLabelText(label).at(-1)!;
+      fireEvent.change(input, { target: { value: `${longest}x` } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(onSave).not.toHaveBeenCalled();
+      expect(screen.getAllByRole("alert").some((el) => el.textContent?.includes("at most 120 characters"))).toBe(true);
+      fireEvent.change(input, { target: { value: longest } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
   });
 
   it("edits pages and structured params visually in DashboardSettingsDialog and validates duplicates/JSON", async () => {

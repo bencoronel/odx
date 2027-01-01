@@ -27,6 +27,8 @@ pub mod security;
 pub(crate) mod shell;
 pub(crate) mod tools;
 pub mod transports;
+#[cfg(test)]
+mod ui_limits;
 pub(crate) mod undo;
 pub(crate) mod vault;
 pub(crate) mod views;

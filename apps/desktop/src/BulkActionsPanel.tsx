@@ -6,7 +6,8 @@ import HeaderInput from "./HeaderInput";
 import { forgetHealth } from "./HealthChip";
 import { Icon } from "./Icon";
 import Select from "./Select";
-import { MAX_TAGS, sameTag, uniqueTags } from "./TagEditor";
+import { MAX_TAGS, MAX_TAG_CHARS } from "./bindings/limits";
+import { sameTag, uniqueTags } from "./TagEditor";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { ipc, type Environment, type Plugin, type ProxiesView } from "./ipc";
 import { tagChipStyle, tagTone, useTagColors } from "./tagColors";
@@ -193,7 +194,7 @@ export default function BulkActionsPanel({ envs, pendingCount, allTags, credenti
         <div className="flex flex-wrap items-end gap-3">
           <label className={cx(field, "grow min-w-[200px]")}>
             <span>{t("environments.addTag")}</span>
-            <HeaderInput aria-label={t("environments.addTag")} maxLength={32} disabled={running} placeholder={t("environments.addTag")}
+            <HeaderInput aria-label={t("environments.addTag")} maxLength={MAX_TAG_CHARS} disabled={running} placeholder={t("environments.addTag")}
               value={tagInput} suggestions={allTags} showAll onChange={setTagInput} onBlur={() => undefined} />
           </label>
           <Button type="submit" variant="primary" disabled={running || !tagInput.trim()}>{t("environments.bulk.addTag")}</Button>

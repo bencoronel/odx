@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import ProxyPanel, { PROXY_MASK, draftFromView, proxyError, proxyInput } from "./ProxyPanel";
+import ProxyPanel, { draftFromView, proxyError, proxyInput } from "./ProxyPanel";
+import { SECRET_MASK } from "./bindings/limits";
 import { ipc } from "./ipc";
 vi.mock("./ipc", () => ({ ipc: { proxies: vi.fn(), saveProxy: vi.fn(), deleteProxy: vi.fn(), setDefaultProxy: vi.fn(), environments: vi.fn(), testProxy: vi.fn() } }));
 afterEach(cleanup);
-const office = { id: "office", name: "Office", url: "http://proxy.example.test:3128", username: PROXY_MASK, password: PROXY_MASK, environments: 0 };
+const office = { id: "office", name: "Office", url: "http://proxy.example.test:3128", username: SECRET_MASK, password: SECRET_MASK, environments: 0 };
 beforeEach(() => {
   vi.mocked(ipc.proxies).mockReset().mockResolvedValue({ proxies: [], default: null });
   vi.mocked(ipc.saveProxy).mockReset().mockResolvedValue("new");
@@ -41,11 +42,11 @@ it("edits a proxy keeping masked credentials, and sets or clears the default", a
   const { container } = render(<ProxyPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Edit Office" }));
   const form = editor("Edit Office");
-  expect(field(form, "Proxy username").value).toBe(PROXY_MASK);
+  expect(field(form, "Proxy username").value).toBe(SECRET_MASK);
   expect(field(form, "Proxy password").type).toBe("password");
   fireEvent.change(field(form, "Proxy port"), { target: { value: "8080" } });
   fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(ipc.saveProxy).toHaveBeenCalledWith("office", { name: "Office", url: "http://proxy.example.test:8080", username: PROXY_MASK, password: PROXY_MASK }));
+  await waitFor(() => expect(ipc.saveProxy).toHaveBeenCalledWith("office", { name: "Office", url: "http://proxy.example.test:8080", username: SECRET_MASK, password: SECRET_MASK }));
   vi.mocked(ipc.proxies).mockResolvedValue({ proxies: [office], default: "office" });
   fireEvent.click(await screen.findByRole("button", { name: "Make default" }));
   await waitFor(() => expect(ipc.setDefaultProxy).toHaveBeenCalledWith("office"));
@@ -62,7 +63,7 @@ it("tests the proxy being edited against a chosen environment without saving", a
   const form = editor("Edit Office");
   const test = await within(form).findByRole("button", { name: "Test" });
   fireEvent.click(test);
-  await waitFor(() => expect(ipc.testProxy).toHaveBeenCalledWith("office", { name: "", url: "http://proxy.example.test:3128", username: PROXY_MASK, password: PROXY_MASK }, "https://prod.example.test"));
+  await waitFor(() => expect(ipc.testProxy).toHaveBeenCalledWith("office", { name: "", url: "http://proxy.example.test:3128", username: SECRET_MASK, password: SECRET_MASK }, "https://prod.example.test"));
   expect((await within(form).findByRole("status")).textContent).toContain("Reached Odoo 17.0 through the proxy · 84 ms");
   // Editing clears the stale result; another environment can be the target.
   fireEvent.change(field(form, "Proxy port"), { target: { value: "8080" } });

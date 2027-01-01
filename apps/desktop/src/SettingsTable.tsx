@@ -1,6 +1,6 @@
 import { contextKeys, formatContextValue, parseContextValue } from "./contextValues";
 import PanelTitle, { useCollapsed } from "./PanelTitle";
-import HeaderInput, { headerNames, headerValues, reservedHeaderNames } from "./HeaderInput";
+import HeaderInput, { headerNames, headerValues } from "./HeaderInput";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ipc, type HeaderEntry, type ContextEntry } from "./ipc";
 import { Icon } from "./Icon";
@@ -10,11 +10,10 @@ import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { preventUnloadUntil, usePreventUnload } from "./windowState";
 import { useUnsaved } from "./unsaved";
 import { Banner, Button, IconButton, PanelHeader, cx, inlineInput, panel, panelBody, panelSummary, secretMask, titleWarn } from "./ui";
+import { RESERVED_HEADERS, SECRET_MASK, VISIBLE_HEADERS } from "./bindings/limits";
 
-/** Returning the backend placeholder preserves sensitive header values. */
-export const HEADER_MASK = "••••••••••••";
-/** Headers whose values the core shows back (headers.rs VISIBLE); any other value is a secret and stays dotted while typed. */
-const VISIBLE_HEADERS = ["accept", "accept-language", "cache-control", "content-type", "user-agent", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-request-id"];
+/** Headers whose values the core shows back; any other value is a secret and stays dotted while typed. */
+const visibleHeaders: readonly string[] = VISIBLE_HEADERS;
 
 const emptyHeader = (): HeaderEntry => ({ name: "", value: "", enabled: true });
 const defaults: HeaderEntry[] = [
@@ -159,8 +158,8 @@ export default function SettingsTable({ kind, environmentId, pendingCount = 0, o
             const suggestions = names.filter((name) => !displayed.some((row, i) => i !== index && sameName(row.name, name)));
             return <tr key={index} ref={blank ? newRow : undefined} className={blank ? "scroll-mb-20" : undefined}>
               <td>{!blank && <input type="checkbox" aria-label={t(headerMode ? "settingsTable.enableHeader" : "settingsTable.enableContext", { index: index + 1 })} checked={h.enabled} onChange={(e) => save(change(index, { enabled: e.target.checked }))} />}</td>
-              <td><HeaderInput className={inlineInput(true)} aria-label={blank ? (headerMode ? t("settingsTable.newHeaderName") : t("settingsTable.newContextKey")) : t(headerMode ? "settingsTable.headerName" : "settingsTable.contextKey", { index: index + 1 })} value={h.name} required={!blank && h.value !== ""} placeholder={blank ? t("settingsTable.key") : undefined} spellCheck={false} suggestions={suggestions} caseSensitive={!headerMode} disabledSuggestions={headerMode ? reservedHeaderNames : []} onBlur={() => save(displayed)} onChange={(name) => change(index, { name })} /></td>
-              <td><HeaderInput className={cx(inlineInput(true), headerMode && h.value === HEADER_MASK && cx("secret-mask", secretMask), headerMode && h.name.trim() && !VISIBLE_HEADERS.includes(h.name.trim().toLowerCase()) && "[-webkit-text-security:disc]")} aria-label={blank ? (headerMode ? t("settingsTable.newHeaderValue") : t("settingsTable.newContextValue")) : t(headerMode ? "settingsTable.headerValue" : "settingsTable.contextValue", { index: index + 1 })} value={h.value} placeholder={blank ? t("settingsTable.value") : undefined} data-tip={headerMode ? (h.value === HEADER_MASK ? t("settingsTable.savedSecret") : undefined) : t("settingsTable.contextValueHelp")} spellCheck={false} suggestions={headerMode ? headerValues.get(h.name.toLowerCase()) ?? [] : []} onBlur={() => save(displayed)} onChange={(value) => change(index, { value: headerMode && h.value === HEADER_MASK ? value.replaceAll("•", "") : value, enabled: true })} /></td>
+              <td><HeaderInput className={inlineInput(true)} aria-label={blank ? (headerMode ? t("settingsTable.newHeaderName") : t("settingsTable.newContextKey")) : t(headerMode ? "settingsTable.headerName" : "settingsTable.contextKey", { index: index + 1 })} value={h.name} required={!blank && h.value !== ""} placeholder={blank ? t("settingsTable.key") : undefined} spellCheck={false} suggestions={suggestions} caseSensitive={!headerMode} disabledSuggestions={headerMode ? RESERVED_HEADERS : []} onBlur={() => save(displayed)} onChange={(name) => change(index, { name })} /></td>
+              <td><HeaderInput className={cx(inlineInput(true), headerMode && h.value === SECRET_MASK && cx("secret-mask", secretMask), headerMode && h.name.trim() && !visibleHeaders.includes(h.name.trim().toLowerCase()) && "[-webkit-text-security:disc]")} aria-label={blank ? (headerMode ? t("settingsTable.newHeaderValue") : t("settingsTable.newContextValue")) : t(headerMode ? "settingsTable.headerValue" : "settingsTable.contextValue", { index: index + 1 })} value={h.value} placeholder={blank ? t("settingsTable.value") : undefined} data-tip={headerMode ? (h.value === SECRET_MASK ? t("settingsTable.savedSecret") : undefined) : t("settingsTable.contextValueHelp")} spellCheck={false} suggestions={headerMode ? headerValues.get(h.name.toLowerCase()) ?? [] : []} onBlur={() => save(displayed)} onChange={(value) => change(index, { value: headerMode && h.value === SECRET_MASK ? value.replaceAll("•", "") : value, enabled: true })} /></td>
               <td>{!blank && <IconButton size="sm" aria-label={t(headerMode ? "settingsTable.deleteHeader" : "settingsTable.deleteContext", { index: index + 1 })} onClick={() => { const next = displayed.filter((_, i) => i !== index); version.current += 1; setRows(next); save(next); }}><Icon name="trash" /></IconButton>}</td>
             </tr>;
           })}

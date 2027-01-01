@@ -1,9 +1,10 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { ipc } from "./ipc";
 import type { Tone } from "./ui";
+import { TAG_COLORS as CORE_TAG_COLORS } from "./bindings/limits";
 
 /** Theme tones a tag can use; "neutral" is the default look. Any `#rrggbb` hex string is also supported. */
-export const TAG_COLORS = ["neutral", "info", "ok", "warn", "danger", "accent"] as const;
+export const TAG_COLORS = ["neutral", ...CORE_TAG_COLORS] as const;
 export type NamedTagColor = typeof TAG_COLORS[number];
 export type TagColor = NamedTagColor | `#${string}`;
 export const EXTRA_HEX_SWATCHES = ["#14b8a6", "#f97316", "#ec4899", "#6366f1"] as const;

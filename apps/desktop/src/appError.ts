@@ -197,6 +197,7 @@ export const codeKeys: Record<string, string> = {
   "validation.dashboard.too_many_widgets": "errors.validation.dashboardTooManyWidgets",
   "validation.dashboard.too_large": "errors.validation.dashboardTooLarge",
   "validation.dashboard.widget_invalid": "errors.validation.dashboardWidgetInvalid",
+  "validation.dashboard.template_invalid": "errors.validation.dashboardTemplateInvalid",
   "validation.dashboard.param_invalid": "errors.validation.dashboardParamInvalid",
   "validation.dashboard.revision_missing": "errors.validation.dashboardRevisionMissing",
   "validation.dashboard.conflict": "errors.validation.dashboardConflict",

@@ -3,7 +3,7 @@ import { useChanged, useDiscardConfirm } from "../unsaved";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { RANGE_PRESETS } from "./DatePickers";
+import { DATE_PRESETS, MAX_OPTIONS, MAX_OPTION_TEXT, MAX_PAGES, MAX_PARAMS, MAX_PARAM_ID, MAX_PARAM_LABEL } from "../bindings/limits";
 import { ModelInput } from "./pickers";
 import { parseDomainJson } from "./WidgetForms";
 import type { AlertCondition, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardWidget, Environment, ViewScheduleDraft } from "../ipc";
@@ -16,10 +16,7 @@ import { Banner, Button, IconButton, cx, field } from "../ui";
 const INTERVALS = [5, 15, 30, 60, 360, 1440] as const;
 const PARAM_KINDS = ["month", "date", "date_range", "select", "record", "text"] as const;
 type ParamKind = (typeof PARAM_KINDS)[number];
-const MAX_PAGES = 20;
-const MAX_PARAMS = 15;
-const MAX_OPTIONS = 200;
-const ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+const ID_RE = new RegExp(`^[A-Za-z][A-Za-z0-9_-]{0,${MAX_PARAM_ID - 1}}$`);
 
 function validModel(raw: string): boolean {
   const m = raw.trim();
@@ -124,7 +121,7 @@ function validatePageDrafts(
   pages: PageDraft[],
   t: TFn,
 ): { rowErrors: string[]; listError: string } {
-  const listError = pages.length > MAX_PAGES ? t("views.tooManyPages", "A dashboard can have at most 20 pages.") : "";
+  const listError = pages.length > MAX_PAGES ? t("views.tooManyPages", { defaultValue: "A dashboard can have at most {{max}} pages.", max: MAX_PAGES }) : "";
   const counts = new Map<string, number>();
   for (const p of pages) {
     const id = p.id.trim();
@@ -139,7 +136,7 @@ function validatePageDrafts(
     if ((counts.get(id) ?? 0) > 1) {
       return t("views.pageIdDuplicate", "Page IDs must be unique.");
     }
-    if (!title || title.length > 60) {
+    if (!title || title.length > MAX_PARAM_LABEL) {
       return t("views.pageTitleRequired", "Page title is required (1–60 characters).");
     }
     return "";
@@ -152,7 +149,7 @@ function validateParamDrafts(
   params: ParamDraft[],
   t: TFn,
 ): { rowErrors: string[]; listError: string } {
-  const listError = params.length > MAX_PARAMS ? t("views.tooManyParams", "A dashboard can have at most 15 filters.") : "";
+  const listError = params.length > MAX_PARAMS ? t("views.tooManyParams", { defaultValue: "A dashboard can have at most {{max}} filters.", max: MAX_PARAMS }) : "";
   const counts = new Map<string, number>();
   for (const p of params) {
     const id = p.id.trim();
@@ -167,15 +164,19 @@ function validateParamDrafts(
     if ((counts.get(id) ?? 0) > 1) {
       return t("views.paramIdDuplicate", "Filter IDs must be unique.");
     }
-    if (!label || label.length > 60) {
+    if (!label || label.length > MAX_PARAM_LABEL) {
       return t("views.paramLabelRequired", "Filter label is required (1–60 characters).");
     }
-    if (p.kind === "date_range" && p.defaultPreset && !(RANGE_PRESETS as readonly string[]).includes(p.defaultPreset)) {
+    if (p.kind === "date_range" && p.defaultPreset && !(DATE_PRESETS as readonly string[]).includes(p.defaultPreset)) {
       return t("views.paramInvalidPreset", "Invalid default preset for date range.");
     }
     if (p.kind === "select") {
       if (p.options.length === 0 || p.options.length > MAX_OPTIONS || p.options.some((o) => !o.value.trim())) {
         return t("views.paramOptionsRequired", "Select filters need at least one option with a value.");
+      }
+      // Counted in characters, like the core, not UTF-16 units.
+      if (p.options.some((o) => [o.value, o.label].some((text) => [...text.trim()].length > MAX_OPTION_TEXT))) {
+        return t("views.paramOptionTooLong", { defaultValue: "Option values and labels can have at most {{max}} characters.", max: MAX_OPTION_TEXT });
       }
     }
     if (p.kind === "record") {
@@ -678,7 +679,7 @@ export function DashboardSettingsDialog({
                       placeholder={t("views.paramsJsonPlaceholder", '[{"id": "month", "label": "Month", "kind": "month"}, {"id": "period", "label": "Period", "kind": "date_range", "default_preset": "this_month"}]')}
                     />
                     <span role={paramsJsonError ? "alert" : undefined} className={cx("text-2xs", paramsJsonError ? "text-danger" : "text-fg-3")}>
-                      {paramsJsonError || `${t("dashboards.paramsHint", { placeholder: "{{param:id}}" })} ${t("dashboards.paramsDateRangeHint", { presets: RANGE_PRESETS.join(", ") })}`}
+                      {paramsJsonError || `${t("dashboards.paramsHint", { placeholder: "{{param:id}}" })} ${t("dashboards.paramsDateRangeHint", { presets: DATE_PRESETS.join(", ") })}`}
                     </span>
                   </div>
                 ) : (
@@ -766,7 +767,7 @@ export function DashboardSettingsDialog({
                                         onChange={(defaultPreset) => updateParam({ defaultPreset })}
                                         options={[
                                           { value: "", label: t("views.noDefaultPreset", "None (no initial filter)") },
-                                          ...RANGE_PRESETS.map((preset) => ({
+                                          ...DATE_PRESETS.map((preset) => ({
                                             value: preset,
                                             label: t(`dashboards.rangePresets.${preset}`),
                                           })),

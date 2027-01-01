@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BUILTIN_THEMES, applyTheme, cachedTheme, resolveTheme, themeFromFile, type SavedTheme } from "./themes";
+import { BUILTIN_THEMES as CORE_THEMES } from "./bindings/limits";
+import { BUILTIN_THEMES, applyTheme, cachedTheme, resolveTheme, themeFile, themeFromFile, type SavedTheme } from "./themes";
 
 const saved: SavedTheme = {
   id: "t1", name: "Sunset", base: "light", tokens: { accent: "#ff7a59", "font-sans": "\"Fira Sans\", system-ui" },
@@ -13,6 +14,10 @@ const saved: SavedTheme = {
 afterEach(() => { applyTheme(BUILTIN_THEMES[0]); localStorage.clear(); });
 
 describe("themes", () => {
+  it("has every theme the core accepts; system picks one of them", () => {
+    expect(["system", ...BUILTIN_THEMES.map((theme) => theme.id)]).toEqual([...CORE_THEMES]);
+  });
+
   it("resolves system, built-in, saved and missing themes", () => {
     expect(resolveTheme("system", [], false).id).toBe("dark");
     expect(resolveTheme("system", [], true).id).toBe("light");
@@ -45,9 +50,13 @@ describe("themes", () => {
 
   it("reads only theme files back", () => {
     expect(themeFromFile({ odx: "theme", name: "X", base: "light", tokens: { bg: "#fff" } })).toMatchObject({ id: null, name: "X", base: "light" });
+    const { id: _id, author: _author, updated_at: _updated, ...shared } = saved;
+    expect(themeFromFile(JSON.parse(themeFile(saved)))).toEqual({ id: null, widget_css: null, icons: {}, ...shared });
     expect(themeFromFile({ odx: "plugin", name: "X", base: "light" })).toBeNull();
     expect(themeFromFile({ odx: "theme", name: "X", base: "sepia" })).toBeNull();
     expect(themeFromFile(null)).toBeNull();
+    // Left for the core to refuse, not dropped in silence.
+    expect(themeFromFile({ odx: "theme", name: "X", base: "light", tokens: { radius: 8 }, background: "#fff" })).toMatchObject({ tokens: { radius: 8 }, background: "#fff" });
   });
 });
 

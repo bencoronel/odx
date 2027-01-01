@@ -21,6 +21,7 @@ import { FilterGroupEditor, createEmptyRoot, domainToTree, treeToDomain, type Fi
 import { Button, IconButton, Segment, Segmented, cx, field } from "../ui";
 import { MarkdownBlock } from "./NativeWidgets";
 import { DATE_TYPES, FieldInput, FieldList, ModelInput, NUMERIC_TYPES, useFields } from "./pickers";
+import { MAX_ARTIFACT_HEIGHT, MAX_ARTIFACT_HTML_LEN, MAX_MARKDOWN_LEN, MIN_ARTIFACT_HEIGHT } from "../bindings/limits";
 
 // The widget editor's per-kind sub-forms. The dialog keeps each form's state, so switching kinds back and forth keeps
 // what was typed; each form turns its state into a spec.
@@ -138,9 +139,6 @@ export function parseColumns(text: string): ComputedColumn[] | null {
 const COLUMN_FORMATS: ColumnFormat[] = ["text", "number", "percent", "currency", "progress"];
 const GRANULARITIES = ["day", "week", "month", "quarter", "year"] as const;
 
-export const MAX_ARTIFACT_HTML_BYTES = 512_000;
-const MAX_MARKDOWN_CHARS = 20_000;
-
 /** UTF-8 byte length of a string (matches backend byte limit checks). */
 export function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -149,38 +147,6 @@ export function utf8ByteLength(text: string): number {
 function formatByteSize(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   return `${(bytes / 1000).toFixed(1)} KB`;
-}
-
-/** Validates mustache-like template block tags (`{{...}}`, `#each`, `#if`, `else`, `/each`, `/if`). */
-export function validateTemplateSyntax(src: string): string | null {
-  const stack: ("each" | "if")[] = [];
-  let rest = src;
-  while (true) {
-    const start = rest.indexOf("{{");
-    if (start < 0) break;
-    const after = rest.slice(start + 2);
-    const end = after.indexOf("}}");
-    if (end < 0) return "unclosed {{ tag";
-    const inner = after.slice(0, end).trim();
-    if (inner.startsWith("#each ")) {
-      if (!inner.slice(6).trim()) return "empty {{#each}} target";
-      stack.push("each");
-    } else if (inner.startsWith("#if ")) {
-      if (!inner.slice(4).trim()) return "empty {{#if}} condition";
-      stack.push("if");
-    } else if (inner === "else") {
-      if (stack[stack.length - 1] !== "if") return "{{else}} must be inside {{#if}}";
-    } else if (inner === "/each") {
-      if (stack.pop() !== "each") return "{{/each}} does not match an open {{#each}}";
-    } else if (inner === "/if") {
-      if (stack.pop() !== "if") return "{{/if}} does not match an open {{#if}}";
-    } else if (!inner || inner.startsWith("#") || inner.startsWith("/")) {
-      return `unknown tag {{${inner}}}`;
-    }
-    rest = after.slice(end + 2);
-  }
-  if (stack.length > 0) return `{{#${stack[stack.length - 1]}}} is not closed`;
-  return null;
 }
 
 /** Renders a lightweight sample preview of a text widget template without executing backend queries. */
@@ -802,7 +768,6 @@ export const textSpec = (template: string, datasets: ArtifactDataset[], envIds: 
 export function TextFields({ template, setTemplate, ...datasets }: DatasetProps & { template: string; setTemplate: (template: string) => void }) {
   const { t } = useTranslation();
   const [preview, setPreview] = useState(false);
-  const syntaxError = validateTemplateSyntax(template);
   return (
     <div className="grid gap-3">
       <DatasetsEditor {...datasets} />
@@ -824,21 +789,14 @@ export function TextFields({ template, setTemplate, ...datasets }: DatasetProps 
         ) : (
           <textarea
             rows={8}
-            className={cx("mono text-xs leading-relaxed", syntaxError && "border-danger!")}
+            className="mono text-xs leading-relaxed"
             aria-label={t("dashboards.textTemplate")}
-            aria-invalid={Boolean(syntaxError)}
             spellCheck={false}
             value={template}
             onChange={(e) => setTemplate(e.target.value)}
           />
         )}
-        {syntaxError ? (
-          <span role="alert" className="text-2xs text-danger">
-            {t("views.templateSyntaxError", { defaultValue: "Template syntax error: {{error}}", error: syntaxError })}
-          </span>
-        ) : (
-          <span className="text-2xs text-fg-3">{t("dashboards.textTemplateHint", { syntax: "{{dataset}}, {{#each dataset}}{{name}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expr}}" })}</span>
-        )}
+        <span className="text-2xs text-fg-3">{t("dashboards.textTemplateHint", { syntax: "{{dataset}}, {{#each dataset}}{{name}}{{/each}}, {{#if dataset}}…{{else}}…{{/if}}, {{param:id}}, {{= expr}}" })}</span>
       </div>
     </div>
   );
@@ -854,7 +812,8 @@ export function MarkdownFields({ markdown, setMarkdown, section, setSection }: {
 }) {
   const { t } = useTranslation();
   const [preview, setPreview] = useState(false);
-  const tooLong = markdown.length > MAX_MARKDOWN_CHARS;
+  const byteLen = utf8ByteLength(markdown);
+  const tooLong = byteLen > MAX_MARKDOWN_LEN;
   return (
     <div className="grid gap-2">
       <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
@@ -866,7 +825,7 @@ export function MarkdownFields({ markdown, setMarkdown, section, setSection }: {
           <span className="text-sm font-medium text-fg-2">{t("dashboards.markdownContent")}</span>
           <div className="flex items-center gap-2">
             <span className={cx("text-2xs mono tabular-nums", tooLong ? "text-danger font-medium" : "text-fg-3")}>
-              {markdown.length.toLocaleString()} / {MAX_MARKDOWN_CHARS.toLocaleString()}
+              {byteLen.toLocaleString()} / {MAX_MARKDOWN_LEN.toLocaleString()}
             </span>
             <Segmented>
               <Segment aria-pressed={!preview} onClick={() => setPreview(false)}>{t("views.editorEdit", "Edit")}</Segment>
@@ -907,7 +866,7 @@ export const artifactSpec = (a: ArtifactState, datasets: ArtifactDataset[], envI
   kind: "artifact",
   datasets: keepEnvironments(datasets, envIds),
   html: a.html,
-  height: Math.max(120, Math.min(1200, Number(a.height) || 320)),
+  height: Math.max(MIN_ARTIFACT_HEIGHT, Math.min(MAX_ARTIFACT_HEIGHT, Number(a.height) || 320)),
   allowed_models: a.allowedModels.split(/[\s,]+/).map((m) => m.trim()).filter(Boolean),
   ...(a.plugin ? { plugin: a.plugin } : {}),
 });
@@ -928,8 +887,8 @@ function useWidgetPlugins(): Plugin[] {
 export function ArtifactFields({ value: a, onChange, ...datasets }: DatasetProps & { value: ArtifactState; onChange: (patch: Partial<ArtifactState>) => void }) {
   const { t } = useTranslation();
   const byteLen = utf8ByteLength(a.html);
-  const tooLarge = byteLen > MAX_ARTIFACT_HTML_BYTES;
-  const nearLimit = !tooLarge && byteLen >= MAX_ARTIFACT_HTML_BYTES * 0.85;
+  const tooLarge = byteLen > MAX_ARTIFACT_HTML_LEN;
+  const nearLimit = !tooLarge && byteLen >= MAX_ARTIFACT_HTML_LEN * 0.85;
   const plugins = useWidgetPlugins();
   const pluginOptions = plugins.map((plugin) => ({ value: plugin.id, label: plugin.enabled ? plugin.name : t("dashboards.pluginOff", { name: plugin.name }) }));
   if (a.plugin && !plugins.some((plugin) => plugin.id === a.plugin)) pluginOptions.push({ value: a.plugin, label: t("dashboards.pluginMissing") });
@@ -948,7 +907,7 @@ export function ArtifactFields({ value: a, onChange, ...datasets }: DatasetProps
         <div className="col-span-4">
           <label className={field}>
             <span>{t("dashboards.artifactHeight")}</span>
-            <input type="number" min={120} max={1200} value={a.height} onChange={(e) => onChange({ height: Number(e.target.value) })} />
+            <input type="number" min={MIN_ARTIFACT_HEIGHT} max={MAX_ARTIFACT_HEIGHT} value={a.height} onChange={(e) => onChange({ height: Number(e.target.value) })} />
           </label>
         </div>
         <div className="col-span-8">

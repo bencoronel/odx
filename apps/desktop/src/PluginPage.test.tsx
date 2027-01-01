@@ -75,9 +75,9 @@ it("refuses calls outside the plugin's models and logs why for plugin_logs", asy
 it("keeps to its environments, calls read methods and hears approvals of its models", async () => {
   const other = envFixture({ id: "e2", name: "Other", stage: "pro" });
   setPendingApprovals([
-    { id: "a1", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "res.partner", method: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
-    { id: "a2", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "sale.order", method: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
-    { id: "a3", client_id: null, client_label: null, environment_id: "e2", environment_name: "Other", model: "res.partner", method: "unlink", args: [[1]], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+    { id: "a1", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "res.partner", method: "write", effect: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+    { id: "a2", client_id: null, client_label: null, environment_id: "e1", environment_name: "Test", model: "sale.order", method: "write", effect: "write", args: [[1], {}], kwargs: {}, context: {}, created_at: "", expires_at: "" },
+    { id: "a3", client_id: null, client_label: null, environment_id: "e2", environment_name: "Other", model: "res.partner", method: "unlink", effect: "delete", args: [[1]], kwargs: {}, context: {}, created_at: "", expires_at: "" },
   ]);
   render(<PluginPage plugin={{ ...plugin, environments: ["e1"] }} envs={[...envs, other]} openShell={() => undefined} />);
   expect(frame.environments).toEqual([{ id: "e1", name: "Test" }]);

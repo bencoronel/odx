@@ -11,7 +11,6 @@ import { Banner, Button, Chip, IconButton, cx, field } from "../ui";
 import {
   ArtifactFields,
   DEFAULT_MARKDOWN,
-  MAX_ARTIFACT_HTML_BYTES,
   MarkdownFields,
   PlacementFields,
   QueryFields,
@@ -34,6 +33,7 @@ import {
   type QueryState,
   type WidgetKind,
 } from "./WidgetForms";
+import { MAX_ARTIFACT_HTML_LEN } from "../bindings/limits";
 
 const KIND_ICON: Record<WidgetKind, IconName> = {
   kpi: "activity",
@@ -129,7 +129,7 @@ export function WidgetEditorDialog({
       setError(t("views.invalidDatasetDomain", "Fix invalid dataset domain JSON before saving."));
       return;
     }
-    if (kind === "artifact" && utf8ByteLength(artifact.html) > MAX_ARTIFACT_HTML_BYTES) {
+    if (kind === "artifact" && utf8ByteLength(artifact.html) > MAX_ARTIFACT_HTML_LEN) {
       setError(t("views.artifactHtmlTooLarge", "Artifact HTML exceeds the 512 KB (512,000 bytes) limit."));
       return;
     }
@@ -190,8 +190,6 @@ export function WidgetEditorDialog({
             </div>
             <Dialog.Description className="sr-only">{t("dashboards.widgetEditorDescription")}</Dialog.Description>
             <div className="flex-1 min-h-0 p-4 overflow-y-auto scroll-list grid gap-3.5 content-start">
-              {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
-
               <section className={DRAWER_SECTION}>
                 <div className="grid gap-1.5">
                   <span className={DRAWER_HEADING}>{t("dashboards.widgetType")}</span>
@@ -365,6 +363,8 @@ export function WidgetEditorDialog({
                 </details>
               </section>
             </div>
+            {/* Beside Save, not in the scrolled form: a long form would leave it out of view. */}
+            {error && <div className="px-4 py-2 shrink-0"><Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner></div>}
             <div className="flex justify-end gap-2 px-5 py-3 border-t border-line shrink-0 bg-surface">
               <Button type="button" onClick={onClose}>{t("common.cancel")}</Button>
               <Button type="submit" variant="primary" disabled={saving}>{t("common.save")}</Button>

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import SettingsTable, { HEADER_MASK } from "./SettingsTable";
+import SettingsTable from "./SettingsTable";
+import { SECRET_MASK } from "./bindings/limits";
 import { headerNames } from "./HeaderInput";
 import { ipc } from "./ipc";
 vi.mock("./ipc", () => ({ ipc: { headers: vi.fn(), saveHeaders: vi.fn() } }));
@@ -256,20 +257,20 @@ describe("HeadersPanel", () => {
 });
 
 it("shows stored sensitive values as dots and sends the marker back unchanged", async () => {
-  vi.mocked(ipc.headers).mockResolvedValue({ headers: [{ name: "Authorization", value: HEADER_MASK, enabled: true }], inherited: [] });
+  vi.mocked(ipc.headers).mockResolvedValue({ headers: [{ name: "Authorization", value: SECRET_MASK, enabled: true }], inherited: [] });
   vi.mocked(ipc.saveHeaders).mockResolvedValue(undefined);
   render(<SettingsTable kind="headers" environmentId="fixture-env" />);
   const secret = await screen.findByLabelText("Header value 1") as HTMLInputElement;
-  expect(secret.value).toBe(HEADER_MASK);
+  expect(secret.value).toBe(SECRET_MASK);
   expect(secret.className).toContain("secret-mask");
   fireEvent.change(screen.getByLabelText("New header name"), { target: { value: " X-Trace " } });
   const trace = screen.getByLabelText("Header value 2");
   fireEvent.change(trace, { target: { value: "1" } });
   fireEvent.blur(trace);
   await waitFor(() => expect(ipc.saveHeaders).toHaveBeenLastCalledWith([
-    { name: "Authorization", value: HEADER_MASK, enabled: true },
+    { name: "Authorization", value: SECRET_MASK, enabled: true },
     { name: "X-Trace", value: "1", enabled: true },
   ], "fixture-env"));
-  fireEvent.change(secret, { target: { value: `${HEADER_MASK}n` } });
+  fireEvent.change(secret, { target: { value: `${SECRET_MASK}n` } });
   expect(secret.value).toBe("n");
 });

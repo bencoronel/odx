@@ -7,9 +7,9 @@ import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type AppError, type ErrorState } from "./appError";
 import { usePreventUnload } from "./windowState";
 import { Banner, Button, Chip, IconButton, PanelHeader, cx, empty, emptyIcon, field, panel, panelBody, secretMask, settingRow, tile } from "./ui";
+import { SECRET_MASK } from "./bindings/limits";
 
 /** Returning the backend placeholder preserves saved credentials. */
-export const PROXY_MASK = "••••••••••••";
 
 export type ProxyKind = "http" | "https" | "socks5h";
 export type ProxyDraft = { kind: ProxyKind; host: string; port: string; username: string; password: string };
@@ -38,7 +38,7 @@ export function proxyError(draft: ProxyDraft): ErrorState | null {
   if (!draft.host.trim() || /[\s/?#@]/.test(draft.host.trim())) return { code: "validation.proxy.host_invalid" };
   if (!/^\d+$/.test(draft.port.trim()) || port < 1 || port > 65535) return { code: "validation.proxy.port_invalid" };
   if (draft.password && !draft.username) return { code: "validation.proxy.password_missing_username" };
-  if (draft.username !== PROXY_MASK && draft.username.includes(":")) return { code: "validation.proxy.username_invalid" };
+  if (draft.username !== SECRET_MASK && draft.username.includes(":")) return { code: "validation.proxy.username_invalid" };
   return null;
 }
 
@@ -51,8 +51,8 @@ function ProxyFields({ idPrefix, value, change, error }: { idPrefix: string; val
   const wrong = code.includes("host") ? "host" : code.includes("port") ? "port" : code.includes("username") ? "username" : "";
   const invalid = (name: string) => wrong === name ? { "aria-invalid": true, "aria-describedby": `${idPrefix}-error` } : {};
   const credential = (key: "username" | "password") => (text: string) =>
-    change({ ...value, [key]: value[key] === PROXY_MASK ? text.replaceAll("•", "") : text });
-  const masked = (text: string) => text === PROXY_MASK ? secretMask : "";
+    change({ ...value, [key]: value[key] === SECRET_MASK ? text.replaceAll("•", "") : text });
+  const masked = (text: string) => text === SECRET_MASK ? secretMask : "";
   const tip = t("proxy.savedSecret");
   return <div className="grid grid-cols-2 gap-x-3.5 gap-y-3 max-sm:grid-cols-1">
     <label className={field} htmlFor={`${idPrefix}-host`}><span>{t("proxy.host")}</span>
@@ -60,9 +60,9 @@ function ProxyFields({ idPrefix, value, change, error }: { idPrefix: string; val
     <label className={field} htmlFor={`${idPrefix}-port`}><span>{t("proxy.port")}</span>
       <input id={`${idPrefix}-port`} aria-label={t("proxy.portLabel")} className="mono w-24" required inputMode="numeric" {...invalid("port")} value={value.port} onChange={(e) => change({ ...value, port: e.target.value })} /></label>
     <label className={field} htmlFor={`${idPrefix}-username`}><span>{t("proxy.usernameOptional")}</span>
-      <input id={`${idPrefix}-username`} aria-label={t("proxy.usernameLabel")} className={masked(value.username)} {...invalid("username")} autoComplete="off" spellCheck={false} value={value.username} data-tip={value.username === PROXY_MASK ? tip : undefined} onChange={(e) => credential("username")(e.target.value)} /></label>
+      <input id={`${idPrefix}-username`} aria-label={t("proxy.usernameLabel")} className={masked(value.username)} {...invalid("username")} autoComplete="off" spellCheck={false} value={value.username} data-tip={value.username === SECRET_MASK ? tip : undefined} onChange={(e) => credential("username")(e.target.value)} /></label>
     <label className={field} htmlFor={`${idPrefix}-password`}><span>{t("proxy.passwordOptional")}</span>
-      <input id={`${idPrefix}-password`} aria-label={t("proxy.passwordLabel")} type="password" autoComplete="new-password" value={value.password} data-tip={value.password === PROXY_MASK ? tip : undefined} onChange={(e) => credential("password")(e.target.value)} /></label>
+      <input id={`${idPrefix}-password`} aria-label={t("proxy.passwordLabel")} type="password" autoComplete="new-password" value={value.password} data-tip={value.password === SECRET_MASK ? tip : undefined} onChange={(e) => credential("password")(e.target.value)} /></label>
   </div>;
 }
 

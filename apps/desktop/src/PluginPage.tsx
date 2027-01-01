@@ -10,7 +10,9 @@ import { CallDetails, RecordIds, ValuesTable, formatCompactValue, recordIds, wri
 import { reportedFact, setPluginBadge, setPluginStatus, usePendingApprovals } from "./pluginHost";
 import { usePageVisible } from "./pageVisibility";
 import { applyPluginHealthCheck } from "./HealthChip";
+import { hostOf } from "./hosts";
 import { tones, type Tone } from "./ui";
+import { MAX_EVENT_DATA } from "./bindings/limits";
 
 const NO_DATASETS: Record<string, unknown> = {};
 // The page cannot prove a user click, so what leaves the app is rate-limited and links are confirmed.
@@ -19,7 +21,6 @@ const NOTIFY_INTERVAL_MS = 10_000;
 const DECLINE_PAUSE_MS = 10_000;
 const EMIT_INTERVAL_MS = 1500;
 /** The core checks it too; here the page is told why. */
-const MAX_EVENT_BYTES = 16 * 1024;
 const MAX_BATCH = 100;
 const MAX_FILE_CHARS = 10_000_000;
 
@@ -33,8 +34,6 @@ type WriteRequest = { writes: PlannedWrite[]; batch: boolean; resolve: (value: u
 
 /** An emitted event whose destination waits for the user. */
 type EventRequest = { id: string; name: string; data: unknown; route: EventRoute };
-
-const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
 /** An enabled plugin as a full page: its code runs in the artifact sandbox (no network, own origin), and every bridge call
  * is checked here against its permissions and again by the core. */
@@ -143,7 +142,7 @@ export default function PluginPage({ plugin, envs: allEnvs, context, embedded = 
     const { name, data } = (payload ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !plugin.events?.some((declared) => declared.name === name)) throw new Error("name must be one of the plugin's events");
     const bytes = new TextEncoder().encode(JSON.stringify(data ?? null)).length;
-    if (bytes > MAX_EVENT_BYTES) throw new Error(`an event's data is up to ${MAX_EVENT_BYTES} bytes of JSON, not ${bytes}`);
+    if (bytes > MAX_EVENT_DATA) throw new Error(`an event's data is up to ${MAX_EVENT_DATA} bytes of JSON, not ${bytes}`);
     if (pendingEvent.current || pendingWrite.current) throw new Error("another question is waiting for the user");
     if (Date.now() - lastEventDecline.current < DECLINE_PAUSE_MS) throw new Error("the user just declined an event; emit again later");
     if (Date.now() - lastEmit.current < EMIT_INTERVAL_MS) throw new Error("emitting too often");

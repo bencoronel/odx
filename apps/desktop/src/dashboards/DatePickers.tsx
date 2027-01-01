@@ -3,6 +3,7 @@ import { useDismiss } from "../ContextMenu";
 import { useTranslation } from "react-i18next";
 import { Icon } from "../Icon";
 import { Button, IconButton, cx } from "../ui";
+import { DATE_PRESETS } from "../bindings/limits";
 
 const trigger = "h-7 min-w-36 inline-flex items-center gap-1.5 px-[9px] border border-line-strong rounded-md bg-surface-2 text-fg text-base cursor-pointer transition-[border-color,box-shadow] duration-120 hover:border-accent focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_var(--accent-soft)] focus-visible:outline-none";
 const cell = "h-7 rounded-md border-0 text-xs cursor-pointer";
@@ -193,7 +194,6 @@ export function DatePicker({ label, value, onChange, placeholder, align }: {
   );
 }
 
-export const RANGE_PRESETS = ["today", "this_week", "this_month", "this_quarter", "ytd", "last_7_days", "last_30_days", "previous_month", "previous_quarter", "previous_year"] as const;
 /** Explicit "all dates" value so clearing a range with a defaultPreset does not snap back to the default on UI or backend. */
 export const ALL_DATE_RANGE = "__all__";
 export type DateRange = string | { from: string; to: string };
@@ -226,12 +226,12 @@ export function DateRangePicker({ label, value, defaultPreset, onChange }: {
     const parsed = parseYmd(d);
     return parsed ? parsed.toLocaleDateString(i18n.language, { day: "numeric", month: "short", year: "numeric" }) : d;
   };
-  const presetLabel = (p: string) => ((RANGE_PRESETS as readonly string[]).includes(p) ? t(`dashboards.rangePresets.${p as (typeof RANGE_PRESETS)[number]}`) : p);
+  const presetLabel = (p: string) => ((DATE_PRESETS as readonly string[]).includes(p) ? t(`dashboards.rangePresets.${p as (typeof DATE_PRESETS)[number]}`) : p);
   const text = custom ? `${day(custom.from)} – ${day(custom.to)}` : preset ? presetLabel(preset) : t("dashboards.all");
   return (
     <Popover label={label} text={text} open={open} setOpen={setOpen} wide>
       <div className="grid grid-cols-2 gap-0.5">
-        {RANGE_PRESETS.map((p) => (
+        {DATE_PRESETS.map((p) => (
           <button key={p} type="button" aria-pressed={preset === p && !custom}
             className={cx(cell, "px-2 text-left", preset === p && !custom ? "bg-accent text-accent-fg" : "bg-transparent text-fg hover:bg-surface-2")}
             onClick={() => { onChange(p); setOpen(false); }}>
