@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { usePageVisible } from "./pageVisibility";
 import { formatDateTime, formatRelativeTime } from "./i18n/format";
 
@@ -14,6 +14,29 @@ export function useNow(wanted: boolean, intervalMs = 1000): number {
     return () => window.clearInterval(timer);
   }, [active, intervalMs]);
   return now;
+}
+
+// One time for every user of the clock, so two parts of a page never disagree on whether something expired.
+let clock = Date.now();
+const ticking = new Set<() => void>();
+let ticker = 0;
+function onTick(listener: () => void) {
+  if (!ticking.size) {
+    clock = Date.now();
+    ticker = window.setInterval(() => { clock = Date.now(); for (const run of [...ticking]) run(); }, 1000);
+  }
+  ticking.add(listener);
+  return () => { ticking.delete(listener); if (!ticking.size) window.clearInterval(ticker); };
+}
+const never = () => () => undefined;
+
+/** A value read from the clock every second while its page is on screen. Renders only when the value changes, and all
+ * users share one timer, so a long list can have one per row. */
+export function useClock<T extends string | number | undefined>(read: (now: number) => T): T {
+  // Stopped, it may be far behind: a first render sets it, and then the first subscriber.
+  const visible = usePageVisible();
+  if (!ticking.size && Date.now() - clock >= 1000) clock = Date.now();
+  return useSyncExternalStore(visible ? onTick : never, () => read(clock));
 }
 
 /** Clock for a deadline shown in minutes: every 30 s, every second for the last two minutes, stopped once it passes. */

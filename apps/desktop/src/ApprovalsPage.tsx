@@ -5,7 +5,7 @@ import { StageBadge } from "./StageBadge";
 import { ListResizer, useListWidth } from "./ListResizer";
 import { Icon } from "./Icon";
 import SearchField from "./SearchField";
-import { relativeTime, useNow } from "./time";
+import { relativeTime, useClock } from "./time";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "./i18n/format";
 import { CallDetails, RecordIds, RecordNames, ValuesTable, correctable, formatCompactValue, recordIds, requestTone, useCurrentRecords, withCorrections, writtenValues } from "./ApprovalDetails";
@@ -38,7 +38,7 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
 }) {
   const { t } = useTranslation();
   const tr = t as unknown as (key: string, defaultValue: string, options?: Record<string, unknown>) => string;
-  const now = useNow(pending.length > 0);
+  const now = useLastExpiry(pending);
   const [selectedId, setSelectedId] = useState<string | null>(focusId ?? null);
   const [nudge, setNudge] = useState(0);
   const [reason, setReason] = useState("");
@@ -185,12 +185,6 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
   }, [selected?.id]);
 
   const remainingOf = (item: Pending) => Date.parse(item.expires_at) - now;
-  const countdownOf = (item: Pending, className?: string) => {
-    const remaining = remainingOf(item);
-    return <span className={cx(countdown(urgency(remaining)), className)} data-tip={t("approvals.validUntil", { time: formatDateTime(new Date(item.expires_at), { hour: "2-digit", minute: "2-digit" }) })}>
-      <Icon name="clock" /><time dateTime={item.expires_at}>{remaining <= 0 ? t("approvals.expired") : remaining < 60_000 ? t("approvals.expiresInSeconds", { count: Math.ceil(remaining / 1000) }) : t("approvals.expiresInMinutes", { count: Math.floor(remaining / 60_000) })}</time>
-    </span>;
-  };
 
   const toolbar = <div className={listToolbar}>
     <SearchField className="min-w-0" inputRef={search} value={filter} onChange={setFilter} label={t("approvals.filterLabel")} placeholder={t("approvals.filterPlaceholder")} shortcut
@@ -239,10 +233,6 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             <span className="flex items-center gap-2.5 min-h-0 overflow-hidden px-2 py-[7px]"><code className={cx(method(requestTone(p.item)), methodColumn)}><span>{p.item.method}</span></code><span className={envListText}><strong className="mono">{p.item.model}</strong><small>{p.item.environment_name}</small></span></span>
           </li>;
           if (!fresh.current.has(p.id)) fresh.current.set(p.id, mounted.current);
-          const remaining = remainingOf(p);
-          const total = Date.parse(p.expires_at) - Date.parse(p.created_at);
-          const left = Math.min(1, Math.max(0, remaining / total));
-          const tone = urgency(remaining) ?? "neutral";
           return <li key={p.id} role="option" aria-selected={marking ? picked.has(p.id) : p.id === item.id} tabIndex={p.id === item.id ? 0 : -1}
             aria-label={t("approvals.requestLabel", { method: p.method, model: p.model, environment: p.environment_name })}
             className={`relative pl-3${fresh.current.get(p.id) ? " animate-[arrive_.35s_ease-out]" : ""}${marking && p.id === item.id ? " cursor shadow-[inset_0_0_0_1px_var(--accent)]" : ""}`}
@@ -256,11 +246,10 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
             <code className={cx(method(requestTone(p)), methodColumn)}><span>{p.method}</span></code>
             <span className={cx(envListText, "grow")}>
               <strong className="mono">{p.model}</strong>
-              <span className="flex items-center gap-1.5 min-w-0"><StageBadge stage={envs.find((e) => e.id === p.environment_id)?.stage} compact /><small className="min-w-0">{p.environment_name} · {p.client_label ?? t("approvals.local")} · {relativeTime(p.created_at, now)}</small>
-                {deciding.has(p.id) ? <Icon name="refresh" className="animate-spin ml-auto size-3 text-fg-3" /> : countdownOf(p, "ml-auto h-4 px-1 text-2xs")}</span>
+              <span className="flex items-center gap-1.5 min-w-0"><StageBadge stage={envs.find((e) => e.id === p.environment_id)?.stage} compact /><small className="min-w-0">{p.environment_name} · {p.client_label ?? t("approvals.local")} · <Ago iso={p.created_at} /></small>
+                {deciding.has(p.id) ? <Icon name="refresh" className="animate-spin ml-auto size-3 text-fg-3" /> : <Countdown item={p} className="ml-auto h-4 px-1 text-2xs" />}</span>
             </span>
-            {/* Remaining validity; color warns as expiry approaches. */}
-            <span className={`absolute left-3 right-2 bottom-0.5 h-0.5 rounded-[1px] bg-tone opacity-70 origin-left [transition:transform_1s_linear,background-color_.3s] tone-${tone}`} style={{ transform: `scaleX(${Number.isFinite(left) ? left : 1})` }} aria-hidden="true" />
+            <ValidityBar item={p} />
           </li>;
         })}
       </ul>}
@@ -317,8 +306,8 @@ function ApprovalsPage({ pending, envs, deciding, decide, decideMany, openInShel
               ? <button type="button" className="flex items-center gap-1.5 cursor-pointer hover:text-accent-text hover:underline" onClick={() => openEnvironment(env.id)} data-tip={t("approvals.openEnvironment")}><EnvIcon env={env} /><StageBadge stage={env.stage} compact /><span>{item.environment_name}</span></button>
               : <><Icon name="server" />{item.environment_name}</>}</dd></div>
             <div><dt>{t("approvals.requestedBy")}</dt><dd className="flex items-center gap-2" data-tip={item.client_label ? t("approvals.clientRequest") : t("approvals.localRequest")}><Icon name="clients" />{item.client_label ?? t("approvals.local")}</dd></div>
-            <div><dt>{t("approvals.requestedAt")}</dt><dd><time dateTime={item.created_at} data-tip={formatDateTime(new Date(item.created_at), { hour: "2-digit", minute: "2-digit", second: "2-digit" })}>{relativeTime(item.created_at, now)}</time></dd></div>
-            <div><dt>{t("approvals.expires")}</dt><dd>{countdownOf(item)}</dd></div>
+            <div><dt>{t("approvals.requestedAt")}</dt><dd><time dateTime={item.created_at} data-tip={formatDateTime(new Date(item.created_at), { hour: "2-digit", minute: "2-digit", second: "2-digit" })}><Ago iso={item.created_at} /></time></dd></div>
+            <div><dt>{t("approvals.expires")}</dt><dd><Countdown item={item} /></dd></div>
             {ids && <div><dt>{t("approvals.records", { count: ids.length })}</dt><dd className="flex flex-wrap items-center gap-1.5">
               <strong className={cx(count(ids.length > 1 && requestTone(item) === "warn" ? "warn" : undefined))}>{ids.length}</strong>
               {item.method !== "unlink" && <RecordNames ids={ids} records={current} />}
@@ -360,6 +349,38 @@ const KEY_GROUPS: [KeyText, [string[], KeyText][]][] = [
 
 /** Countdown tone by time left, whatever the operation: warn under 2 minutes, danger under 30 seconds. */
 const urgency = (remaining: number): Tone | undefined => remaining <= 30_000 ? "danger" : remaining < 120_000 ? "warn" : undefined;
+
+/** The latest expiry already passed (0 if none), to compare with `expires_at`: the page renders when a request expires, not every second. */
+const useLastExpiry = (items: Pending[]) => useClock((now) => items.reduce((last, item) => {
+  const at = Date.parse(item.expires_at);
+  return at <= now && at > last ? at : last;
+}, 0));
+
+function Ago({ iso }: { iso: string }) {
+  return <>{useClock((now) => relativeTime(iso, now))}</>;
+}
+
+function Countdown({ item, className }: { item: Pending; className?: string }) {
+  const { t } = useTranslation();
+  const at = Date.parse(item.expires_at);
+  const tone = useClock((now) => urgency(at - now));
+  const text = useClock((now) => {
+    const remaining = at - now;
+    return remaining <= 0 ? t("approvals.expired") : remaining < 60_000 ? t("approvals.expiresInSeconds", { count: Math.ceil(remaining / 1000) }) : t("approvals.expiresInMinutes", { count: Math.floor(remaining / 60_000) });
+  });
+  return <span className={cx(countdown(tone), className)} data-tip={t("approvals.validUntil", { time: formatDateTime(new Date(at), { hour: "2-digit", minute: "2-digit" }) })}>
+    <Icon name="clock" /><time dateTime={item.expires_at}>{text}</time>
+  </span>;
+}
+
+/** Remaining validity, in steps of 1%; color warns as expiry approaches. */
+function ValidityBar({ item }: { item: Pending }) {
+  const at = Date.parse(item.expires_at);
+  const total = at - Date.parse(item.created_at);
+  const tone = useClock((now) => urgency(at - now)) ?? "neutral";
+  const left = useClock((now) => Math.round(Math.min(1, Math.max(0, (at - now) / total)) * 100) / 100);
+  return <span className={`absolute left-3 right-2 bottom-0.5 h-0.5 rounded-[1px] bg-tone opacity-70 origin-left [transition:transform_1s_linear,background-color_.3s] tone-${tone}`} style={{ transform: `scaleX(${Number.isFinite(left) ? left : 1})` }} aria-hidden="true" />;
+}
 
 /** Rows still collapsing after their decision, back at the place they left. */
 function withLeaving(visible: Pending[], leaving: { item: Pending; index: number }[]): (Pending | { leaving: true; item: Pending })[] {

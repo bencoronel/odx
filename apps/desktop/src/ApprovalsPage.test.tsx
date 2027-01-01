@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import ApprovalsPage from "./ApprovalsPage";
@@ -56,6 +56,20 @@ it("explains why an expired request cannot be approved", () => {
   fireEvent.keyDown(document.body, { key: "a" });
   expect(decide).not.toHaveBeenCalled();
   expect(banner().className).toContain("nudge");
+});
+
+it("counts down and locks the decision the moment the request on screen expires", () => {
+  vi.useFakeTimers();
+  try {
+    page([request("soon", "write", [], {}, 90_000)]);
+    const locked = () => (screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled;
+    act(() => { vi.advanceTimersByTime(50_000); });
+    expect(screen.getAllByText(/40/).length).toBeGreaterThan(0);
+    expect(locked()).toBe(false);
+    act(() => { vi.advanceTimersByTime(41_000); });
+    expect(screen.getByText(/has expired and can no longer be approved/)).toBeTruthy();
+    expect(locked()).toBe(true);
+  } finally { vi.useRealTimers(); }
 });
 
 it("lists written fields, opens the target records in the Terminal and keeps the raw call", () => {
