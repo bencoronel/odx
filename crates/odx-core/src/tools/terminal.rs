@@ -170,7 +170,13 @@ impl Core {
         client: &ClientIdentity,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
+        if arguments.get("terminal").is_some() {
+            return self.tool_terminal_read(client, arguments).await;
+        }
         let mut args = Args::for_tool("terminals", arguments)?;
+        if args.has("last") {
+            return Err(ToolError::invalid("last needs terminal"));
+        }
         let (format, trunc) = common(&mut args)?;
         let (tabs, active) = self.client_tabs(client).await?;
         let data = tabs
@@ -267,14 +273,14 @@ impl Core {
             Err(_) => {
                 return Err(ToolError::new(
                     ErrorCode::Timeout,
-                    "the Terminal did not finish in time; the command may still be running, see terminal_read",
+                    "the Terminal did not finish in time; the command may still be running, see terminals with this terminal",
                     Outcome::Uncertain,
                 ));
             }
             Ok(Err(_)) => {
                 return Err(ToolError::new(
                     ErrorCode::Unavailable,
-                    "the Odx window closed before answering; the command may have run. Check terminal_read or the records before running it again",
+                    "the Odx window closed before answering; the command may have run. Check terminals with this terminal or the records before running it again",
                     Outcome::Uncertain,
                 ));
             }

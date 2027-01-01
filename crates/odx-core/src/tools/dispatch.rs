@@ -9,7 +9,10 @@ use crate::{
     odoo::vocabulary::is_read_method,
     output::{Outcome, ToolError, ToolOutput},
     policy,
-    tools::args::{Args, common},
+    tools::{
+        args::{Args, common},
+        guide,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -116,8 +119,9 @@ impl Core {
                 }
             }
         }
-        match name {
+        let result = match name {
             "envs" => self.tool_envs(&client, arguments).await,
+            "guide" => guide::tool_guide(arguments),
             "whoami" | "search_read" | "read" | "search" | "search_count" | "fields" | "models"
             | "name_search" => self.tool_read(&client, name, arguments).await,
             "create" | "write" | "unlink" | "call" => {
@@ -164,7 +168,8 @@ impl Core {
             "plugin_restore" => self.tool_plugin_restore(&client, arguments).await,
             "plugin_delete" => self.tool_plugin_delete(&client, arguments).await,
             _ => Err(ToolError::invalid(format!("unknown tool: {name}"))),
-        }
+        };
+        result.map_err(|error| guide::hint(name, error))
     }
 
     pub(crate) async fn target(

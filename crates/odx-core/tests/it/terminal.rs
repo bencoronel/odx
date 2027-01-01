@@ -52,7 +52,7 @@ async fn agents_see_terminals_of_their_environments_and_run_commands_through_the
         json!([{ "terminal": "t1", "name": "Prod", "env": "Prod", "active": true, "commands": 2, "last_command": "count res.users" }])
     );
     let read = core
-        .run_tool(&agent, "terminal_read", json!({"terminal": "t1"}))
+        .run_tool(&agent, "terminals", json!({"terminal": "t1"}))
         .await
         .unwrap();
     // Newest first, so a reply cut to the size limit keeps the latest command.

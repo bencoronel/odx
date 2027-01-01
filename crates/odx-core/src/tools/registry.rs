@@ -129,7 +129,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "dashboard_save",
         title: "Save dashboard",
-        description: "Create or update an Odx dashboard composed of KPI, Table, Chart, Pivot, Text, Markdown, and sandboxed Artifact widgets, with optional pages (tabs) and global params (filters); each widget reads its own environments, so one dashboard can compare several. Updating an existing dashboard (id) needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Create or update an Odx dashboard composed of KPI, Table, Chart, Pivot, Text, Markdown, and sandboxed Artifact widgets, with optional pages (tabs) and global params (filters); each widget reads its own environments, so one dashboard can compare several. Call guide(\"dashboard\") before writing widgets: it has the format of each kind. Updating an existing dashboard (id) needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -137,7 +137,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "dashboards",
         title: "Dashboards",
-        description: "List Odx dashboards (id, name, tags, widget summaries, and monitor alerts for granted environments). Makes no Odoo calls.",
+        description: "List Odx dashboards (id, name, tags, widget summaries, and monitor alerts for granted environments). Makes no Odoo calls. With dashboard, the full definition of that one (metadata, tags, widgets, specs); widgets reading environments not granted to this client show no spec (hidden), and dashboard_save keeps them when left out.",
         read_only: true,
         destructive: false,
         access: Access::Read,
@@ -173,6 +173,14 @@ pub(crate) const TOOLS: &[Tool] = &[
         read_only: true,
         destructive: false,
         access: Access::Read,
+    },
+    Tool {
+        name: "guide",
+        title: "Authoring guide",
+        description: "How to write an Odx plugin, dashboard or theme: the formats, window.odx bridge, CSS and examples that plugin_save, dashboard_save, dashboard_patch_widget and theme_save leave out. Read the topic once before the first of those calls. Makes no Odoo calls.",
+        read_only: true,
+        destructive: false,
+        access: Access::Any,
     },
     Tool {
         name: "history",
@@ -257,7 +265,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "plugin_save",
         title: "Save plugin",
-        description: "Create or update an Odx plugin. A plugin with a page, tools, actions or bridge-driven contributions is a full page in the Odx sidebar written as one self-contained HTML document (inline style and script) that runs in the artifact sandbox, without network. A declarative-only plugin (no placements, tools, actions or bridge-driven health checks or environment sources) needs no page or html: it only declares credential_flows, rule_packs, declarative health_checks, declarative environment_sources or static MCP resources/prompts that Odx runs itself, and its placements stay empty. Its bridge window.odx can query and read fields (odoo:read, its models only), write one call or a batch of up to 100 (odoo:write; the user confirms each write or batch, write modes and rules apply) and keep a JSON value (storage), emit the events it declares (odx.emit), plus copy, saveFile, notify, badge, openRecord, openUrl and openTerminal. It can also add a panel to approvals, an item to the status bar (running hidden), buttons under tables of its models, Terminal table views (table_views with the table_view placement: a toggle that replaces the default table with its html, receiving the already-redacted rows, columns and ids in odx.context), Ctrl+K commands, and tools that are Terminal commands and plugin_run tools for agents. With mcp_context it can declare static MCP resources and prompt templates (resources/prompts) that agents list and read without running plugin code. Read plugin_logs to see its errors and console output; plugin_restore puts back an earlier version. environments limits the environments it may use. Saved turned off: the user reviews its permissions and turns it on; any later change to what it runs or may reach turns it off again, and is refused while the user has one of its rule packs on. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
+        description: "Create or update an Odx plugin: an HTML page in the sidebar, panels, status bar items, buttons and views for tables, Ctrl+K and Terminal commands, tools for agents, sign-in flows, rule packs, health checks, environment sources, links, events, or static MCP resources and prompts. Call guide(\"plugin\") before writing one: it has the page contract, the window.odx bridge and the format of each part. Saved turned off: the user reviews its permissions and turns it on; any later change to what it runs or may reach turns it off again, and is refused while the user has one of its rule packs on. Read plugin_logs to see its errors; plugin_restore puts back an earlier version. A plugin with odoo:write needs the odoo:write-request capability. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -313,7 +321,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "search_read",
         title: "Search and read",
-        description: "Read records and fields in one call. Defaults to id and display_name. Paginates with limit/offset. Use search for IDs only and search_count for counts.",
+        description: "Read records and fields in one call. Defaults to id and display_name. Paginates with limit/offset. For IDs only ask fields=[\"id\"]; for counts use search_count.",
         read_only: true,
         destructive: false,
         access: Access::Read,
@@ -353,7 +361,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "terminals",
         title: "Terminal sessions",
-        description: "Odx Terminal tabs on environments granted to this client: id, name, environment, whether it is the tab in front, how many commands it ran and the last one. Read from what the app saved, a second or so behind. Makes no Odoo calls.",
+        description: "Odx Terminal tabs on environments granted to this client: id, name, environment, whether it is the tab in front, how many commands it ran and the last one. Read from what the app saved, a second or so behind. Makes no Odoo calls. With terminal, that tab's recent commands and their output, newest first: text lines, errors and tables (columns and rows); commands an agent ran carry its name.",
         read_only: true,
         destructive: false,
         access: Access::Read,
@@ -377,7 +385,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "theme_save",
         title: "Save theme",
-        description: "Create or update an Odx theme: a dark or light base, CSS token values (colors, fonts, radii; names in themes) and an optional background layer (gradients or data:image pictures, animated SVG included) with opacity, blur and a built-in animation, plus optional widget_css that styles every dashboard widget card, zone_css for the sidebar, title bar and status bar, and icons the theme redraws. Declarative: no code runs. apply=true switches the window to it. Makes no Odoo calls.",
+        description: "Create or update an Odx theme: a dark or light base, CSS token values (colors, fonts, radii; names in themes) and an optional background layer (gradients or data:image pictures, animated SVG included) with opacity, blur and a built-in animation, plus optional widget_css that styles every dashboard widget card, zone_css for the sidebar, title bar and status bar, and icons the theme redraws. Call guide(\"theme\") before writing one: it has the tokens, CSS hooks and icon names. Declarative: no code runs. apply=true switches the window to it. Makes no Odoo calls.",
         read_only: false,
         destructive: false,
         access: Access::Read,
@@ -464,6 +472,15 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
 ];
 
+/// Tools another one covers (search_read, terminals and dashboards): still answered for the prompts and
+/// permission lists that name them, no longer published.
+const RETIRED: &[&str] = &["dashboard_get", "search", "terminal_read"];
+
+/// The tools clients are told about.
+pub(crate) fn published() -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().filter(|tool| !RETIRED.contains(&tool.name))
+}
+
 pub(crate) fn tool(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
 }
@@ -484,8 +501,7 @@ pub struct ToolDefinition {
 
 /// Published definitions with schemas from the contract.
 pub fn tool_definitions() -> Vec<ToolDefinition> {
-    TOOLS
-        .iter()
+    published()
         .map(|tool| ToolDefinition {
             name: tool.name,
             title: tool.title,
@@ -532,7 +548,10 @@ mod tests {
     #[test]
     fn published_catalog_is_sorted_complete_and_self_contained() {
         let defs = tool_definitions();
-        assert_eq!(defs.len(), SCHEMA["$defs"].as_object().unwrap().len());
+        assert_eq!(
+            defs.len() + RETIRED.len(),
+            SCHEMA["$defs"].as_object().unwrap().len()
+        );
         assert!(defs.iter().find(|d| d.name == "write").unwrap().destructive);
         let names: Vec<_> = defs.iter().map(|d| d.name).collect();
         let mut sorted = names.clone();

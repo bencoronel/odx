@@ -81,17 +81,13 @@ fn schema_limits(node: &Value, path: &str, found: &mut Vec<(String, u64)>) {
 
 #[test]
 fn the_schema_states_the_limits_the_core_applies() {
-    // Stated in prose, inside the description of `widgets`.
+    // Stated in prose, in the dashboard guide.
     let artifact_height = format!(
         "artifact {{html, height ({}..{},",
         dashboards::MIN_ARTIFACT_HEIGHT,
         dashboards::MAX_ARTIFACT_HEIGHT
     );
-    assert!(
-        tools::registry::SCHEMA
-            .to_string()
-            .contains(&artifact_height)
-    );
+    assert!(include_str!("tools/guides/dashboard.md").contains(&artifact_height));
     let named: &[(&str, u64)] = &[
         (
             "dashboard_run.offset maximum",
@@ -328,6 +324,7 @@ fn the_schema_states_the_limits_the_core_applies() {
         "search_read.limit maximum",
         "show_table.title maxLength",
         "terminal_read.last maximum",
+        "terminals.last maximum",
         "terminal_run.timeout maximum",
         "unlink.ids[] maximum",
         "unlink.ids maxItems",

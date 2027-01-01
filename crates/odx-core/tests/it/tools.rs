@@ -1017,8 +1017,8 @@ async fn every_published_tool_is_routed_and_enforces_its_access() {
             "{}",
             def.name
         );
-        // envs (Access::Any) and call (read or write) never require one specific grant.
-        let any = ["envs", "call"].contains(&def.name);
+        // envs and guide (Access::Any) and call (read or write) never require one specific grant.
+        let any = ["envs", "guide", "call"].contains(&def.name);
         let by_reader = f.core.run_tool(&reader, def.name, json!({})).await;
         let by_writer = f.core.run_tool(&writer, def.name, json!({})).await;
         assert_eq!(
@@ -1917,10 +1917,14 @@ async fn agents_change_only_what_their_environments_cover() {
         .collect();
     assert_eq!(names, ["Mixed"]);
     assert!(
-        run("dashboard_get", json!({"dashboard": "Only B"}))
+        run("dashboards", json!({"dashboard": "Only B"}))
             .await
             .is_err()
     );
+    let both = run("dashboards", json!({"dashboard": "Mixed", "tag": "x"}))
+        .await
+        .unwrap_err();
+    assert!(both.message.contains("cannot be used with dashboard"));
     let got = run(
         "dashboard_get",
         json!({"dashboard": "Mixed", "format": "json"}),
@@ -3224,6 +3228,60 @@ async fn plugins_keep_versions_scopes_and_code_updates() {
             .unwrap()
             .enabled
     );
+}
+
+#[tokio::test]
+async fn guide_gives_each_format_and_refused_saves_point_to_it() {
+    let f = fixture().await;
+    let (agent, _) = client(
+        &f,
+        &[&f.a],
+        &[Capability::OdooRead, Capability::OdooWriteRequest],
+    )
+    .await;
+    for (topic, marker) in [
+        ("plugin", "window.odx"),
+        ("dashboard", "horizontal_bar"),
+        ("theme", "data-part=header"),
+    ] {
+        let out = f
+            .core
+            .run_tool(&agent, "guide", json!({"topic": topic}))
+            .await
+            .unwrap();
+        assert!(out.data.as_str().unwrap().contains(marker), "{topic}");
+    }
+    for (tool, args, topic) in [
+        // Refused while parsing the arguments, and by the core's own validation.
+        ("plugin_save", json!({"name": "X", "links": [{}]}), "plugin"),
+        (
+            "plugin_save",
+            json!({"name": "X", "placements": ["page"]}),
+            "plugin",
+        ),
+        (
+            "dashboard_save",
+            json!({"name": "X", "widgets": [{}]}),
+            "dashboard",
+        ),
+        (
+            "theme_save",
+            json!({"name": "X", "tokens": {"nope": "#fff"}}),
+            "theme",
+        ),
+    ] {
+        let err = f.core.run_tool(&agent, tool, args).await.unwrap_err();
+        assert!(
+            err.message.contains(&format!("guide(\"{topic}\")")),
+            "{err:?}"
+        );
+    }
+    let err = f
+        .core
+        .run_tool(&agent, "guide", json!({"topic": "nope"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_arguments");
 }
 
 #[tokio::test]

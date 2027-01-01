@@ -171,18 +171,19 @@ or several environments, with filters and scheduled alerts.
 | Group | Tools |
 | --- | --- |
 | Environments | `envs`, `whoami` |
-| Read | `search_read`, `read`, `search`, `search_count`, `name_search`, `read_group`, `ref`, `wait` |
+| Read | `search_read`, `read`, `search_count`, `name_search`, `read_group`, `ref`, `wait` |
 | Inspect | `fields`, `models`, `view`, `access`, `history`, `compare`, `onchange` |
 | Files | `download` (binary fields such as attachments, saved to a local file), `upload` (a local file as an attachment or into a binary field), `export_csv` |
 | Write | `create`, `write`, `unlink`, `call`, `batch_write`, `copy_changes`, `approval_status` |
-| Terminal | `terminals`, `terminal_read`, `terminal_run` |
+| Terminal | `terminals`, `terminal_run` |
 | Show to the user | `show`, `show_table`, `open_record` |
-| Dashboards | `dashboards`, `dashboard_get`, `dashboard_run`, `dashboard_save`, `dashboard_patch_widget`, `dashboard_delete` |
+| Dashboards | `dashboards`, `dashboard_run`, `dashboard_save`, `dashboard_patch_widget`, `dashboard_delete` |
 | Saved views | `views`, `view_run`, `view_save` |
 | Plugins | `plugins`, `plugin_run`, `plugin_logs`, `plugin_events`, `plugin_save`, `plugin_restore`, `plugin_delete` |
 | Themes | `themes`, `theme_apply`, `theme_save`, `theme_delete` |
+| Authoring help | `guide` (formats for plugins, dashboards and themes) |
 
-**53 MCP tools:** those that call Odoo take `env`, an environment name from `envs` (`compare` takes
+**51 MCP tools:** those that call Odoo take `env`, an environment name from `envs` (`compare` takes
 `env_a` and `env_b`, `copy_changes` takes `env_from` and `env_to`), and accept an optional Odoo
 `context`. `search_read`, `read`, `read_group`, `history`, `view`, `compare` and `call` can save large
 results to a local file with `to_file` instead of returning them inline.

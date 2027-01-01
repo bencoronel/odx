@@ -94,7 +94,7 @@ for confirmation. Other commands include `whoami`, `cam` (access rights), `uhg` 
 `metadata`, `ref`, `\set` (named ID lists), `\alias`, `\grep`, `\cols`, `\context`, `\x` and
 `\next`/`\prev`. Ctrl+R searches history, Tab completes models and fields, tabs can be pinned and
 reordered, and result tables can open in their own window. Agents can list tabs, read their output and run commands in them (`terminals`,
-`terminal_read`, `terminal_run`, `show`).
+`terminal_run`, `show`).
 
 ## Troubleshooting
 

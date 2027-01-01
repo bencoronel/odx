@@ -6,7 +6,7 @@ use crate::{
     config::validate_json,
     execution::Core,
     output::{self, Format, ToolError},
-    tools::registry::{TOOLS, tool_definitions},
+    tools::registry::{published, tool_definitions},
 };
 use serde_json::{Value, json};
 use std::{
@@ -691,8 +691,7 @@ fn call_error(
 
 /// Grant-filtered tools; call supports reads and writes.
 fn tool_names(capabilities: &[Capability]) -> Vec<&'static str> {
-    TOOLS
-        .iter()
+    published()
         .filter(|tool| tool.access.allowed(capabilities))
         .map(|tool| tool.name)
         .collect()

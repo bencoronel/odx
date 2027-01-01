@@ -213,11 +213,6 @@ fn cases() -> Vec<Case> {
             json!({"env":"sim-a","model":"x.forbidden","ids":[1]}),
         ),
         case(
-            "search",
-            json!({"env":"sim-a","model":"res.partner","limit":2}),
-            json!({"env":"sim-a","model":"x.forbidden"}),
-        ),
-        case(
             "search_count",
             json!({"env":"sim-a","model":"res.partner"}),
             json!({"env":"sim-a","model":"x.forbidden"}),
@@ -370,13 +365,13 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
                 "batch_write",
                 "copy_changes",
                 "dashboard_delete",
-                "dashboard_get",
                 "dashboard_patch_widget",
                 "dashboard_run",
                 "dashboard_save",
                 "dashboards",
                 "onchange",
                 "export_csv",
+                "guide",
                 "plugin_delete",
                 "plugin_events",
                 "plugin_logs",
@@ -391,7 +386,6 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
                 "open_record",
                 "show",
                 "show_table",
-                "terminal_read",
                 "terminal_run",
                 "terminals",
                 "upload",
@@ -406,7 +400,7 @@ async fn every_tool_succeeds_and_fails_alike_on_every_protocol() {
     let mut tools: Vec<&str> = cases.iter().map(|c| c.tool).collect();
     tools.sort();
     assert_eq!(tools, names, "one row per catalog tool");
-    assert_eq!(names.len(), 21);
+    assert_eq!(names.len(), 20);
 
     let mut by_protocol: Vec<Vec<Value>> = vec![];
     for protocol in PROTOCOLS {

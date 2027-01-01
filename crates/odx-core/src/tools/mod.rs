@@ -4,6 +4,7 @@ pub(crate) mod dashboards;
 pub(crate) mod dispatch;
 pub(crate) mod extensions;
 pub(crate) mod files;
+pub(crate) mod guide;
 pub mod mutations;
 pub(crate) mod onchange;
 pub(crate) mod query;

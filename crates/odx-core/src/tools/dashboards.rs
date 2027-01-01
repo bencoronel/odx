@@ -245,6 +245,14 @@ impl Core {
         client: &ClientIdentity,
         arguments: Value,
     ) -> Result<ToolOutput, ToolError> {
+        if arguments.get("dashboard").is_some() {
+            if arguments.get("tag").is_some() {
+                return Err(ToolError::invalid(
+                    "tag filters the list; it cannot be used with dashboard",
+                ));
+            }
+            return self.tool_dashboard_get(client, arguments).await;
+        }
         let mut args = Args::for_tool("dashboards", arguments)?;
         let (format, trunc) = common(&mut args)?;
         let tag = args.text("tag")?.map(|s| s.trim().to_lowercase());
