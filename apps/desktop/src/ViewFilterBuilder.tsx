@@ -122,47 +122,6 @@ export function treeToDomain(root: FilterGroup): unknown[] {
   return emit(root, true);
 }
 
-/** Format an Odoo domain into a human-readable string with AND / OR and parentheses for nested groups. */
-export function formatDomainReadable(domain: unknown[]): string {
-  if (!domain.length) return "";
-  let seq = 1;
-  const tree = domainToTree(domain, () => seq++);
-  if (!tree) return JSON.stringify(domain);
-
-  function fmt(node: FilterNode, parentComb?: FilterCombinator): string {
-    if (node.kind === "cond") return `${node.field} ${node.op} ${node.value}`;
-    const sep = node.combinator === "or" ? "  OR  " : "  AND  ";
-    const inner = node.items.map((child) => fmt(child, node.combinator)).join(sep);
-    if (parentComb && node.items.length >= 2) return `(${inner})`;
-    return inner;
-  }
-
-  return fmt(tree);
-}
-
-/** Set the value of the last condition in the tree, or append a new create_date >= placeholder condition at root. */
-export function applyPlaceholderToTree(root: FilterGroup, placeholder: string, nextId: () => number): FilterGroup {
-  let lastId: number | null = null;
-  function findLast(node: FilterNode) {
-    if (node.kind === "cond") lastId = node.id;
-    else node.items.forEach(findLast);
-  }
-  findLast(root);
-
-  if (lastId === null) {
-    return {
-      ...root,
-      items: [...root.items, { kind: "cond", id: nextId(), field: "create_date", op: ">=", value: placeholder }],
-    };
-  }
-
-  function replaceLast(node: FilterNode): FilterNode {
-    if (node.kind === "cond") return node.id === lastId ? { ...node, value: placeholder } : node;
-    return { ...node, items: node.items.map(replaceLast) };
-  }
-  return replaceLast(root) as FilterGroup;
-}
-
 const MAX_NESTING_DEPTH = 3;
 
 export function FilterGroupEditor({

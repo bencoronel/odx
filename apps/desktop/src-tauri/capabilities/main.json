@@ -111,8 +111,6 @@
     "allow-rule-pack-set-enabled",
     "allow-views-list",
     "allow-view-save",
-    "allow-view-delete",
-    "allow-view-run",
     "allow-dashboards-list",
     "allow-dashboard-save",
     "allow-dashboard-delete",

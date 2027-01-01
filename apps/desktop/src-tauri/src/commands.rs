@@ -516,20 +516,6 @@ pub async fn view_save(
     core.save_view(draft).await.map_err(AppError::from)
 }
 #[tauri::command]
-pub async fn view_delete(id: String, core: State<'_, Arc<Core>>) -> Result<(), AppError> {
-    core.delete_view(&id).await.map_err(AppError::from)
-}
-#[tauri::command]
-pub async fn view_run(
-    id: String,
-    environment_id: String,
-    core: State<'_, Arc<Core>>,
-) -> Result<odx_core::ViewRunResult, AppError> {
-    core.run_view(&id, &environment_id)
-        .await
-        .map_err(AppError::from)
-}
-#[tauri::command]
 pub async fn dashboards_list(
     core: State<'_, Arc<Core>>,
 ) -> Result<Vec<odx_core::Dashboard>, AppError> {
