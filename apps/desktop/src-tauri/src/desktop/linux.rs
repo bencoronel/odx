@@ -156,3 +156,86 @@ pub(super) fn enable_clipboard_access(window: &tauri::WebviewWindow) {
         odx_core::log(format_args!("could not enable clipboard access: {error}"));
     }
 }
+
+/// A `.desktop` entry for the window of an AppImage: on Wayland the taskbar takes the icon from the entry named like the
+/// window class, and nothing installs one for an AppImage. Hidden from menus; the .deb and .rpm bring their own, so there
+/// the one an AppImage left, which starts a file that may be gone, is removed. An entry the user wrote is never touched.
+#[cfg(target_os = "linux")]
+pub fn install_window_icon(app: &AppHandle) {
+    let update = || -> Result<(), Box<dyn std::error::Error>> {
+        let icon = app.path().app_data_dir()?.join("icon.png");
+        let folder = app.path().data_dir()?.join("applications");
+        let entry = folder.join(format!("{}.desktop", crate::WINDOW_CLASS));
+        let current = std::fs::read_to_string(&entry).ok();
+        if current
+            .as_ref()
+            .is_some_and(|text| !is_window_entry(text, &icon.to_string_lossy()))
+        {
+            return Ok(());
+        }
+        let Some(appimage) = std::env::var_os("APPIMAGE") else {
+            if current.is_some() {
+                std::fs::remove_file(&entry)?;
+            }
+            return Ok(());
+        };
+        write_changed(&icon, include_bytes!("../../icons/256x256.png"))?;
+        std::fs::create_dir_all(&folder)?;
+        let text = window_entry(&appimage.to_string_lossy(), &icon.to_string_lossy());
+        Ok(write_changed(&entry, text.as_bytes())?)
+    };
+    if let Err(error) = update() {
+        odx_core::log(format_args!("could not update the taskbar icon: {error}"));
+    }
+}
+/// Written by `window_entry`, for any program path.
+#[cfg(target_os = "linux")]
+fn is_window_entry(text: &str, icon: &str) -> bool {
+    window_entry("", icon)
+        .lines()
+        .filter(|line| !line.starts_with("Exec="))
+        .eq(text.lines().filter(|line| !line.starts_with("Exec=")))
+}
+#[cfg(target_os = "linux")]
+fn write_changed(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|current| current == content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
+}
+#[cfg(target_os = "linux")]
+fn window_entry(program: &str, icon: &str) -> String {
+    // Exec is unescaped twice: as a string value, then as a quoted argument; `%` starts a field code.
+    let mut exec = String::new();
+    for c in program.chars() {
+        match c {
+            '\\' => exec.push_str(r"\\\\"),
+            '"' | '`' | '$' => exec.extend([r"\\", &c.to_string()]),
+            '%' => exec.push_str("%%"),
+            _ => exec.push(c),
+        }
+    }
+    let icon = icon.replace('\\', r"\\");
+    format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{exec}\"\nIcon={icon}\nTerminal=false\nNoDisplay=true\n",
+        crate::APP_NAME
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_entry_escapes_the_program_path_and_is_recognized() {
+        let entry = window_entry("/home/u/My $Apps/100%/odx.AppImage", "/data/icon.png");
+        assert!(entry.contains("\nExec=\"/home/u/My \\\\$Apps/100%%/odx.AppImage\"\n"));
+        assert!(entry.contains("\nIcon=/data/icon.png\n"));
+        assert!(is_window_entry(&entry, "/data/icon.png"));
+        let own = entry.replace("NoDisplay=true\n", "");
+        assert!(
+            !is_window_entry(&own, "/data/icon.png"),
+            "one the user wrote"
+        );
+    }
+}

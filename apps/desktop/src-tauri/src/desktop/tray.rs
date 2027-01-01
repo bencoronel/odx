@@ -145,7 +145,8 @@ pub async fn refresh_tray_state(app: &AppHandle, core: &Core) {
 
 pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
     let menu = tray_menu(app.handle()).map_err(|e| e.to_string())?;
-    let mut builder = tauri::tray::TrayIconBuilder::with_id("main")
+    tauri::tray::TrayIconBuilder::with_id("main")
+        .icon(tray_icon(false))
         .tooltip(crate::APP_NAME)
         .menu(&menu)
         .on_tray_icon_event(|tray, event| {
@@ -186,11 +187,10 @@ pub(super) fn build_tray(app: &tauri::App) -> Result<(), String> {
             }
             "quit" => quit(app, false),
             _ => {}
-        });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app).map(drop).map_err(|e| e.to_string())
+        })
+        .build(app)
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// Linux requires StatusNotifierWatcher. Without it, closing exits instead of hiding.
@@ -213,35 +213,22 @@ pub(super) fn status_notifier_available() -> Result<(), String> {
     Ok(())
 }
 
-/// Mark the tray icon while approvals wait, so they show even with the window closed.
-pub fn set_tray_attention(app: &AppHandle, on: bool) {
-    let (Some(tray), Some(icon)) = (app.tray_by_id("main"), app.default_window_icon()) else {
-        return;
-    };
-    let icon = if on {
-        with_attention_dot(icon)
-    } else {
-        icon.clone().to_owned()
-    };
-    if let Err(error) = tray.set_icon(Some(icon)) {
-        odx_core::log(format_args!("could not update the tray icon: {error}"));
+/// Drawn for about 22 px (scripts/icons.sh); the ring's white dot turns red and grows while something waits.
+fn tray_icon(alert: bool) -> tauri::image::Image<'static> {
+    match (cfg!(debug_assertions), alert) {
+        (false, false) => tauri::include_image!("icons/tray.png"),
+        (false, true) => tauri::include_image!("icons/tray-alert.png"),
+        (true, false) => tauri::include_image!("icons/tray-dev.png"),
+        (true, true) => tauri::include_image!("icons/tray-alert-dev.png"),
     }
 }
 
-/// The icon with a filled dot in its top-right corner.
-pub(super) fn with_attention_dot(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
-    let (width, height) = (icon.width(), icon.height());
-    let mut rgba = icon.rgba().to_vec();
-    let radius = width.min(height) as f32 * 0.22;
-    let (cx, cy) = (width as f32 - radius, radius);
-    for y in 0..height {
-        for x in 0..width {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            if dx * dx + dy * dy <= radius * radius {
-                let i = ((y * width + x) * 4) as usize;
-                rgba[i..i + 4].copy_from_slice(&[0xe5, 0x48, 0x4d, 0xff]);
-            }
-        }
+/// Mark the tray icon while approvals wait, so they show even with the window closed.
+pub fn set_tray_attention(app: &AppHandle, on: bool) {
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    if let Err(error) = tray.set_icon(Some(tray_icon(on))) {
+        odx_core::log(format_args!("could not update the tray icon: {error}"));
     }
-    tauri::image::Image::new_owned(rgba, width, height)
 }

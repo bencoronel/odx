@@ -684,16 +684,6 @@ mod tests {
     }
 
     #[test]
-    fn attention_dot_fills_only_the_top_right_corner() {
-        let icon = tauri::image::Image::new_owned(vec![0; 32 * 32 * 4], 32, 32);
-        let marked = with_attention_dot(&icon);
-        let pixel = |x: u32, y: u32| &marked.rgba()[((y * 32 + x) * 4) as usize..][..4];
-        assert_eq!(pixel(28, 3), [0xe5, 0x48, 0x4d, 0xff]);
-        assert_eq!(pixel(3, 28), [0, 0, 0, 0]);
-        assert_eq!(pixel(3, 3), [0, 0, 0, 0]);
-    }
-
-    #[test]
     fn invisible_tags_are_distinct_and_zero_width() {
         let tags: std::collections::HashSet<_> = (1..=64).map(invisible_tag).collect();
         assert_eq!(tags.len(), 64);

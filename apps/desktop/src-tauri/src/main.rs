@@ -22,6 +22,14 @@ pub const APP_NAME: &str = if cfg!(debug_assertions) {
 } else {
     "Odx"
 };
+/// What the window calls itself to the desktop, which looks up its taskbar icon with it: the .desktop entry of the .deb and
+/// .rpm declares the same name.
+#[cfg(target_os = "linux")]
+pub const WINDOW_CLASS: &str = if cfg!(debug_assertions) {
+    "odx-desktop-dev"
+} else {
+    "odx-desktop"
+};
 pub const MCP_NAME: &str = if cfg!(debug_assertions) {
     "odx-dev"
 } else {
@@ -70,6 +78,9 @@ fn main() {
     if desktop::launch_mode(std::env::args()) == desktop::Launch::Connector {
         mcp_stdio();
     }
+    // Otherwise it is the name of the file that was run, which an AppImage changes.
+    #[cfg(target_os = "linux")]
+    gtk::glib::set_prgname(Some(WINDOW_CLASS));
     let desktop = Arc::new(desktop::Desktop::default());
     let mut context = tauri::generate_context!();
     if cfg!(debug_assertions) {
@@ -141,6 +152,8 @@ fn main() {
             odx_core::log(format_args!("started {}", app.package_info().version));
             desktop::place_main(app.handle());
             desktop::configure_main(app.handle());
+            #[cfg(target_os = "linux")]
+            desktop::install_window_icon(app.handle());
             desktop::setup_tray(app, &desktop);
             desktop::probe_notifications(app.handle().clone());
             desktop::lock_on_sleep(app.handle().clone());

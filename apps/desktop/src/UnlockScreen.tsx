@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import icon from "../src-tauri/icons/icon.png";
+import icon from "../src-tauri/icons/icon.svg";
 import { Icon } from "./Icon";
 import { useTranslation } from "react-i18next";
 import { formatAppError, type ErrorState } from "./appError";

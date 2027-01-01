@@ -6,8 +6,8 @@ import { useTranslation } from "react-i18next";
 import { useDismiss } from "./ContextMenu";
 import { contextMenu } from "./ui";
 import { changeZoom, isZoomKey, restoreZoom } from "./zoom";
-import icon from "../src-tauri/icons/icon.png";
-import devIcon from "../src-tauri/icons/icon-dev.png";
+import icon from "../src-tauri/icons/small.svg";
+import devIcon from "../src-tauri/icons/small-dev.svg";
 
 const appWindow = getCurrentWindow();
 
@@ -189,7 +189,7 @@ export function WindowTitleBar({ children, title }: { children?: ReactNode; titl
   >
     <div className={`flex items-center gap-2 text-fg-2 text-sm font-semibold min-w-0 transition-opacity duration-150 ${focused ? "" : "opacity-60"}`} aria-label={name.toUpperCase()}>
       <img className="block size-[18px] rounded-[5px] object-cover shrink-0" src={name === "Odx" ? icon : devIcon} alt="" />
-      <span className="shrink-0">{name}</span>
+      <span className="shrink-0">{name.toUpperCase()}</span>
       {title && <span className="pl-2 border-l border-line text-fg-3 font-normal truncate">{title}</span>}
     </div>
     <div className="ml-auto flex items-center pr-1.5 [&>button]:size-[26px]">{children}</div>
