@@ -11,7 +11,7 @@ use crate::{
         ArtifactDataset, ArtifactQuery, FieldInfo, MAX_ARTIFACT_QUERY_OFFSET, validate_dataset,
     },
     error::{OdxError, Result},
-    execution::Core,
+    execution::{Core, OdooReads},
     output::ToolError,
     proxy::ProxySettings,
     shell::{ShellCall, ShellResult},
@@ -27,6 +27,7 @@ use std::{
 use uuid::Uuid;
 
 mod bridge;
+mod cache;
 mod context_rules;
 mod credentials;
 mod events;
@@ -34,18 +35,21 @@ mod facts;
 mod fetch;
 mod health;
 mod links;
+mod manifest;
 mod mcp_context;
 mod rules;
 mod sources;
 mod strict;
 mod validate;
 
+use cache::PluginReads;
 pub use context_rules::*;
 pub use credentials::*;
 pub use events::*;
 pub use facts::*;
 pub use health::*;
 pub use links::*;
+use manifest::keeps_reach;
 pub(crate) use mcp_context::filter_plugin_mcp_context;
 pub use mcp_context::*;
 pub use rules::*;
@@ -60,24 +64,24 @@ const PLUGIN: &str = "plugin";
 const STORAGE: &str = "storage";
 const MAX_THEMES: usize = 100;
 const MAX_PLUGINS: usize = 100;
-const MAX_NAME: usize = 80;
-const MAX_DESCRIPTION: usize = 500;
-const MAX_TOKEN_VALUE: usize = 300;
+pub(crate) const MAX_NAME: usize = 80;
+pub(crate) const MAX_DESCRIPTION: usize = 500;
+pub(crate) const MAX_TOKEN_VALUE: usize = 300;
 const MAX_BACKGROUND_IMAGE: usize = 1_500_000;
 const MAX_THEME_CSS: usize = 1_500_000;
 const MAX_THEME_ICONS: usize = 100;
-const MAX_ICON_PATH: usize = 4000;
+pub(crate) const MAX_ICON_PATH: usize = 4000;
 /// A widget's own CSS, kept in its dashboard.
 pub const MAX_WIDGET_CSS: usize = 256 * 1024;
 /// Below the 2 MB an artifact document may take, which also holds the bridge.
 pub const MAX_PLUGIN_HTML: usize = 1_500_000;
-const MAX_PLUGIN_MODELS: usize = 50;
+pub(crate) const MAX_PLUGIN_MODELS: usize = 50;
 const MAX_STORAGE_BYTES: usize = 256 * 1024;
 const SECRETS: &str = "secrets";
-const MAX_PLUGIN_ACTIONS: usize = 20;
+pub(crate) const MAX_PLUGIN_ACTIONS: usize = 20;
 pub const MAX_PLUGIN_TABLE_VIEWS: usize = 10;
-const MAX_PLUGIN_TOOLS: usize = 20;
-const MAX_PLUGIN_HOSTS: usize = 20;
+pub(crate) const MAX_PLUGIN_TOOLS: usize = 20;
+pub(crate) const MAX_PLUGIN_HOSTS: usize = 20;
 const MAX_PLUGIN_SECRETS: usize = 20;
 const MAX_FETCH_BODY: usize = 1024 * 1024;
 const MAX_FETCH_RESPONSE: usize = 4 * 1024 * 1024;
@@ -423,28 +427,6 @@ pub struct PluginFetch {
     pub body: Option<String>,
 }
 
-/// Whether a saved plugin reaches exactly what a new draft declares (permissions, models, placements,
-/// table views, hosts, tools, environments and declarative contributions); only a change of reach turns it off.
-pub(super) fn keeps_reach(plugin: &Plugin, draft: &PluginDraft, environments: &[String]) -> bool {
-    plugin.permissions == draft.permissions
-        && plugin.models == draft.models
-        && plugin.placements == draft.placements
-        && plugin.table_views == draft.table_views
-        && plugin.hosts == draft.hosts
-        && plugin.tools == draft.tools
-        && plugin.environments == environments
-        && plugin.credential_flows == draft.credential_flows
-        && plugin.rule_packs == draft.rule_packs
-        && plugin.health_checks == draft.health_checks
-        && plugin.environment_sources == draft.environment_sources
-        && plugin.resources == draft.resources
-        && plugin.prompts == draft.prompts
-        && plugin.environment_facts == draft.environment_facts
-        && plugin.context_rules == draft.context_rules
-        && plugin.links == draft.links
-        && plugin.events == draft.events
-}
-
 fn page_only() -> Vec<PluginPlacement> {
     vec![PluginPlacement::Page]
 }
@@ -654,26 +636,6 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Inserts into a cache of at most `max` entries, dropping the oldest one to make room.
-fn insert_bounded<K: Eq + std::hash::Hash + Clone, V>(
-    cache: &mut HashMap<K, V>,
-    max: usize,
-    key: K,
-    value: V,
-    recorded_at: impl Fn(&V) -> std::time::Instant,
-) {
-    if !cache.contains_key(&key)
-        && cache.len() >= max
-        && let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, entry)| recorded_at(entry))
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
-    }
-    cache.insert(key, value);
-}
-
 impl Plugin {
     /// Whether the user lets it use environment `id`: an empty scope means all of them.
     pub(crate) fn covers(&self, id: &str) -> bool {
@@ -681,6 +643,10 @@ impl Plugin {
     }
     pub(crate) fn active_in(&self, id: &str) -> bool {
         self.enabled && self.covers(id)
+    }
+    /// Whether, while on, it can change what every other plugin reads.
+    fn rules_others(&self) -> bool {
+        self.enabled && !(self.rule_packs.is_empty() && self.context_rules.is_empty())
     }
 }
 
@@ -769,7 +735,7 @@ fn scope_ids(vault: &Vault, wanted: &[String]) -> Result<Vec<String>> {
             let w = w.trim();
             data.environments
                 .iter()
-                .find(|e| e.id == w || e.name.eq_ignore_ascii_case(w))
+                .find(|e| e.is_called(w))
                 .map(|e| e.id.clone())
                 .ok_or_else(|| invalid(format!("environments: no environment {w}")))
         })
@@ -781,7 +747,7 @@ fn scope_ids(vault: &Vault, wanted: &[String]) -> Result<Vec<String>> {
 
 /// Bytes of a file a plugin saves (`odx.saveFile` with base64).
 pub fn decode_plugin_file(encoded: &str) -> std::result::Result<Vec<u8>, ToolError> {
-    crate::tools::files::decode(encoded)
+    crate::odoo::jsonrpc::decode_binary(encoded)
 }
 
 /// Deletes `id` of `kind` (and what a plugin kept or the user set for it); whether it existed.
@@ -878,11 +844,14 @@ impl Core {
     pub async fn save_plugin(&self, draft: PluginDraft) -> Result<Plugin> {
         self.save_plugin_as(draft, None).await
     }
-    /// What an enabled plugin answered or computed under its previous version is not reused.
-    fn forget_plugin_results(&self, id: &str) {
-        self.clear_plugin_health_checks(id);
-        self.clear_plugin_facts(id);
-        self.dashboard_rpc_cache.clear();
+    /// What a plugin answered or computed before it changed is not reused. `rules_changed`: nor is what
+    /// the others did, because its rules reached their reads too (`Plugin::rules_others`).
+    fn forget_plugin_results(&self, id: &str, rules_changed: bool) {
+        self.forget_odoo_reads(if rules_changed {
+            OdooReads::All
+        } else {
+            OdooReads::Plugin(id)
+        });
     }
     /// `client`: the label of the MCP client saving it, `None` for the user in the window.
     pub(crate) async fn save_plugin_as(
@@ -924,30 +893,56 @@ impl Core {
                 events::drop_events(v, &id)?;
             }
         }
+        // No `..`, here and in `From<Plugin>`: a field of one side cannot be left out of the other.
+        let PluginDraft {
+            id: _,
+            environments: _,
+            name,
+            description,
+            icon,
+            html,
+            permissions,
+            models,
+            placements,
+            table_views,
+            actions,
+            hosts,
+            tools,
+            credential_flows,
+            rule_packs,
+            health_checks,
+            environment_sources,
+            resources,
+            prompts,
+            environment_facts,
+            context_rules,
+            links,
+            events,
+        } = draft;
         let plugin = Plugin {
             id: id.clone(),
-            name: draft.name,
-            description: draft.description,
-            icon: draft.icon,
-            html: draft.html,
-            permissions: draft.permissions,
-            models: draft.models,
-            placements: draft.placements,
-            table_views: draft.table_views,
-            actions: draft.actions,
-            hosts: draft.hosts,
-            tools: draft.tools,
+            name,
+            description,
+            icon,
+            html,
+            permissions,
+            models,
+            placements,
+            table_views,
+            actions,
+            hosts,
+            tools,
             environments,
-            credential_flows: draft.credential_flows,
-            rule_packs: draft.rule_packs,
-            health_checks: draft.health_checks,
-            environment_sources: draft.environment_sources,
-            resources: draft.resources,
-            prompts: draft.prompts,
-            environment_facts: draft.environment_facts,
-            context_rules: draft.context_rules,
-            links: draft.links,
-            events: draft.events,
+            credential_flows,
+            rule_packs,
+            health_checks,
+            environment_sources,
+            resources,
+            prompts,
+            environment_facts,
+            context_rules,
+            links,
+            events,
             enabled,
             code_updates,
             author: client.unwrap_or("user").to_owned(),
@@ -967,7 +962,9 @@ impl Core {
         if let Some(p) = previous {
             self.clear_dropped_credential_profiles(p, &plugin);
         }
-        self.forget_plugin_results(&id);
+        let rules_changed = (previous.is_some_and(Plugin::rules_others) || plugin.rules_others())
+            && (reach_changed || previous.is_none_or(|p| p.enabled != enabled));
+        self.forget_plugin_results(&id, rules_changed);
         if reach_changed || !enabled {
             let prefix = rules::plugin_rule_id_prefix(&id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
@@ -985,6 +982,9 @@ impl Core {
         if by_client && let Some(plugin) = plugins_in(s.vault()?)?.iter().find(|p| p.id == id) {
             rules::refuse_client_change(s.vault()?, plugin)?;
         }
+        let rules_changed = plugins_in(s.vault()?)?
+            .iter()
+            .any(|p| p.id == id && p.rules_others());
         if !delete(s.vault()?, PLUGIN, id)? {
             return Err(invalid(format!("plugin {id} not found")));
         }
@@ -1003,7 +1003,7 @@ impl Core {
         crate::policy::revoke_rules_with_prefix(&mut s, &prefix);
         drop(s);
         self.forget_plugin_logs(id);
-        self.forget_plugin_results(id);
+        self.forget_plugin_results(id, rules_changed);
         let _ = self.clear_credential_profile(id, None);
         Ok(())
     }
@@ -1057,35 +1057,7 @@ impl Core {
                     .is_ok_and(|at| at == p.updated_at)
             })
             .ok_or_else(|| invalid(format!("plugin {id} has no version {revision}")))?;
-        self.save_plugin_as(
-            PluginDraft {
-                id: Some(old.id),
-                name: old.name,
-                description: old.description,
-                icon: old.icon,
-                html: old.html,
-                permissions: old.permissions,
-                models: old.models,
-                placements: old.placements,
-                table_views: old.table_views,
-                actions: old.actions,
-                hosts: old.hosts,
-                tools: old.tools,
-                environments: old.environments,
-                credential_flows: old.credential_flows,
-                rule_packs: old.rule_packs,
-                health_checks: old.health_checks,
-                environment_sources: old.environment_sources,
-                resources: old.resources,
-                prompts: old.prompts,
-                environment_facts: old.environment_facts,
-                context_rules: old.context_rules,
-                links: old.links,
-                events: old.events,
-            },
-            client,
-        )
-        .await
+        self.save_plugin_as(old.into(), client).await
     }
 
     /// The user's decision, from the window only: MCP clients cannot turn plugins on.
@@ -1109,6 +1081,7 @@ impl Core {
                 "the plugin changed while you reviewed it; review it again",
             ));
         }
+        let ruled = plugin.rules_others();
         plugin.enabled = enabled;
         put(
             v,
@@ -1117,7 +1090,7 @@ impl Core {
             plugin.updated_at,
             &serde_json::to_vec(&plugin)?,
         )?;
-        self.forget_plugin_results(&plugin.id);
+        self.forget_plugin_results(&plugin.id, ruled != plugin.rules_others());
         if !enabled {
             let prefix = rules::plugin_rule_id_prefix(&plugin.id, None);
             crate::policy::revoke_rules_with_prefix(&mut s, &prefix);

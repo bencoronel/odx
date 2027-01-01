@@ -7,7 +7,7 @@
 use super::bridge::{PluginRun, crosses_relations};
 use super::*;
 use serde_json::{Map, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const MAX_PLUGIN_FACTS: usize = 20;
 pub const MAX_FACT_KEY_CHARS: usize = 40;
@@ -18,7 +18,7 @@ pub const MIN_FACT_TTL_SECS: u32 = 60;
 pub const MAX_FACT_TTL_SECS: u32 = 604_800;
 pub const DEFAULT_FACT_TTL_SECS: u32 = 3_600;
 /// Short negative cache for failed declarative fact reads so repeated refreshes do not hammer Odoo.
-const FAILED_FACT_BACKOFF_SECS: u32 = 60;
+const FAILED_FACT_BACKOFF: Duration = Duration::from_secs(60);
 /// After this long no further fact is asked for: a hung server would hold each one for a whole request timeout.
 const FACTS_BUDGET: Duration = Duration::from_secs(15);
 
@@ -101,21 +101,14 @@ pub struct EnvironmentFactValue {
     pub computed_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct CachedFact {
-    /// `Some` for a computed value, `None` for a recent failed declarative attempt cached for backoff.
-    pub value: Option<EnvironmentFactValue>,
-    pub recorded_at: Instant,
-    pub expires_at: Instant,
-}
-
-pub(crate) type FactCache = std::sync::Mutex<HashMap<(String, String, String), CachedFact>>;
+/// `None` is a recent failed declarative attempt, kept for its backoff.
+pub(crate) type FactCache = PluginReads<Option<EnvironmentFactValue>, MAX_CACHED_FACTS>;
 
 fn clean_fact_domain(key: &str, domain: &Value, what: &str) -> Result<Value> {
     let items = domain
         .as_array()
         .ok_or_else(|| invalid(format!("fact {key}: {what} domain must be a JSON array")))?;
-    crate::tools::args::validate_domain(items)
+    crate::odoo::vocabulary::validate_domain(items)
         .map_err(|msg| invalid(format!("fact {key}: {msg}")))?;
     if crosses_relations(domain) {
         return Err(invalid(format!(
@@ -148,9 +141,9 @@ fn clean_fact_order(key: &str, order: Option<String>) -> Result<Option<String>> 
     for part in raw.split(',') {
         let tokens: Vec<&str> = part.split_whitespace().collect();
         let valid = match tokens.as_slice() {
-            [field] => crate::tools::args::is_identifier(field, false),
+            [field] => crate::odoo::vocabulary::is_identifier(field, false),
             [field, dir] => {
-                crate::tools::args::is_identifier(field, false)
+                crate::odoo::vocabulary::is_identifier(field, false)
                     && matches!(dir.to_ascii_lowercase().as_str(), "asc" | "desc")
             }
             _ => false,
@@ -213,7 +206,7 @@ pub(super) fn clean_environment_facts(
                     let model = clean_fact_model(key, "field", model, has_read, models)?;
                     let domain = clean_fact_domain(key, domain, "field")?;
                     let field = field.trim();
-                    if !crate::tools::args::is_identifier(field, false) {
+                    if !crate::odoo::vocabulary::is_identifier(field, false) {
                         return Err(invalid(format!(
                             "fact {key}: field must be a single valid field name (no relation path)"
                         )));
@@ -238,19 +231,8 @@ pub(super) fn clean_environment_facts(
         .collect()
 }
 
-fn effective_ttl(fact: &PluginEnvironmentFact) -> u32 {
-    fact.ttl_secs.unwrap_or(DEFAULT_FACT_TTL_SECS)
-}
-
-fn fresh_cached(
-    cache: &HashMap<(String, String, String), CachedFact>,
-    key: &(String, String, String),
-    now: Instant,
-) -> Option<CachedFact> {
-    cache
-        .get(key)
-        .filter(|entry| entry.expires_at > now)
-        .cloned()
+fn effective_ttl(fact: &PluginEnvironmentFact) -> Duration {
+    Duration::from_secs(fact.ttl_secs.unwrap_or(DEFAULT_FACT_TTL_SECS).into())
 }
 
 /// A clean lowercase slug used to namespace facts in MCP responses and the bridge.
@@ -322,55 +304,9 @@ fn format_fact_value(value: &Value) -> String {
 }
 
 impl Core {
-    pub(crate) fn clear_all_facts(&self) {
-        self.fact_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-
-    pub(crate) fn clear_plugin_facts(&self, plugin_id: &str) {
-        self.fact_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(_, pid, _), _| pid != plugin_id);
-    }
-
-    pub(crate) fn clear_environment_facts(&self, env_id: &str) {
-        self.fact_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(eid, _, _), _| eid != env_id);
-    }
-
-    fn insert_fact_cache(
-        &self,
-        key: (String, String, String),
-        ttl_secs: u32,
-        value: Option<EnvironmentFactValue>,
-    ) {
-        let now = Instant::now();
-        let ttl = Duration::from_secs(u64::from(ttl_secs));
-        let mut cache = self
-            .fact_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = CachedFact {
-            value,
-            recorded_at: now,
-            expires_at: now + ttl,
-        };
-        insert_bounded(&mut cache, MAX_CACHED_FACTS, key, entry, |e| e.recorded_at);
-    }
-
     /// Cached (and still fresh) facts for `env_id` from enabled plugins in scope.
     pub(super) fn cached_facts_in(&self, vault: &Vault, env_id: &str) -> Vec<EnvironmentFactValue> {
         let plugins = plugins_in(vault).unwrap_or_default();
-        let now = Instant::now();
-        let cache = self
-            .fact_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
         for plugin in plugins.iter() {
             if plugin.environment_facts.is_empty() || !plugin.active_in(env_id) {
@@ -378,9 +314,7 @@ impl Core {
             }
             for fact in &plugin.environment_facts {
                 let key = (env_id.to_owned(), plugin.id.clone(), fact.key.clone());
-                if let Some(value) = fresh_cached(&cache, &key, now).and_then(|e| e.value) {
-                    out.push(value);
-                }
+                out.extend(self.fact_cache.get(&key).flatten());
             }
         }
         out
@@ -504,20 +438,11 @@ impl Core {
             };
             for fact in &plugin.environment_facts {
                 let key = (env_id.to_owned(), plugin.id.clone(), fact.key.clone());
-                let cached = {
-                    let cache = self
-                        .fact_cache
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    fresh_cached(&cache, &key, Instant::now())
-                };
                 let is_bridge = matches!(fact.fact, EnvironmentFactKind::Bridge);
-                if let Some(entry) = cached
+                if let Some(value) = self.fact_cache.get(&key)
                     && (!refresh || is_bridge)
                 {
-                    if let Some(value) = entry.value {
-                        results.push(value);
-                    }
+                    results.extend(value);
                     continue;
                 }
                 // Not remembered as failed: it is asked for next time.
@@ -528,10 +453,11 @@ impl Core {
                 if self.if_current(&run, || ()).await.is_none() {
                     break;
                 }
+                let since = self.fact_cache.forgets();
                 let computed = self.compute_declarative_fact(&run, &env, fact).await;
                 let ttl = match &computed {
                     Ok(_) => effective_ttl(fact),
-                    Err(_) => effective_ttl(fact).min(FAILED_FACT_BACKOFF_SECS),
+                    Err(_) => effective_ttl(fact).min(FAILED_FACT_BACKOFF),
                 };
                 let result = computed.ok().map(|value| EnvironmentFactValue {
                     plugin_id: plugin.id.clone(),
@@ -542,7 +468,9 @@ impl Core {
                     computed_at: Utc::now(),
                 });
                 let stored = self
-                    .if_current(&run, || self.insert_fact_cache(key, ttl, result.clone()))
+                    .if_current(&run, || {
+                        self.fact_cache.insert(since, key, ttl, result.clone())
+                    })
                     .await;
                 if stored.is_some() {
                     results.extend(result);
@@ -574,7 +502,7 @@ impl Core {
                 .data()
                 .environments
                 .iter()
-                .find(|e| e.id == wanted || e.name.eq_ignore_ascii_case(wanted))
+                .find(|e| e.is_called(wanted))
                 .ok_or_else(|| invalid("environment not found"))?;
             if !plugin.covers(&env.id) {
                 return Err(invalid("environment is outside the plugin's scope"));
@@ -602,7 +530,12 @@ impl Core {
             computed_at: Utc::now(),
         };
         let cache_key = (env_id, plugin.id, fact.key.clone());
-        self.insert_fact_cache(cache_key, effective_ttl(&fact), Some(result.clone()));
+        self.fact_cache.insert(
+            self.fact_cache.forgets(),
+            cache_key,
+            effective_ttl(&fact),
+            Some(result.clone()),
+        );
         Ok(result)
     }
 }
@@ -755,45 +688,5 @@ mod tests {
         assert_eq!(colliding["ops-info__p1"]["version"], json!("17.0"));
         assert_eq!(colliding["ops-info__p2"]["version"], json!("18.0"));
         assert_eq!(colliding["unique-plugin__p3"]["company"], json!("Main"));
-    }
-
-    #[test]
-    fn cached_facts_expire_after_their_ttl() {
-        let cache: FactCache = FactCache::new(HashMap::new());
-        let now = Instant::now();
-        let value = EnvironmentFactValue {
-            plugin_id: "p1".into(),
-            plugin_name: "P".into(),
-            key: "k".into(),
-            label: "L".into(),
-            value: "v".into(),
-            computed_at: Utc::now(),
-        };
-        let key = ("e1".into(), "p1".into(), "k".into());
-        cache.lock().unwrap().insert(
-            key.clone(),
-            CachedFact {
-                value: Some(value.clone()),
-                recorded_at: now - Duration::from_secs(120),
-                expires_at: now - Duration::from_secs(60),
-            },
-        );
-        let expired = cache.lock().unwrap().clone();
-        assert!(fresh_cached(&expired, &key, Instant::now()).is_none());
-        let mut fresh = expired;
-        fresh.insert(
-            key.clone(),
-            CachedFact {
-                value: Some(value),
-                recorded_at: now,
-                expires_at: now + Duration::from_secs(60),
-            },
-        );
-        assert_eq!(
-            fresh_cached(&fresh, &key, Instant::now())
-                .and_then(|entry| entry.value)
-                .map(|v| v.value),
-            Some("v".into())
-        );
     }
 }

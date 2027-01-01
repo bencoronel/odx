@@ -3,6 +3,7 @@ use crate::error::{OdxError, Result};
 use crate::{
     approval::revoke_client,
     execution::{Core, Inner},
+    output::ToolError,
 };
 use chrono::{DateTime, Utc};
 use libsodium_rs::{crypto_hash::sha256, crypto_verify, ensure_init, random};
@@ -168,7 +169,7 @@ pub(crate) fn issue_token() -> Result<(String, String)> {
 }
 
 /// Identity for a grant; `all_environments` expands to the current environments.
-pub(crate) fn identity(grant: &ClientGrant, data: &crate::config::VaultData) -> ClientIdentity {
+pub(crate) fn identity(grant: &ClientGrant, data: &crate::vault::VaultData) -> ClientIdentity {
     ClientIdentity {
         client_id: grant.id.clone(),
         revision: grant.revision,
@@ -179,6 +180,17 @@ pub(crate) fn identity(grant: &ClientGrant, data: &crate::config::VaultData) -> 
         },
         capabilities: grant.capabilities.clone(),
     }
+}
+/// The grant a client authenticated with; fail if it was revoked or its token replaced since.
+pub(crate) fn current_grant<'a>(
+    data: &'a crate::vault::VaultData,
+    client_id: &str,
+    revision: u64,
+) -> Result<&'a ClientGrant> {
+    data.clients
+        .iter()
+        .find(|g| g.id == client_id && !g.revoked && g.revision == revision)
+        .ok_or(OdxError::Unauthorized)
 }
 /// Find the active grant by comparing all hashes in constant time.
 pub(crate) fn find_grant<'a>(grants: &'a [ClientGrant], token: &str) -> Option<&'a ClientGrant> {
@@ -350,6 +362,19 @@ impl Drop for ConnectionGuard {
 }
 
 impl Core {
+    /// Current grant; fail if the token was replaced or revoked after authentication.
+    pub(crate) async fn current_grant(
+        &self,
+        client: &ClientIdentity,
+    ) -> Result<(Vec<String>, Vec<Capability>), ToolError> {
+        let s = self.inner.lock().await;
+        let v = s.vault()?;
+        let grant = crate::clients::current_grant(v.data(), &client.client_id, client.revision)?;
+        // Resolved per call, so an all-environment grant includes environments added since.
+        let current = crate::clients::identity(grant, v.data());
+        Ok((current.environment_ids, current.capabilities))
+    }
+
     /// After client changes, revoke and record its unsent requests.
     async fn client_changed(&self, mut s: tokio::sync::MutexGuard<'_, Inner>, id: &str) {
         let revoked = revoke_client(&mut s.pending, id);

@@ -7,6 +7,7 @@ use crate::{
     error::{OdxError, Result},
     limits::Limits,
     odoo::jsonrpc::OdooClient,
+    output::{ErrorCode, Outcome, ToolError},
     vault::Vault,
 };
 use serde::Serialize;
@@ -98,6 +99,89 @@ impl Upstream {
         }
     }
 }
+/// Environment resolved within the client's current grant.
+pub(crate) struct Target {
+    pub(crate) env: Environment,
+    pub(crate) global: Value,
+    pub(crate) session: u64,
+}
+
+/// What the core asks of the desktop window. The app answers on `reply`; dropping it reports the window as gone.
+#[derive(Debug)]
+pub enum DesktopRequest {
+    /// Type `command` in `terminal` (or a session of `env_id`) as `client_label`, run it, and reply with its output.
+    /// `allow_writes`: the client may request writes; the user still confirms each one in the Terminal.
+    Run {
+        terminal: Option<String>,
+        env_id: String,
+        command: String,
+        client_id: String,
+        /// Token revision the command was requested under; shell_call checks it is still current.
+        client_revision: u64,
+        client_label: String,
+        allow_writes: bool,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// Bring the window forward on `terminal`.
+    Show {
+        terminal: String,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// Open a native interactive table window with arbitrary/computed columns and rows,
+    /// or print it directly into `terminal` when specified.
+    ShowTable {
+        terminal: Option<String>,
+        title: String,
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+        model: Option<String>,
+        footer: Option<String>,
+        client_label: String,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// Open a validated Odoo URL in the user's default web browser.
+    OpenUrl {
+        url: String,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// Write a UTF-8 CSV/JSON export to the user's Downloads folder without overwriting.
+    ExportFile {
+        name: String,
+        content: String,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+    /// Notify the desktop UI that saved views changed (e.g. after `view_save`).
+    ViewsChanged,
+    /// Themes or plugins changed (e.g. after `theme_save`).
+    ExtensionsChanged,
+    /// Environments changed (e.g. credential sign-in completed or auth rejection marked needs_sign_in).
+    EnvironmentsChanged,
+    /// Switch the window to theme `id` (a builtin or a saved one).
+    ApplyTheme { id: String },
+    /// Run tool `tool` of turned-on plugin `plugin` in a hidden frame and reply with what its `odx.onTool` returns.
+    PluginTool {
+        plugin: String,
+        tool: String,
+        input: Value,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
+}
+
+/// Which cached Odoo reads `Core::forget_odoo_reads` drops. `field_cache` is not among them: its keys carry the session
+/// and the environment's revision, so only `lock` empties it.
+#[derive(Clone, Copy)]
+pub(crate) enum OdooReads<'a> {
+    /// A write was sent, or the vault is another one.
+    All,
+    /// A dashboard changed.
+    Dashboards,
+    /// What plugins read, everywhere: a global rule changed. Dashboard reads are keyed by the vault's generation.
+    Plugins,
+    /// What plugins read in this environment: it, its credential or one of its rules changed.
+    Environment(&'a str),
+    /// What this plugin read, and every dashboard read: the plugin changed.
+    Plugin(&'a str),
+}
 impl Inner {
     /// Make `vault` the unlocked one (new audit log, new session, no pending requests); return its settings.
     fn install(&mut self, vault: Vault) -> Settings {
@@ -135,10 +219,9 @@ pub struct Core {
     pub(crate) odoo: OdooClient,
     pub(crate) limits: Limits,
     /// The desktop window, for tools that show or run things in it; unset without the app.
-    pub(crate) desktop: std::sync::Mutex<
-        Option<tokio::sync::mpsc::UnboundedSender<crate::tools::terminal::DesktopRequest>>,
-    >,
-    pub(crate) field_cache: crate::tools::nested::FieldCache,
+    pub(crate) desktop:
+        std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<DesktopRequest>>>,
+    pub(crate) field_cache: crate::nested::FieldCache,
     pub(crate) dashboard_rpc_cache: crate::dashboards::DashboardRpcCache,
     pub(crate) plugin_logs: crate::extensions::PluginLogs,
     /// Wakes the agents waiting in plugin_events.
@@ -186,6 +269,54 @@ impl Core {
             backup_failure: Default::default(),
         }))
     }
+
+    /// Connect the desktop window; without it, `terminal_run` and `show` report the app as unavailable.
+    pub fn set_desktop(&self, requests: tokio::sync::mpsc::UnboundedSender<DesktopRequest>) {
+        *self
+            .desktop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests);
+    }
+
+    pub(crate) fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
+        self.desktop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|tx| tx.send(request).is_ok())
+            .filter(|sent| *sent)
+            .map(drop)
+            .ok_or_else(|| {
+                ToolError::new(
+                    ErrorCode::Unavailable,
+                    "the Odx desktop app is not running",
+                    Outcome::NotSent,
+                )
+            })
+    }
+
+    /// The one place that drops cached Odoo reads.
+    pub(crate) fn forget_odoo_reads(&self, scope: OdooReads<'_>) {
+        if matches!(
+            scope,
+            OdooReads::All | OdooReads::Dashboards | OdooReads::Plugin(_)
+        ) {
+            self.dashboard_rpc_cache.clear();
+        }
+        // Forgetting also discards the plugin reads in flight, which a dashboard does not touch.
+        if matches!(scope, OdooReads::Dashboards) {
+            return;
+        }
+        let dropped = |env: &str, plugin: &str| match scope {
+            OdooReads::All | OdooReads::Plugins => true,
+            OdooReads::Dashboards => false,
+            OdooReads::Environment(id) => env == id,
+            OdooReads::Plugin(id) => plugin == id,
+        };
+        self.health_check_cache.forget(dropped);
+        self.fact_cache.forget(dropped);
+    }
+
     /// Managed `download`/`to_file` directory beside the vault.
     pub(crate) fn outputs_dir(&self) -> PathBuf {
         self.path
@@ -210,9 +341,7 @@ impl Core {
     }
     pub async fn create(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
-        self.dashboard_rpc_cache.clear();
-        self.clear_all_health_checks();
-        self.clear_all_facts();
+        self.forget_odoo_reads(OdooReads::All);
         let session = {
             let s = self.inner.lock().await;
             if s.vault.is_some() {
@@ -241,9 +370,7 @@ impl Core {
     }
     /// Set a locked vault aside (see `Vault::reset`) so the user can start over after forgetting the password.
     pub async fn reset(&self) -> Result<()> {
-        self.dashboard_rpc_cache.clear();
-        self.clear_all_health_checks();
-        self.clear_all_facts();
+        self.forget_odoo_reads(OdooReads::All);
         let mut s = self.inner.lock().await;
         if s.vault.is_some() {
             return Err(OdxError::validation(
@@ -263,9 +390,7 @@ impl Core {
     }
     pub async fn unlock(&self, password: &str) -> Result<()> {
         self.odoo.reset_all().await;
-        self.dashboard_rpc_cache.clear();
-        self.clear_all_health_checks();
-        self.clear_all_facts();
+        self.forget_odoo_reads(OdooReads::All);
         let session = self.inner.lock().await.session;
         // Run KDF, migration and pruning off worker threads without holding shared state.
         let (path, password) = (
@@ -341,9 +466,7 @@ impl Core {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
-        self.dashboard_rpc_cache.clear();
-        self.clear_all_health_checks();
-        self.clear_all_facts();
+        self.forget_odoo_reads(OdooReads::All);
         let mut s = self.inner.lock().await;
         let ids = revoke_all(&mut s.pending);
         let ended = s.end(ids, AuditOutcome::Revoked);
@@ -606,9 +729,7 @@ impl Core {
         };
         if call.write {
             // Every Odoo write (approved, free or Terminal) passes here: cached dashboard reads may be stale.
-            self.dashboard_rpc_cache.clear();
-            self.clear_all_health_checks();
-            self.clear_all_facts();
+            self.forget_odoo_reads(OdooReads::All);
         }
         let result = if call.write {
             result.map_err(crate::odoo::jsonrpc::sent_error)
@@ -783,6 +904,7 @@ mod client_revocation_tests {
                 "write".into(),
                 json!([]),
                 json!({}),
+                crate::policy::Effect::Write,
                 Utc::now(),
             );
             approval.client_id = owner.map(Into::into);

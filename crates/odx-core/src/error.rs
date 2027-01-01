@@ -149,7 +149,9 @@ impl OdxError {
                 let allowed: &[&str] = match *code {
                     "validation.settings.out_of_range" => &["setting", "min", "max"],
                     "validation.rule.limit_reached" => &["limit"],
-                    "validation.vault.unreadable" => &["reason"],
+                    "validation.vault.unreadable" | "validation.dashboard.template_invalid" => {
+                        &["reason"]
+                    }
                     "upstream.credential_http_status" => &["status", "step", "host"],
                     "validation.environment.source_name_exists" => &["name"],
                     _ => &[],

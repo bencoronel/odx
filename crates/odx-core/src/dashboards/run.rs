@@ -1,4 +1,4 @@
-use super::params::ParamContext;
+use super::params::{ParamContext, expand_domain_placeholders};
 use super::{
     ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, DashboardRunResult,
     DashboardWidget, KpiAggregate, KpiValue, MAX_ARTIFACT_QUERY_OFFSET, WidgetEnvironment,
@@ -10,9 +10,8 @@ use crate::{
     execution::Core,
     output::ToolError,
     shell::{ShellCall, ShellResult},
-    tools::args::expand_domain_placeholders,
 };
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, future::Future, task::Poll};
 
@@ -58,56 +57,6 @@ pub(crate) struct TableRows {
     pub(crate) rows: Vec<Value>,
     pub(crate) total_count: u64,
     pub(crate) duration_ms: u64,
-}
-
-fn expand_local_date_str(input: &str, today: NaiveDate) -> String {
-    if !input.contains("{{") {
-        return input.to_owned();
-    }
-    let mut out = input.replace("{{today}}", &today.format("%Y-%m-%d").to_string());
-    let prefix = "{{days_ago:";
-    while let Some(start) = out.find(prefix) {
-        let rest = &out[start + prefix.len()..];
-        let Some(end) = rest.find("}}") else {
-            break;
-        };
-        let raw_n = rest[..end].trim();
-        let Ok(n) = raw_n.parse::<i64>() else {
-            break;
-        };
-        let clamped = u64::try_from(n.clamp(0, 3650)).unwrap_or(0);
-        let d = today.checked_sub_days(Days::new(clamped)).unwrap_or(today);
-        let formatted = d.format("%Y-%m-%d").to_string();
-        out.replace_range(start..start + prefix.len() + end + 2, &formatted);
-    }
-    out
-}
-
-fn expand_local_dates(value: &Value, today: NaiveDate) -> Value {
-    match value {
-        Value::String(s) => Value::String(expand_local_date_str(s, today)),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|v| expand_local_dates(v, today)).collect())
-        }
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), expand_local_dates(v, today)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-/// Expands `{{today}}` and `{{days_ago:N}}` against `today` (local date) so domains stay aligned
-/// with `ParamContext`, `Expr::eval`, and `Template::render`, while `{{now}}` and `{{hours_ago:N}}`
-/// stay UTC for Odoo datetime columns.
-pub(super) fn expand_dashboard_domain(
-    domain: &Value,
-    today: NaiveDate,
-    now: DateTime<Utc>,
-) -> Value {
-    let with_local_dates = expand_local_dates(domain, today);
-    expand_domain_placeholders(&with_local_dates, now)
 }
 
 /// Poll all futures concurrently on the current task, keeping input order.
@@ -230,7 +179,7 @@ impl WidgetRunResult {
 }
 
 /// Environment names by id, to resolve what widgets reference.
-pub(super) fn environment_names(data: &crate::config::VaultData) -> BTreeMap<String, String> {
+pub(super) fn environment_names(data: &crate::vault::VaultData) -> BTreeMap<String, String> {
     data.environments
         .iter()
         .map(|e| (e.id.clone(), e.name.clone()))
@@ -499,7 +448,7 @@ impl Core {
                     self.run_kpi(
                         environment_id,
                         model,
-                        expand_dashboard_domain(domain, today, now),
+                        expand_domain_placeholders(domain, today, now),
                         aggregate,
                         client
                     ),
@@ -540,7 +489,7 @@ impl Core {
                         self.table_totals(
                             environment_id,
                             model,
-                            expand_dashboard_domain(domain, today, now),
+                            expand_domain_placeholders(domain, today, now),
                             fields,
                             &meta,
                             client,
@@ -578,7 +527,7 @@ impl Core {
                     .run_kpi(
                         environment_id,
                         model,
-                        expand_dashboard_domain(domain, today, now),
+                        expand_domain_placeholders(domain, today, now),
                         measure,
                         client,
                     )
@@ -643,7 +592,7 @@ impl Core {
         }
     }
 
-    /// `expanded`: the domain with its placeholders already expanded (`expand_dashboard_domain`).
+    /// `expanded`: the domain with its placeholders already expanded (`expand_domain_placeholders`).
     async fn run_kpi(
         &self,
         environment_id: &str,
@@ -727,9 +676,9 @@ impl Core {
         now: DateTime<Utc>,
         client: Option<&ClientIdentity>,
     ) -> std::result::Result<TableRows, String> {
-        let expanded = expand_dashboard_domain(q.domain, today, now);
+        let expanded = expand_domain_placeholders(q.domain, today, now);
         let mut kwargs = Map::new();
-        let selection = crate::tools::nested::select(q.fields.to_vec());
+        let selection = crate::nested::select(q.fields.to_vec());
         if !q.fields.is_empty() {
             kwargs.insert("fields".into(), json!(selection.upstream));
         }
@@ -755,14 +704,14 @@ impl Core {
         }
         .map_err(|e| e.message)?;
         let mut rows = read.data.as_array().cloned().unwrap_or_default();
-        let mut reader = crate::tools::nested::ShellReader {
+        let mut reader = crate::nested::ShellReader {
             core: self,
             environment_id,
             upstream_ms: read.upstream_ms,
             client,
         };
         // Unreadable related records stay null; a run has no warnings to report them in.
-        crate::tools::nested::apply(&mut reader, q.model, &mut rows, &selection, &mut Map::new())
+        crate::nested::apply(&mut reader, q.model, &mut rows, &selection, &mut Map::new())
             .await
             .map_err(|e| e.message)?;
         let mut duration_ms = reader.upstream_ms;
@@ -803,7 +752,7 @@ impl Core {
         now: DateTime<Utc>,
         client: Option<&ClientIdentity>,
     ) -> RunOutcome {
-        let expanded = expand_dashboard_domain(q.domain, today, now);
+        let expanded = expand_domain_placeholders(q.domain, today, now);
         let agg = aggregate_spec(q.measure);
         let group_fields = match &agg {
             Some((expr, _)) => vec![expr.clone()],
@@ -946,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn expand_dashboard_domain_uses_local_date_for_day_placeholders_and_utc_for_time() {
+    fn dashboard_domains_use_the_local_date_for_day_placeholders_and_utc_for_time() {
         use chrono::TimeZone;
         let local_today = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
         let utc_now = Utc.with_ymd_and_hms(2026, 12, 3, 23, 30, 0).unwrap();
@@ -957,7 +906,7 @@ mod tests {
             ["write_date", ">=", "{{hours_ago:2}}"]
         ]);
         assert_eq!(
-            expand_dashboard_domain(&domain, local_today, utc_now),
+            expand_domain_placeholders(&domain, local_today, utc_now),
             json!([
                 ["date", "=", "2026-12-04"],
                 ["date", ">=", "2026-12-03"],

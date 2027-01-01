@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use super::Dashboard;
 use crate::{
-    config::VaultData,
     error::{OdxError, Result},
-    execution::Core,
+    execution::{Core, OdooReads},
+    vault::VaultData,
 };
 
 /// Versions kept per dashboard.
@@ -212,7 +212,7 @@ impl Core {
             restored = Some(dashboard);
             Ok(())
         })?;
-        self.dashboard_rpc_cache.clear();
+        self.forget_odoo_reads(OdooReads::Dashboards);
         restored.ok_or(OdxError::Persistence)
     }
 }

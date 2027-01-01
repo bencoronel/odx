@@ -136,7 +136,7 @@ pub(super) fn clean_context_rules(rules: &[PluginContextRule]) -> Result<Vec<Plu
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty());
-            if model.is_some_and(|m| !crate::tools::args::valid_model(m)) {
+            if model.is_some_and(|m| !crate::odoo::vocabulary::valid_model(m)) {
                 return Err(invalid(format!(
                     "context rule {id}: model must be a technical model name"
                 )));
@@ -146,7 +146,7 @@ pub(super) fn clean_context_rules(rules: &[PluginContextRule]) -> Result<Vec<Plu
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty());
-            if method.is_some_and(|m| !crate::tools::args::valid_method(m)) {
+            if method.is_some_and(|m| !crate::odoo::vocabulary::valid_method(m)) {
                 return Err(invalid(format!(
                     "context rule {id}: method must be a public method name"
                 )));
@@ -164,7 +164,7 @@ pub(super) fn clean_context_rules(rules: &[PluginContextRule]) -> Result<Vec<Plu
             let mut set = Map::new();
             for (key, value) in &rule.set {
                 validate_key(id, key, "set")?;
-                if crate::tools::mutations::has_relational_delete(value) {
+                if crate::odoo::vocabulary::has_relational_delete(value) {
                     return Err(invalid(format!(
                         "context rule {id}: context value for {key} cannot contain relational delete commands"
                     )));
@@ -243,7 +243,7 @@ impl PluginContextRule {
             || self
                 .environments
                 .iter()
-                .any(|allowed| allowed == &env.id || allowed.eq_ignore_ascii_case(&env.name));
+                .any(|allowed| env.is_called(allowed));
         environment_matches
             && self.model.as_deref().is_none_or(|filter| filter == model)
             && self.method.as_deref().is_none_or(|filter| filter == method)
@@ -264,7 +264,7 @@ impl PluginContextRule {
         for (key, value) in &self.set {
             if !is_denied_context_key(key)
                 && !disabled(key)
-                && !crate::tools::mutations::has_relational_delete(value)
+                && !crate::odoo::vocabulary::has_relational_delete(value)
             {
                 changed |= context.insert(key.clone(), value.clone()).as_ref() != Some(value);
             }
@@ -299,6 +299,27 @@ pub(crate) fn matching_context_rules<'a>(
     rules
 }
 
+fn effective_context(
+    global: &Value,
+    environment: &Value,
+    apply_rules: impl FnOnce(&mut Map<String, Value>),
+    call: &Value,
+) -> Value {
+    let mut out = Map::new();
+    fn merge_into(out: &mut Map<String, Value>, source: &Value) {
+        if let Some(m) = source.as_object() {
+            for (k, v) in m {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    merge_into(&mut out, global);
+    merge_into(&mut out, environment);
+    apply_rules(&mut out);
+    merge_into(&mut out, call);
+    Value::Object(out)
+}
+
 impl Core {
     /// Effective Odoo context for one call: `global -> environment -> plugin rules -> call`, and the
     /// rules that changed it as `plugin name/rule id`.
@@ -318,7 +339,7 @@ impl Core {
         let disabled =
             |key: &str| env.disabled_context.contains_key(key) || global_disabled.contains_key(key);
         let mut applied = Vec::new();
-        let context = crate::tools::query::effective_context(
+        let context = effective_context(
             global,
             &env.context,
             |context| {
@@ -490,6 +511,24 @@ mod tests {
         assert_eq!(
             Value::Object(context),
             json!({"active_test": true, "uid": 1, "lang": "es_ES", "ok": "yes"})
+        );
+    }
+
+    #[test]
+    fn context_precedence_is_global_then_environment_then_call() {
+        assert_eq!(
+            effective_context(
+                &json!({"lang":"global","tz":"UTC","active_test":true}),
+                &json!({"lang":"environment","allowed_company_ids":[1]}),
+                |_| {},
+                &json!({"lang":"call"}),
+            ),
+            json!({
+                "lang":"call",
+                "tz":"UTC",
+                "active_test":true,
+                "allowed_company_ids":[1]
+            })
         );
     }
 }

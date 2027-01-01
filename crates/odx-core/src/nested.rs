@@ -1,15 +1,12 @@
 //! Relational field paths in read, search_read, saved views and compare. `partner_id.country_id.code` costs one
 //! search_read per hop and related model, each an ordinary audited read of that model, so its rules and field
 //! protection apply. Also the cached field metadata those paths and relational domains need, and XML IDs.
-use crate::policed::CallSpec;
 use crate::{
     clients::ClientIdentity,
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::valid_model,
     output::ToolError,
-    tools::{
-        args::{kw, valid_model},
-        registry::Target,
-    },
+    policed::{CallSpec, kw},
 };
 use serde_json::{Map, Value, json};
 use std::{

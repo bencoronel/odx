@@ -265,7 +265,9 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
     models.sort();
     models.dedup();
     if models.len() > MAX_PLUGIN_MODELS
-        || models.iter().any(|m| !crate::tools::args::valid_model(m))
+        || models
+            .iter()
+            .any(|m| !crate::odoo::vocabulary::valid_model(m))
     {
         return Err(invalid(format!(
             "models: up to {MAX_PLUGIN_MODELS} technical model names"
@@ -392,7 +394,8 @@ pub(super) fn clean_plugin(draft: PluginDraft) -> Result<PluginDraft> {
         context_rules,
         links,
         events,
-        ..draft
+        id: draft.id,
+        environments: draft.environments,
     })
 }
 
@@ -457,7 +460,7 @@ pub(super) fn clean_table_views(
         .iter()
         .map(|view| {
             let model = view.model.trim();
-            if !crate::tools::args::valid_model(model) {
+            if !crate::odoo::vocabulary::valid_model(model) {
                 return Err(invalid(format!(
                     "table view {model}: a technical model name, such as res.partner"
                 )));
@@ -499,7 +502,7 @@ pub(super) fn clean_actions(actions: &[PluginAction]) -> Result<Vec<PluginAction
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty());
-            if model.is_some_and(|m| !crate::tools::args::valid_model(m)) {
+            if model.is_some_and(|m| !crate::odoo::vocabulary::valid_model(m)) {
                 return Err(invalid("an action's model is a technical model name"));
             }
             Ok(PluginAction {

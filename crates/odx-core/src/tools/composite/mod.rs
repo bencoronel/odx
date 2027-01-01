@@ -1,16 +1,16 @@
 //! Composite tools: wait, read_group, ref, history, view, access and compare. Each subcall uses read_call for grants, capabilities, limits, audit and pre-send revision checks. Use named arguments except record IDs. Resolve Odoo 16–19 signature differences through fields_get, never by retrying failed calls with another shape.
 use crate::ErrorCode;
-use crate::policed::CallSpec;
+use crate::policed::{CallSpec, kw};
 use crate::{
     audit::{AuditDetails, AuditOutcome},
     clients::{Capability, ClientIdentity},
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::{is_identifier, valid_aggregate, valid_groupby},
     output::{Format, Outcome, ToolError, ToolOutput, not_found, page_of},
     policy,
     tools::{
-        args::{Args, common, domain, is_identifier, kw, model, paged, record_id},
+        args::{Args, common, domain, model, paged, record_id},
         files::OutputKind,
-        registry::Target,
     },
 };
 use serde_json::{Map, Value, json};
@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod compare;
+pub(crate) mod compare;
 mod view;
 
 /// Maximum view q matches.
@@ -92,31 +92,6 @@ fn int_list(v: &Value) -> Vec<i64> {
         .collect()
 }
 
-/// read_group groupby: field or field:granularity.
-pub(crate) fn valid_groupby(spec: &str) -> bool {
-    match spec.split_once(':') {
-        None => is_identifier(spec, false),
-        Some((f, g)) => is_identifier(f, false) && is_identifier(g, false),
-    }
-}
-/// read_group fields: field, field:aggregate or name:aggregate(field).
-pub(crate) fn valid_aggregate(spec: &str) -> bool {
-    match spec.split_once(':') {
-        None => is_identifier(spec, false),
-        Some((name, agg)) => {
-            is_identifier(name, false)
-                && match agg.split_once('(') {
-                    None => is_identifier(agg, false),
-                    Some((func, rest)) => {
-                        is_identifier(func, false)
-                            && rest
-                                .strip_suffix(')')
-                                .is_some_and(|f| is_identifier(f, false))
-                    }
-                }
-        }
-    }
-}
 fn string_list(
     args: &mut Args,
     key: &'static str,

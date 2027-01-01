@@ -2,10 +2,11 @@
 //! detection.
 use crate::{
     approval::revoke_environment,
-    config::{Environment, EnvironmentDraft, Stage, VaultData, WriteMode},
+    config::{Environment, EnvironmentDraft, Stage, WriteMode},
     error::{OdxError, Result},
-    execution::{Core, Inner},
-    tools::args::valid_model,
+    execution::{Core, Inner, OdooReads},
+    odoo::vocabulary::valid_model,
+    vault::VaultData,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -128,7 +129,7 @@ pub struct HealthReport {
 /// Remove all per-environment policy rules and per-environment plugin rule pack activations for `env_id`,
 /// keeping global rules and other environments' rules intact. Used whenever an environment is retargeted
 /// to a different server/database/login or removed.
-pub(crate) fn clear_environment_rules(data: &mut crate::config::VaultData, env_id: &str) {
+pub(crate) fn clear_environment_rules(data: &mut crate::vault::VaultData, env_id: &str) {
     data.rules
         .retain(|r| r.scope == crate::policy::RuleScope::Global || r.environment_id != env_id);
     data.enabled_rule_packs
@@ -510,8 +511,7 @@ impl Core {
         self.record(ended).await;
         for id in ids {
             self.odoo.invalidate_environment(id).await;
-            self.clear_environment_health_checks(id);
-            self.clear_environment_facts(id);
+            self.forget_odoo_reads(OdooReads::Environment(id));
         }
     }
     /// Check reachability (`common.version`) and credentials (revision-cached login), without accessing business data.

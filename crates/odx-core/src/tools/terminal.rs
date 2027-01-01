@@ -4,77 +4,16 @@
 use crate::ErrorCode;
 use crate::{
     clients::{Capability, ClientIdentity},
-    execution::Core,
+    execution::{Core, DesktopRequest},
     output::{Outcome, ToolError, ToolOutput},
     shell::MAX_COMMAND,
     tools::args::{Args, common},
 };
 use serde_json::{Map, Value, json};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 
 const SHOW_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// What the core asks of the desktop window. The app answers on `reply`; dropping it reports the window as gone.
-#[derive(Debug)]
-pub enum DesktopRequest {
-    /// Type `command` in `terminal` (or a session of `env_id`) as `client_label`, run it, and reply with its output.
-    /// `allow_writes`: the client may request writes; the user still confirms each one in the Terminal.
-    Run {
-        terminal: Option<String>,
-        env_id: String,
-        command: String,
-        client_id: String,
-        /// Token revision the command was requested under; shell_call checks it is still current.
-        client_revision: u64,
-        client_label: String,
-        allow_writes: bool,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-    /// Bring the window forward on `terminal`.
-    Show {
-        terminal: String,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-    /// Open a native interactive table window with arbitrary/computed columns and rows,
-    /// or print it directly into `terminal` when specified.
-    ShowTable {
-        terminal: Option<String>,
-        title: String,
-        columns: Vec<String>,
-        rows: Vec<Vec<Value>>,
-        model: Option<String>,
-        footer: Option<String>,
-        client_label: String,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-    /// Open a validated Odoo URL in the user's default web browser.
-    OpenUrl {
-        url: String,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-    /// Write a UTF-8 CSV/JSON export to the user's Downloads folder without overwriting.
-    ExportFile {
-        name: String,
-        content: String,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-    /// Notify the desktop UI that saved views changed (e.g. after `view_save`).
-    ViewsChanged,
-    /// Themes or plugins changed (e.g. after `theme_save`).
-    ExtensionsChanged,
-    /// Environments changed (e.g. credential sign-in completed or auth rejection marked needs_sign_in).
-    EnvironmentsChanged,
-    /// Switch the window to theme `id` (a builtin or a saved one).
-    ApplyTheme { id: String },
-    /// Run tool `tool` of turned-on plugin `plugin` in a hidden frame and reply with what its `odx.onTool` returns.
-    PluginTool {
-        plugin: String,
-        tool: String,
-        input: Value,
-        reply: oneshot::Sender<Result<Value, String>>,
-    },
-}
 
 /// A saved Terminal tab, as the app stores it (`ShellPage.tsx` `SavedSessions`); only what the tools need.
 struct SavedTab {
@@ -177,31 +116,6 @@ fn command_blocks(entries: &[Value]) -> Vec<Value> {
 }
 
 impl Core {
-    /// Connect the desktop window; without it, `terminal_run` and `show` report the app as unavailable.
-    pub fn set_desktop(&self, requests: mpsc::UnboundedSender<DesktopRequest>) {
-        *self
-            .desktop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests);
-    }
-
-    pub(crate) fn send_desktop(&self, request: DesktopRequest) -> Result<(), ToolError> {
-        self.desktop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|tx| tx.send(request).is_ok())
-            .filter(|sent| *sent)
-            .map(drop)
-            .ok_or_else(|| {
-                ToolError::new(
-                    ErrorCode::Unavailable,
-                    "the Odx desktop app is not running",
-                    Outcome::NotSent,
-                )
-            })
-    }
-
     pub(crate) async fn client_label(&self, client: &ClientIdentity) -> Result<String, ToolError> {
         let s = self.inner.lock().await;
         let v = s.vault()?;
@@ -486,7 +400,7 @@ impl Core {
         };
         let record = match (&model, id) {
             (Some(m), Some(i)) => {
-                if !crate::tools::args::valid_model(m) {
+                if !crate::odoo::vocabulary::valid_model(m) {
                     return Err(ToolError::invalid(format!("invalid model: {m}")));
                 }
                 Some((m.as_str(), i))
@@ -734,7 +648,7 @@ impl Core {
             .unwrap_or_default();
         let existing_schedule =
             view.and_then(|v| v.schedule)
-                .map(|s| crate::views::ViewScheduleDraft {
+                .map(|s| crate::dashboards::ViewScheduleDraft {
                     enabled: s.enabled,
                     environment_ids: s.environment_ids,
                     interval_minutes: s.interval_minutes,

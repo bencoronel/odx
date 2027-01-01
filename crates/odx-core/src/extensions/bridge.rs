@@ -75,9 +75,7 @@ impl Core {
             )));
         }
         // Its code (and what it logs) stays within the environments the user allowed it.
-        if !plugin.environments.is_empty()
-            && envs.iter().any(|e| !plugin.environments.contains(&e.id))
-        {
+        if envs.iter().any(|e| !plugin.covers(&e.id)) {
             return Err(invalid(format!(
                 "plugin {} may not run on all of this widget's environments",
                 plugin.name
@@ -161,9 +159,9 @@ impl Core {
         let env = data
             .environments
             .iter()
-            .find(|e| e.id == wanted || e.name.eq_ignore_ascii_case(wanted))
+            .find(|e| e.is_called(wanted))
             .ok_or_else(|| invalid("environment: the id or name of an Odx environment"))?;
-        if !plugin.environments.is_empty() && !plugin.environments.contains(&env.id) {
+        if !plugin.covers(&env.id) {
             return Err(invalid(format!(
                 "environment {} is outside the plugin's environments",
                 env.name
@@ -195,7 +193,7 @@ impl Core {
                 "domains may not follow relations (field.subfield, any, not any): read the other model with its own call",
             ));
         }
-        if !crate::tools::registry::is_read_method(&call.method) {
+        if !crate::odoo::vocabulary::is_read_method(&call.method) {
             return Err(ToolError::invalid(format!(
                 "{} is not a read method (read, search, search_read, search_count, read_group, name_search, fields_get, get_views, get_external_id, check_access_rights); writes go through odx.write",
                 call.method
@@ -297,7 +295,7 @@ impl Core {
         self.plugin_environment(&plugin, Some(&call.environment_id))
             .await?;
         // Unconfirmed only asks what the confirmation has to show: a read would run.
-        if !call.confirmed && crate::tools::registry::is_read_method(&call.method) {
+        if !call.confirmed && crate::odoo::vocabulary::is_read_method(&call.method) {
             return Err(ToolError::invalid("a read has nothing to confirm"));
         }
         self.shell_call_via(
@@ -360,10 +358,7 @@ impl Core {
         let mut secrets: BTreeMap<String, String> =
             get(v, SECRETS, &secrets_id(id))?.unwrap_or_default();
         for (name, value) in changes {
-            if name.is_empty()
-                || name.len() > 40
-                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
+            if !fetch::valid_ident(&name) {
                 return Err(invalid("secret names are 1 to 40 letters, digits or _"));
             }
             match value {

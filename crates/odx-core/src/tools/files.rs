@@ -1,11 +1,15 @@
 //! Managed download/to_file output under <profile>/outputs. The server chooses paths and names. Write exclusive temporary files without following links; publish via non-overwriting hard links, never partial files. Retention: first of 24 h, 512 MiB or 4096 files; 32 MiB per file. Business data is readable by the local user (0600), contains no credentials and is not master-password encrypted.
 use crate::ErrorCode;
-use crate::policed::CallSpec;
+use crate::policed::{CallSpec, kw};
 use crate::{
     clients::{Capability, ClientIdentity},
     execution::{Core, Upstream},
+    odoo::{
+        jsonrpc::{MAX_DOWNLOAD_ENCODED, decode_binary},
+        vocabulary::is_identifier,
+    },
     output::{Outcome, ToolError, ToolOutput, not_found},
-    tools::args::{Args, common, is_identifier, kw, model, record_id},
+    tools::args::{Args, common, model, record_id},
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
@@ -18,10 +22,6 @@ use std::{
 };
 
 const MIB: u64 = 1024 * 1024;
-/// Maximum decoded download size.
-pub(crate) const MAX_DOWNLOAD_DECODED: usize = 32 * MIB as usize;
-/// Maximum base64 text before decoding.
-pub(crate) const MAX_DOWNLOAD_ENCODED: usize = 48 * MIB as usize;
 /// Binary response limit: base64 plus 1 MiB for filename, MIME type and protocol overhead. Other calls remain at 16 MiB.
 const MAX_DOWNLOAD_RESPONSE: usize = MAX_DOWNLOAD_ENCODED + MIB as usize;
 
@@ -511,10 +511,11 @@ impl Core {
             }
         };
         // Up to 48 MiB of base64: decode off the async workers.
-        let decoded = tokio::task::spawn_blocking(move || decode(&encoded).map_err(Box::new))
-            .await
-            .map_err(|_| StoreError::Io(io::Error::other("decode task interrupted")))?
-            .map_err(|e| *e)?;
+        let decoded =
+            tokio::task::spawn_blocking(move || decode_binary(&encoded).map_err(Box::new))
+                .await
+                .map_err(|_| StoreError::Io(io::Error::other("decode task interrupted")))?
+                .map_err(|e| *e)?;
         let hint = row
             .get("name")
             .and_then(Value::as_str)
@@ -542,47 +543,6 @@ impl Core {
         }
         Ok(out)
     }
-}
-
-/// Decode Odoo base64 with encoded and decoded size limits.
-pub(crate) fn decode(encoded: &str) -> Result<Vec<u8>, ToolError> {
-    if encoded.len() > MAX_DOWNLOAD_ENCODED {
-        return Err(ToolError::new(
-            ErrorCode::OutputTooLarge,
-            format!(
-                "encoded binary uses {} bytes, exceeding {MAX_DOWNLOAD_ENCODED}",
-                encoded.len()
-            ),
-            Outcome::Failed,
-        ));
-    }
-    libsodium_rs::ensure_init().map_err(|_| {
-        ToolError::new(
-            ErrorCode::ServiceUnavailable,
-            "libsodium unavailable",
-            Outcome::Failed,
-        )
-    })?;
-    let decoded =
-        libsodium_rs::utils::base642bin(encoded, libsodium_rs::utils::BASE64_VARIANT_ORIGINAL)
-            .map_err(|_| {
-                ToolError::new(
-                    ErrorCode::UpstreamError,
-                    "Odoo returned invalid base64",
-                    Outcome::Failed,
-                )
-            })?;
-    if decoded.len() > MAX_DOWNLOAD_DECODED {
-        return Err(ToolError::new(
-            ErrorCode::OutputTooLarge,
-            format!(
-                "binary uses {} bytes, exceeding {MAX_DOWNLOAD_DECODED}",
-                decoded.len()
-            ),
-            Outcome::Failed,
-        ));
-    }
-    Ok(decoded)
 }
 
 #[cfg(test)]
@@ -763,24 +723,6 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(err, Err(StoreError::Io(_))));
         assert!(names(&dir).is_empty());
-    }
-
-    #[test]
-    fn download_limits_apply_before_and_after_decoding() {
-        assert_eq!(
-            decode(&"A".repeat(MAX_DOWNLOAD_ENCODED + 4))
-                .unwrap_err()
-                .code,
-            "output_too_large"
-        );
-        // 33 MiB decoded fits 48 MiB encoded but exceeds the 32 MiB decoded limit.
-        let big = vec![0u8; MAX_DOWNLOAD_DECODED + 1];
-        let encoded =
-            libsodium_rs::utils::bin2base64(&big, libsodium_rs::utils::BASE64_VARIANT_ORIGINAL);
-        assert!(encoded.len() <= MAX_DOWNLOAD_ENCODED);
-        assert_eq!(decode(&encoded).unwrap_err().code, "output_too_large");
-        assert_eq!(decode("no*base64").unwrap_err().code, "upstream_error");
-        assert_eq!(decode("aGk=").unwrap(), b"hi");
     }
 
     #[tokio::test(start_paused = true)]

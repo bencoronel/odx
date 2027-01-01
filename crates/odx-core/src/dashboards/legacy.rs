@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn legacy_views_migrate_into_single_table_dashboards() {
-        let data: crate::config::VaultData = serde_json::from_value(json!({
+        let data: crate::vault::VaultData = serde_json::from_value(json!({
             "environments": [],
             "global_context": {},
             "views": [{

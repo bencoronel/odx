@@ -3,7 +3,7 @@ use super::*;
 use crate::ErrorCode;
 use crate::policed::CallSpec;
 
-mod copy;
+pub(crate) mod copy;
 
 fn is_relational(t: &str) -> bool {
     matches!(t, "many2one" | "one2many" | "many2many")
@@ -351,7 +351,7 @@ impl Core {
         if q.key != "xmlid" && !wanted.iter().any(|f| f == q.key) {
             wanted.push(q.key.into());
         }
-        let heads = crate::tools::nested::select(wanted.clone()).upstream;
+        let heads = crate::nested::select(wanted.clone()).upstream;
         let described = self
             .read_call(
                 CallSpec::read(
@@ -412,7 +412,7 @@ impl Core {
             Some((head, _)) => types.get(head).is_some_and(|(t, _)| is_relational(t)),
             None => types.contains_key(f),
         });
-        let selection = crate::tools::nested::select(wanted);
+        let selection = crate::nested::select(wanted);
         let readable = &selection.upstream;
         let order = if q.key == "xmlid" {
             "id asc".to_string()
@@ -446,7 +446,7 @@ impl Core {
         let page = page_of(&mut rows, q.limit, q.offset);
         let has_more = page["has_more"] == json!(true);
         let mut related_meta = Map::new();
-        let incomplete = crate::tools::nested::ClientReader {
+        let incomplete = crate::nested::ClientReader {
             core: self,
             client,
             target,

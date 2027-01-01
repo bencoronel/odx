@@ -8,15 +8,18 @@ pub(crate) use history::push_revision;
 mod expr;
 mod legacy;
 mod meta;
-mod params;
+mod monitor;
+pub use monitor::{AlertCondition, ViewAlert, ViewRunSummary, ViewSchedule, ViewScheduleDraft};
+pub(crate) use monitor::{MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES};
+pub(crate) mod params;
 mod parts;
 mod run;
 mod template;
 mod validate;
 use crate::{
     error::{OdxError, Result},
-    execution::Core,
-    views::{SavedView, ViewSchedule, ViewScheduleDraft},
+    execution::{Core, OdooReads},
+    views::SavedView,
 };
 use chrono::{DateTime, Utc};
 use clean::{clean_widget, trim};
@@ -32,6 +35,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 pub(crate) use validate::validate_dataset;
+#[cfg(test)]
+pub(crate) use validate::validate_widget;
 
 pub const MAX_DASHBOARDS: usize = 200;
 pub const MAX_DASHBOARD_NAME: usize = 120;
@@ -770,7 +775,7 @@ impl Core {
             saved = Some(dashboard);
             Ok(())
         })?;
-        self.dashboard_rpc_cache.clear();
+        self.forget_odoo_reads(OdooReads::Dashboards);
         saved.ok_or(OdxError::Persistence)
     }
 
@@ -791,7 +796,7 @@ impl Core {
             }
             Ok(())
         })?;
-        self.dashboard_rpc_cache.clear();
+        self.forget_odoo_reads(OdooReads::Dashboards);
         Ok(())
     }
 }

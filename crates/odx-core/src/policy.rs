@@ -1,6 +1,7 @@
 use crate::{
     config::{Environment, WriteMode},
     error::{OdxError, Result},
+    execution::OdooReads,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Effect {
     Read,
     Write,
@@ -31,7 +33,7 @@ impl Effect {
     /// The one effect classification from method and positional arguments: Delete for `unlink` or
     /// any relational delete command, Write otherwise. Callers that know the call is a read keep Read.
     pub fn classify(method: &str, args: &Value) -> Effect {
-        if method == "unlink" || crate::tools::mutations::has_relational_delete(args) {
+        if method == "unlink" || crate::odoo::vocabulary::has_relational_delete(args) {
             Effect::Delete
         } else {
             Effect::Write
@@ -96,7 +98,7 @@ pub(crate) fn decide_with<'r>(
     now: DateTime<Utc>,
     relations: Option<&ReadRelations>,
 ) -> Decision<'r> {
-    let read_method = crate::tools::registry::is_read_method(call.method);
+    let read_method = crate::odoo::vocabulary::is_read_method(call.method);
     let blocks = Blocks {
         rule: match relations {
             Some(relations) => matching_block_with_domain(rules, call, effect, now, true)
@@ -304,7 +306,7 @@ pub struct Rule {
     /// where none means every field.
     pub field_selectors: Vec<Selector>,
     pub environment_id: String,
-    /// Kept for vaults read by alpha.8 builds, which require it. Matching uses `model_selector`.
+    /// Reading a stored rule requires it (see `StoredRule`). Matching uses `model_selector`.
     pub model: String,
     pub method: String,
     pub kind: RuleKind,
@@ -576,7 +578,7 @@ impl RuleDraft {
         });
         validate_model_selector(&model_selector)?;
         if let ModelSelector::Exact { value } = &model_selector
-            && !crate::tools::args::valid_model(value)
+            && !crate::odoo::vocabulary::valid_model(value)
         {
             return Err(OdxError::validation(
                 "validation.rule.model_invalid",
@@ -635,7 +637,7 @@ impl RuleDraft {
         }
         for selector in &self.field_selectors {
             if let Selector::Exact { value } = selector
-                && !crate::tools::args::is_identifier(value, false)
+                && !crate::odoo::vocabulary::is_identifier(value, false)
             {
                 return Err(OdxError::validation(
                     "validation.rule.field_invalid",
@@ -643,7 +645,7 @@ impl RuleDraft {
                 ));
             }
         }
-        if !crate::tools::args::valid_method(&self.method) && self.method != "all" {
+        if !crate::odoo::vocabulary::valid_method(&self.method) && self.method != "all" {
             return Err(OdxError::validation(
                 "validation.rule.method_invalid",
                 "invalid method",
@@ -668,7 +670,7 @@ impl RuleDraft {
             ));
         }
         if self.action == RuleAction::Approve
-            && crate::tools::registry::is_read_method(&self.method)
+            && crate::odoo::vocabulary::is_read_method(&self.method)
         {
             return Err(OdxError::validation(
                 "validation.rule.read_method_not_needed",
@@ -697,7 +699,7 @@ impl RuleDraft {
                 }
                 if fields
                     .iter()
-                    .any(|f| !crate::tools::args::is_identifier(f, false))
+                    .any(|f| !crate::odoo::vocabulary::is_identifier(f, false))
                 {
                     return Err(OdxError::validation(
                         "validation.rule.field_invalid",
@@ -722,7 +724,7 @@ impl RuleDraft {
                         "value rules require at least one value",
                     ));
                 }
-                if crate::tools::mutations::has_relational_delete(&Value::Object(values.clone())) {
+                if crate::odoo::vocabulary::has_relational_delete(&Value::Object(values.clone())) {
                     return Err(OdxError::validation(
                         "validation.rule.relational_delete_not_allowed",
                         "relational deletes require individual approval",
@@ -860,7 +862,7 @@ impl Rule {
                     && payloads(call).is_some_and(|list| {
                         list.iter().all(|p| {
                             p.iter().all(|(k, v)| {
-                                allowed(k) && !crate::tools::mutations::is_command_list(v)
+                                allowed(k) && !crate::odoo::vocabulary::is_command_list(v)
                             })
                         })
                     })
@@ -1015,7 +1017,7 @@ fn contains_relational_command(value: &Value) -> bool {
     match value {
         Value::Object(values) => values.values().any(contains_relational_command),
         Value::Array(values) => {
-            crate::tools::mutations::is_command_list(value)
+            crate::odoo::vocabulary::is_command_list(value)
                 || values.iter().any(contains_relational_command)
         }
         _ => false,
@@ -1248,9 +1250,9 @@ pub(crate) fn matching_block_with_domain<'r>(
                     && matches!(call.method, "write" | "create" | "web_save")
                     && operation_matches(rule, &Effect::Write))
                 || (matches!(effect, Effect::Write)
-                    && (crate::tools::mutations::has_relational_delete(&Value::Array(
+                    && (crate::odoo::vocabulary::has_relational_delete(&Value::Array(
                         call.args.to_vec(),
-                    )) || crate::tools::mutations::has_relational_delete(&Value::Object(
+                    )) || crate::odoo::vocabulary::has_relational_delete(&Value::Object(
                         call.kwargs.clone(),
                     )))
                     && operation_matches(rule, &Effect::Delete)))
@@ -1317,7 +1319,7 @@ fn matching_opaque_read<'r>(
     now: DateTime<Utc>,
 ) -> Option<&'r Rule> {
     if matches!(call.method, "create" | "write" | "unlink")
-        || crate::tools::registry::is_read_method(call.method)
+        || crate::odoo::vocabulary::is_read_method(call.method)
     {
         return None;
     }
@@ -1655,13 +1657,13 @@ pub fn matching_rule<'r>(
 
 /// Positional or named parameter; None if missing or supplied both ways.
 fn parameter<'a>(call: &EffectiveCall<'a>, index: usize, name: &str) -> Option<&'a Value> {
-    crate::tools::mutations::parameter(call.args, call.kwargs, index, name).ok()
+    crate::odoo::vocabulary::parameter(call.args, call.kwargs, index, name).ok()
 }
 
 /// Explicit IDs: nonempty unique positive integers, as call validation requires.
 fn explicit_ids(value: &Value) -> Option<usize> {
-    let ids = crate::tools::mutations::integer_ids(value).ok()?;
-    crate::tools::mutations::validate_ids(&ids).ok()?;
+    let ids = crate::odoo::vocabulary::integer_ids(value).ok()?;
+    crate::odoo::vocabulary::validate_ids(&ids).ok()?;
     Some(ids.len())
 }
 
@@ -1805,12 +1807,10 @@ impl crate::execution::Core {
         }
         match rule.scope {
             RuleScope::Global => {
-                self.clear_all_health_checks();
-                self.clear_all_facts();
+                self.forget_odoo_reads(OdooReads::Plugins);
             }
             RuleScope::Environment => {
-                self.clear_environment_health_checks(&rule.environment_id);
-                self.clear_environment_facts(&rule.environment_id);
+                self.forget_odoo_reads(OdooReads::Environment(&rule.environment_id));
             }
         }
         Ok(RuleView::new(rule, now))
@@ -1834,12 +1834,10 @@ impl crate::execution::Core {
         if let Some((scope, env_id)) = removed_scope {
             match scope {
                 RuleScope::Global => {
-                    self.clear_all_health_checks();
-                    self.clear_all_facts();
+                    self.forget_odoo_reads(OdooReads::Plugins);
                 }
                 RuleScope::Environment => {
-                    self.clear_environment_health_checks(&env_id);
-                    self.clear_environment_facts(&env_id);
+                    self.forget_odoo_reads(OdooReads::Environment(&env_id));
                 }
             }
         }

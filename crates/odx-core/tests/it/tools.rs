@@ -1148,6 +1148,7 @@ async fn x2many_shorthand_clear_or_set_needs_approval_even_in_free_write_mode() 
         json!({"tag_ids": [3.0]}),
         json!({"tag_ids": ["3"]}),
         json!({"tag_ids": [[1, 5, {"tag_ids": false}]]}),
+        json!({"tag_ids": [[2, 12]]}),
     ] {
         let core = f.core.clone();
         let w = writer.clone();
@@ -1161,6 +1162,8 @@ async fn x2many_shorthand_clear_or_set_needs_approval_even_in_free_write_mode() 
         });
         let approval = wait_pending(&f.core).await;
         assert_eq!(approval["method"], "write");
+        // The app warns about a delete although the method is a write.
+        assert_eq!(approval["effect"], "delete");
         f.core
             .decide(approval["id"].as_str().unwrap(), false)
             .await
@@ -2900,6 +2903,14 @@ async fn batch_write_queues_heterogeneous_ops_and_executes_in_parallel() {
     // All 4 approvals appear in core.approvals().
     let approvals = f.core.approvals().await.unwrap();
     assert_eq!(approvals.len(), 4);
+    for approval in &approvals {
+        let expected = if approval.method == "unlink" {
+            "delete"
+        } else {
+            "write"
+        };
+        assert_eq!(json!(approval)["effect"], expected, "{}", approval.method);
+    }
 
     // Approve all 4 in parallel and check approval_status reports all executed.
     let handles: Vec<_> = pending_ids
@@ -3510,6 +3521,16 @@ async fn plugins_that_write_need_the_write_grant() {
         .await
         .unwrap();
     f.core.set_plugin_enabled(&plugin.id, true).await.unwrap();
+    // The list names the tools plugin_run takes.
+    let listed = f
+        .core
+        .run_tool(&reader, "plugins", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        listed.data[0]["tools"],
+        json!([{"name": "x", "description": "X"}])
+    );
     // Nor may it drop odoo:write from an existing one, or run it.
     let err = f
         .core

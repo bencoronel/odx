@@ -304,6 +304,56 @@ mod tests {
     }
 
     #[test]
+    fn each_scope_forgets_only_its_own_reads() {
+        use crate::execution::OdooReads::{self, *};
+        let core = Core::new("unused.sqlite3").unwrap();
+        let rpc_key = CacheKey {
+            session: 1,
+            vault_generation: 1,
+            environment_id: "e1".into(),
+            environment_revision: 1,
+            client_id: None,
+            client_revision: None,
+            model: "res.partner".into(),
+            method: "search_count".into(),
+            canonical_args_json: "[]".into(),
+            canonical_kwargs_json: "{}".into(),
+        };
+        let check: crate::extensions::HealthCheckResult = serde_json::from_value(json!({
+            "plugin_id": "p", "plugin_name": "P", "check_id": "c", "label": "C", "status": "ok",
+            "checked_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let keys = [("e1", "p1"), ("e1", "p2"), ("e2", "p1")]
+            .map(|(env, plugin)| (env.to_owned(), plugin.to_owned(), "c".to_owned()));
+        // Dashboard reads kept, then which of `keys` are.
+        let kept = |scope: OdooReads<'_>| {
+            let minute = std::time::Duration::from_secs(60);
+            let state = || core.dashboard_rpc_cache.state.lock().unwrap();
+            let (_tx, rx) = tokio::sync::watch::channel(None);
+            state().inflight.insert(rpc_key.clone(), rx);
+            for key in &keys {
+                let since = core.health_check_cache.forgets();
+                core.health_check_cache
+                    .insert(since, key.clone(), minute, check.clone());
+                core.fact_cache.insert(since, key.clone(), minute, None);
+            }
+            core.forget_odoo_reads(scope);
+            let health = keys
+                .each_ref()
+                .map(|k| core.health_check_cache.get(k).is_some());
+            let facts = keys.each_ref().map(|k| core.fact_cache.get(k).is_some());
+            assert_eq!(health, facts);
+            (!state().inflight.is_empty(), facts)
+        };
+        assert_eq!(kept(All), (false, [false; 3]));
+        assert_eq!(kept(Dashboards), (false, [true; 3]));
+        assert_eq!(kept(Plugins), (true, [false; 3]));
+        assert_eq!(kept(Environment("e1")), (true, [false, false, true]));
+        assert_eq!(kept(Plugin("p1")), (false, [false, true, false]));
+    }
+
+    #[test]
     fn canonical_json_normalizes_object_key_order() {
         let mut a = Map::new();
         a.insert("z".into(), json!({"b": 2, "a": 1}));

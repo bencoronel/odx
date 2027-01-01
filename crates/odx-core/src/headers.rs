@@ -1,7 +1,8 @@
 use crate::{
     Core,
-    config::{Environment, VaultData},
+    config::Environment,
     error::{OdxError, Result},
+    vault::VaultData,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ pub struct HeaderSettings {
 /// Non-ASCII placeholder for sensitive values; returning it preserves the stored value. Invalid as an HTTP value.
 pub const MASK: &str = "••••••••••••";
 /// Show allowlisted negotiation, cache, client and trace headers. Treat all others, including custom headers, as sensitive.
-const VISIBLE: [&str; 9] = [
+pub(crate) const VISIBLE: [&str; 9] = [
     "accept",
     "accept-language",
     "cache-control",
@@ -59,6 +60,20 @@ const VISIBLE: [&str; 9] = [
     "x-forwarded-host",
     "x-forwarded-proto",
     "x-request-id",
+];
+/// Transport headers the HTTP client manages.
+pub(crate) const RESERVED: [&str; 10] = [
+    // The client cannot decompress responses.
+    "accept-encoding",
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "trailer",
+    "upgrade",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
 ];
 /// Expose values only for names in `VISIBLE`.
 pub fn is_sensitive(name: &str) -> bool {
@@ -127,20 +142,7 @@ fn validate_entries(headers: &[HeaderEntry]) -> Result<()> {
                 "invalid HTTP header value",
             )
         })?;
-        if matches!(
-            name.as_str(),
-            // The client cannot decompress responses.
-            "accept-encoding"
-                | "host"
-                | "content-length"
-                | "transfer-encoding"
-                | "connection"
-                | "trailer"
-                | "upgrade"
-                | "proxy-authorization"
-                | "proxy-connection"
-                | "te"
-        ) {
+        if RESERVED.contains(&name.as_str()) {
             return Err(OdxError::validation(
                 "validation.headers.reserved_name",
                 "reserved transport header managed by the HTTP client",

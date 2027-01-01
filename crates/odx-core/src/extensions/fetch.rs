@@ -18,6 +18,24 @@ pub(super) fn host_allowed(hosts: &[String], host: &str, port: u16) -> bool {
     })
 }
 
+/// Refuses the headers Odx sets on every call a plugin declares or makes.
+pub(super) fn check_not_reserved(name: &reqwest::header::HeaderName) -> Result<()> {
+    if matches!(
+        name.as_str(),
+        "host" | "content-length" | "connection" | "transfer-encoding"
+    ) {
+        return Err(invalid(format!("Odx sets the {name} header itself")));
+    }
+    Ok(())
+}
+
+/// Whether `name` may name a secret or a credential capture.
+pub(super) fn valid_ident(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// `value` with each `{{secret:NAME}}` replaced by the stored secret.
 pub(super) fn with_secrets(value: &str, secrets: &BTreeMap<String, String>) -> Result<String> {
     const OPEN: &str = "{{secret:";
@@ -95,12 +113,7 @@ impl Core {
         for (name, value) in given {
             let name = reqwest::header::HeaderName::from_bytes(name.trim().as_bytes())
                 .map_err(|_| invalid(format!("header name {name} is not valid")))?;
-            if matches!(
-                name.as_str(),
-                "host" | "content-length" | "connection" | "transfer-encoding"
-            ) {
-                return Err(invalid(format!("Odx sets the {name} header itself")));
-            }
+            check_not_reserved(&name)?;
             let mut value =
                 reqwest::header::HeaderValue::from_str(&with_secrets(&value, &secrets)?)
                     .map_err(|_| invalid(format!("header {name} has a value that is not valid")))?;

@@ -1,10 +1,11 @@
 //! Saved read-only Odoo views (SQL-view style queries) and optional local scheduled monitors.
 use crate::{
+    dashboards::{MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, ViewSchedule, ViewScheduleDraft},
     error::{OdxError, Result},
-    execution::Core,
-    tools::args::{valid_field_path, valid_model, validate_domain},
+    execution::{Core, OdooReads},
+    odoo::vocabulary::{valid_field_path, valid_model, validate_domain},
 };
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -12,67 +13,6 @@ use uuid::Uuid;
 pub const MAX_VIEW_NAME: usize = 120;
 pub const MAX_VIEW_DESCRIPTION: usize = 300;
 pub const MAX_VIEW_LIMIT: u32 = 500;
-pub const MIN_INTERVAL_MINUTES: u32 = 5;
-pub const MAX_INTERVAL_MINUTES: u32 = 10_080; // 7 days
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(
-    test,
-    derive(ts_rs::TS),
-    ts(export, export_to = "../../../apps/desktop/src/bindings/")
-)]
-pub enum AlertCondition {
-    AnyRows,
-    CountAbove {
-        #[cfg_attr(test, ts(as = "u32"))]
-        threshold: u64,
-    },
-    Changed,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(
-    test,
-    derive(ts_rs::TS),
-    ts(export, export_to = "../../../apps/desktop/src/bindings/")
-)]
-pub struct ViewRunSummary {
-    pub environment_id: String,
-    pub environment_name: String,
-    pub at: DateTime<Utc>,
-    #[cfg_attr(test, ts(as = "u32"))]
-    pub count: u64,
-    pub triggered: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub error: Option<String>,
-    /// The last successful count, kept through failed runs so "changed" still compares with it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
-    pub previous_count: Option<u64>,
-    #[cfg_attr(test, ts(as = "u32"))]
-    pub duration_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(
-    test,
-    derive(ts_rs::TS),
-    ts(export, export_to = "../../../apps/desktop/src/bindings/")
-)]
-pub struct ViewSchedule {
-    pub enabled: bool,
-    #[serde(default)]
-    pub environment_ids: Vec<String>,
-    pub interval_minutes: u32,
-    pub alert_on: AlertCondition,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    pub last_run_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    pub last_runs: Vec<ViewRunSummary>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
@@ -109,20 +49,6 @@ pub struct SavedView {
     derive(ts_rs::TS),
     ts(export, export_to = "../../../apps/desktop/src/bindings/")
 )]
-pub struct ViewScheduleDraft {
-    pub enabled: bool,
-    #[serde(default)]
-    pub environment_ids: Vec<String>,
-    pub interval_minutes: u32,
-    pub alert_on: AlertCondition,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[cfg_attr(
-    test,
-    derive(ts_rs::TS),
-    ts(export, export_to = "../../../apps/desktop/src/bindings/")
-)]
 pub struct SavedViewDraft {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -148,32 +74,14 @@ pub struct SavedViewDraft {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg_attr(
-    test,
-    derive(ts_rs::TS),
-    ts(export, export_to = "../../../apps/desktop/src/bindings/")
-)]
 pub struct ViewRunResult {
     pub view_id: String,
     pub environment_id: String,
     pub environment_name: String,
-    #[cfg_attr(test, ts(type = "Array<Record<string, unknown>>"))]
     pub rows: Vec<Value>,
-    #[cfg_attr(test, ts(as = "u32"))]
     pub total_count: u64,
-    #[cfg_attr(test, ts(as = "u32"))]
     pub duration_ms: u64,
     pub at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ViewAlert {
-    pub view_id: String,
-    pub view_name: String,
-    pub environment_id: String,
-    pub environment_name: String,
-    pub count: u64,
-    pub error: Option<String>,
 }
 
 fn empty_array() -> Value {
@@ -246,35 +154,6 @@ impl SavedViewDraft {
             }
         }
         Ok(())
-    }
-}
-
-pub fn should_alert(condition: &AlertCondition, count: u64, previous_count: Option<u64>) -> bool {
-    match condition {
-        AlertCondition::AnyRows => count > 0,
-        AlertCondition::CountAbove { threshold } => count > *threshold,
-        AlertCondition::Changed => previous_count.is_some_and(|prev| prev != count),
-    }
-}
-
-fn should_alert_metric(
-    condition: &AlertCondition,
-    value: f64,
-    rounded_count: u64,
-    previous_count: Option<u64>,
-) -> bool {
-    match condition {
-        AlertCondition::AnyRows => value.is_finite() && value > 0.0,
-        AlertCondition::CountAbove { threshold } => value.is_finite() && value > *threshold as f64,
-        AlertCondition::Changed => previous_count.is_some_and(|prev| prev != rounded_count),
-    }
-}
-
-fn kpi_metric_count(value: f64) -> u64 {
-    if value.is_finite() && value >= 0.0 {
-        value.min(u64::MAX as f64).round() as u64
-    } else {
-        0
     }
 }
 
@@ -372,20 +251,12 @@ impl Core {
             saved = Some(view);
             Ok(())
         })?;
-        self.dashboard_rpc_cache.clear();
+        self.forget_odoo_reads(OdooReads::Dashboards);
         saved.ok_or(OdxError::Persistence)
     }
 
-    pub async fn delete_view(&self, id: &str) -> Result<()> {
-        self.delete_dashboard(id).await
-    }
-
-    /// Execute a saved view in read-only mode against one environment.
-    pub async fn run_view(&self, view_id: &str, environment_id: &str) -> Result<ViewRunResult> {
-        self.run_view_as(view_id, environment_id, None).await
-    }
-
-    /// `run_view` for an MCP client: its reads are audited as its own and never come from the desktop's cache.
+    /// Execute a saved view in read-only mode against one environment. An MCP client's reads are audited as its own and
+    /// never come from the desktop's cache.
     pub(crate) async fn run_view_as(
         &self,
         view_id: &str,
@@ -434,154 +305,12 @@ impl Core {
             at: now,
         })
     }
-
-    /// Run all enabled scheduled dashboards/views that are due, persist summaries, and return triggered alerts.
-    pub async fn run_due_views(&self) -> Result<Vec<ViewAlert>> {
-        let now = Utc::now();
-        let due: Vec<(crate::dashboards::Dashboard, Vec<(String, String)>)> = {
-            let s = self.inner.lock().await;
-            let Ok(v) = s.vault() else {
-                return Ok(Vec::new());
-            };
-            let data = v.data();
-            data.dashboards
-                .iter()
-                .filter_map(|dash| {
-                    let sched = dash.schedule.as_ref()?;
-                    if !sched.enabled || sched.environment_ids.is_empty() {
-                        return None;
-                    }
-                    let is_due = sched.last_run_at.is_none_or(|last| {
-                        now - last >= Duration::minutes(i64::from(sched.interval_minutes))
-                    });
-                    if !is_due {
-                        return None;
-                    }
-                    let targets: Vec<(String, String)> = sched
-                        .environment_ids
-                        .iter()
-                        .filter_map(|id| {
-                            data.environments
-                                .iter()
-                                .find(|e| &e.id == id)
-                                .map(|e| (e.id.clone(), e.name.clone()))
-                        })
-                        .collect();
-                    if targets.is_empty() {
-                        None
-                    } else {
-                        Some((dash.clone(), targets))
-                    }
-                })
-                .collect()
-        };
-
-        let mut alerts = Vec::new();
-        for (dash, targets) in due {
-            let Some(sched) = &dash.schedule else {
-                continue;
-            };
-            let Some(widget) = dash.monitor_widget().cloned() else {
-                continue;
-            };
-            let mut summaries = Vec::with_capacity(targets.len());
-            for (env_id, env_name) in targets {
-                let prev = sched
-                    .last_runs
-                    .iter()
-                    .find(|r| r.environment_id == env_id)
-                    .and_then(|r| match r.error {
-                        None => Some(r.count),
-                        Some(_) => r.previous_count,
-                    });
-                let env = crate::dashboards::WidgetEnvironment {
-                    id: env_id.clone(),
-                    name: env_name.clone(),
-                };
-                let ctx = crate::dashboards::ParamContext::new(
-                    &dash.params,
-                    &std::collections::BTreeMap::new(),
-                    chrono::Local::now().date_naive(),
-                );
-                let run = self.execute_bound(&widget, &[env], &ctx, 0, None).await;
-                if let Some(msg) = run.error {
-                    alerts.push(ViewAlert {
-                        view_id: dash.id.clone(),
-                        view_name: dash.name.clone(),
-                        environment_id: env_id.clone(),
-                        environment_name: env_name.clone(),
-                        count: 0,
-                        error: Some(msg.clone()),
-                    });
-                    summaries.push(ViewRunSummary {
-                        environment_id: env_id,
-                        environment_name: env_name,
-                        at: run.at,
-                        count: 0,
-                        triggered: true,
-                        error: Some(msg),
-                        previous_count: prev,
-                        duration_ms: run.duration_ms,
-                    });
-                } else {
-                    let (count, triggered) = match run.data {
-                        Some(crate::dashboards::WidgetRunData::Table { total_count, .. }) => (
-                            total_count,
-                            should_alert(&sched.alert_on, total_count, prev),
-                        ),
-                        Some(crate::dashboards::WidgetRunData::Kpi { values }) => {
-                            let val = values.first().map_or(0.0, |v| v.value);
-                            let count = kpi_metric_count(val);
-                            (
-                                count,
-                                should_alert_metric(&sched.alert_on, val, count, prev),
-                            )
-                        }
-                        Some(crate::dashboards::WidgetRunData::Chart { total_count, .. }) => (
-                            total_count,
-                            should_alert(&sched.alert_on, total_count, prev),
-                        ),
-                        _ => (0, should_alert(&sched.alert_on, 0, prev)),
-                    };
-                    if triggered {
-                        alerts.push(ViewAlert {
-                            view_id: dash.id.clone(),
-                            view_name: dash.name.clone(),
-                            environment_id: env_id.clone(),
-                            environment_name: env_name.clone(),
-                            count,
-                            error: None,
-                        });
-                    }
-                    summaries.push(ViewRunSummary {
-                        environment_id: env_id,
-                        environment_name: env_name,
-                        at: run.at,
-                        count,
-                        triggered,
-                        error: None,
-                        previous_count: None,
-                        duration_ms: run.duration_ms,
-                    });
-                }
-            }
-            let mut s = self.inner.lock().await;
-            if let Ok(v) = s.vault_mut()
-                && let Err(error) = v.record_monitor_run(&dash.id, now, summaries)
-            {
-                crate::log(format_args!(
-                    "the results of monitor {} were not saved: {error}",
-                    dash.id
-                ));
-            }
-        }
-        Ok(alerts)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dashboards::AlertCondition;
     use serde_json::json;
 
     #[test]
@@ -642,57 +371,6 @@ mod tests {
         assert!(draft(json!(["&&"]), &[]).validate().is_err());
     }
 
-    #[test]
-    fn alert_conditions_evaluate_accurately() {
-        assert!(!should_alert(&AlertCondition::AnyRows, 0, None));
-        assert!(should_alert(&AlertCondition::AnyRows, 1, None));
-        assert!(!should_alert(
-            &AlertCondition::CountAbove { threshold: 5 },
-            5,
-            None
-        ));
-        assert!(should_alert(
-            &AlertCondition::CountAbove { threshold: 5 },
-            6,
-            None
-        ));
-        assert!(!should_alert(&AlertCondition::Changed, 3, None));
-        assert!(!should_alert(&AlertCondition::Changed, 3, Some(3)));
-        assert!(should_alert(&AlertCondition::Changed, 4, Some(3)));
-
-        // Fractional f64 KPI values trigger CountAbove and AnyRows without truncation loss.
-        assert!(should_alert_metric(
-            &AlertCondition::AnyRows,
-            0.4,
-            kpi_metric_count(0.4),
-            None
-        ));
-        assert!(should_alert_metric(
-            &AlertCondition::CountAbove { threshold: 10 },
-            10.2,
-            kpi_metric_count(10.2),
-            None
-        ));
-        assert!(!should_alert_metric(
-            &AlertCondition::CountAbove { threshold: 10 },
-            10.0,
-            kpi_metric_count(10.0),
-            None
-        ));
-        assert!(!should_alert_metric(
-            &AlertCondition::Changed,
-            10.2,
-            kpi_metric_count(10.2),
-            Some(10)
-        ));
-        assert!(should_alert_metric(
-            &AlertCondition::Changed,
-            15.6,
-            kpi_metric_count(15.6),
-            Some(10)
-        ));
-    }
-
     #[tokio::test]
     async fn saved_views_persist_across_vault_reopen() {
         let tmp = tempfile::tempdir().unwrap();
@@ -729,7 +407,56 @@ mod tests {
         assert_eq!(views[0].id, created.id);
         assert_eq!(views[0].model, "mail.mail");
         assert!(views[0].schedule.as_ref().unwrap().enabled);
-        reopened.delete_view(&created.id).await.unwrap();
+        reopened.delete_dashboard(&created.id).await.unwrap();
         assert!(reopened.views().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn saving_a_view_keeps_the_monitor_state_and_its_own_rules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let core = Core::new(tmp.path().join("vault.sqlite3")).unwrap();
+        core.create("fixture password").await.unwrap();
+        let draft = |id: Option<&str>, minutes: u32| -> SavedViewDraft {
+            serde_json::from_value(json!({
+                "id": id, "name": "Orders", "model": "sale.order",
+                "schedule": {"enabled": true, "environment_ids": ["e"], "interval_minutes": minutes,
+                             "alert_on": {"kind": "any_rows"}}
+            }))
+            .unwrap()
+        };
+        let id = core.save_view(draft(None, 15)).await.unwrap().id;
+        let ran_at = Utc::now();
+        {
+            let mut s = core.inner.lock().await;
+            let run = serde_json::from_value(json!({
+                "environment_id": "e", "environment_name": "E", "at": ran_at, "count": 7,
+                "triggered": true, "duration_ms": 1
+            }))
+            .unwrap();
+            s.vault_mut()
+                .unwrap()
+                .record_monitor_run(&id, ran_at, vec![run])
+                .unwrap();
+        }
+        core.save_view(draft(Some(&id), 30)).await.unwrap();
+        let schedule = core.views().await.unwrap().remove(0).schedule.unwrap();
+        assert_eq!(schedule.interval_minutes, 30);
+        assert_eq!(schedule.last_run_at, Some(ran_at));
+        assert_eq!(schedule.last_runs[0].count, 7);
+
+        // Its errors are the view's, not the dashboard's.
+        let error = core.save_view(draft(Some(&id), 1)).await.unwrap_err();
+        assert_eq!(error.code(), "validation.view.interval_invalid");
+        // Dashboards refuse this order and this many fields; views have always taken them.
+        let loose = SavedViewDraft {
+            order: Some("name sideways".into()),
+            fields: (0..51).map(|i| format!("f{i}")).collect(),
+            ..draft(None, 15)
+        };
+        let loose = core.save_view(loose).await.unwrap().id;
+        let stored = core.dashboard(&loose).await.unwrap().unwrap();
+        for widget in &stored.widgets {
+            assert!(crate::dashboards::validate_widget(widget).is_err());
+        }
     }
 }

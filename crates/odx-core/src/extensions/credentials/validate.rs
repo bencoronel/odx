@@ -180,7 +180,7 @@ fn clean_save_as(save_as: Option<&str>) -> Result<Option<String>> {
     let Some(name) = trimmed(save_as) else {
         return Ok(None);
     };
-    if !valid_ident(name) {
+    if !fetch::valid_ident(name) {
         return Err(invalid("save_as must be 1 to 40 letters, digits or _"));
     }
     Ok(Some(name.to_owned()))
@@ -279,12 +279,7 @@ fn clean_credential_step(
             for (k, v) in headers {
                 let name = HeaderName::from_bytes(k.trim().as_bytes())
                     .map_err(|_| invalid(format!("http step header {k} is not valid")))?;
-                if matches!(
-                    name.as_str(),
-                    "host" | "content-length" | "connection" | "transfer-encoding"
-                ) {
-                    return Err(invalid(format!("Odx sets the {name} header itself")));
-                }
+                fetch::check_not_reserved(&name)?;
                 check_line(v, "http header value", 4096, true, earlier)?;
                 clean_headers.insert(k.trim().to_owned(), v.clone());
             }

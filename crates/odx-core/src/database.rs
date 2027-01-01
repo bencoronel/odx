@@ -1,7 +1,7 @@
 //! Shared SQLCipher connection for configuration and audit while unlocked.
 use crate::{
-    config::VaultData,
     error::{OdxError, Result},
+    vault::VaultData,
 };
 use rusqlite::{Connection, OpenFlags, Transaction};
 use std::{

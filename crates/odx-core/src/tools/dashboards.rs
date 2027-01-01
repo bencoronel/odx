@@ -2,15 +2,12 @@
 use crate::{
     clients::{Capability, ClientIdentity},
     dashboards::{
-        CONFLICT, Dashboard, DashboardDraft, DashboardParam, DashboardWidget, ParamKind, WidgetSpec,
+        CONFLICT, Dashboard, DashboardDraft, DashboardParam, DashboardWidget, ParamKind,
+        ViewScheduleDraft, WidgetSpec,
     },
-    execution::Core,
+    execution::{Core, DesktopRequest},
     output::{ErrorCode, Outcome, ToolError, ToolOutput},
-    tools::{
-        args::{Args, common},
-        terminal::DesktopRequest,
-    },
-    views::ViewScheduleDraft,
+    tools::args::{Args, common},
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -87,7 +84,7 @@ fn resolve_widget_envs(
             }
             granted
                 .iter()
-                .find(|e| e.id == raw || e.name.eq_ignore_ascii_case(raw))
+                .find(|e| e.is_called(raw))
                 .map(|e| e.id.clone())
                 .ok_or_else(|| {
                     ToolError::new(
@@ -180,7 +177,7 @@ fn resolve_param_envs(
             let raw = environment_id.trim().to_owned();
             *environment_id = granted
                 .iter()
-                .find(|e| e.id == raw || e.name.eq_ignore_ascii_case(&raw))
+                .find(|e| e.is_called(&raw))
                 .map(|e| e.id.clone())
                 .ok_or_else(|| {
                     ToolError::new(
@@ -202,7 +199,7 @@ fn resolve_param_envs(
     Ok(())
 }
 
-fn schedule_draft(s: Option<crate::views::ViewSchedule>) -> Option<ViewScheduleDraft> {
+fn schedule_draft(s: Option<crate::dashboards::ViewSchedule>) -> Option<ViewScheduleDraft> {
     s.map(|s| ViewScheduleDraft {
         enabled: s.enabled,
         environment_ids: s.environment_ids,
@@ -221,10 +218,7 @@ impl Core {
             return Ok(None);
         };
         let envs = self.environments_for_client(client).await?;
-        if let Some(found) = envs
-            .iter()
-            .find(|e| e.id == raw || e.name.eq_ignore_ascii_case(raw))
-        {
+        if let Some(found) = envs.iter().find(|e| e.is_called(raw)) {
             return Ok(Some(found.id.clone()));
         }
         Err(ToolError::invalid(format!(

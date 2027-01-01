@@ -2,10 +2,10 @@
 //! the user turns it on, in the window, after reviewing its permissions.
 use crate::{
     clients::{Capability, ClientIdentity},
-    execution::Core,
+    execution::{Core, DesktopRequest},
     extensions::{BUILTIN_THEMES, Plugin, PluginDraft, PluginPermission, THEME_TOKENS, ThemeDraft},
     output::{ErrorCode, MAX_OUTPUT, Outcome, ToolError, ToolOutput},
-    tools::{args::Args, terminal::DesktopRequest},
+    tools::args::Args,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -241,10 +241,62 @@ impl Core {
             .iter()
             .map(|p| {
                 let (resources, prompts) = mcp_context_summary(p);
+                // No `..`: a new field does not compile until someone decides whether agents see it here.
+                let Plugin {
+                    id,
+                    name,
+                    description,
+                    icon,
+                    html,
+                    permissions,
+                    models,
+                    placements,
+                    table_views,
+                    actions,
+                    hosts,
+                    tools,
+                    environments: _,
+                    credential_flows,
+                    rule_packs,
+                    health_checks,
+                    environment_sources,
+                    resources: _,
+                    prompts: _,
+                    environment_facts,
+                    context_rules,
+                    links,
+                    events,
+                    enabled,
+                    code_updates: _,
+                    author,
+                    updated_at,
+                } = p;
                 json!({
-                    "id": p.id, "name": p.name, "description": p.description, "icon": p.icon,
-                    "permissions": p.permissions, "models": p.models, "placements": p.placements, "table_views": p.table_views, "actions": p.actions, "hosts": p.hosts, "credential_flows": p.credential_flows, "rule_packs": p.rule_packs, "health_checks": p.health_checks, "environment_sources": p.environment_sources, "resources": resources, "prompts": prompts, "environment_facts": p.environment_facts, "context_rules": p.context_rules, "links": p.links, "events": p.events, "enabled": p.enabled,
-                    "author": p.author, "updated_at": p.updated_at, "html_bytes": p.html.len(),
+                    "id": id,
+                    "name": name,
+                    "description": description,
+                    "icon": icon,
+                    "permissions": permissions,
+                    "models": models,
+                    "placements": placements,
+                    "table_views": table_views,
+                    "actions": actions,
+                    "hosts": hosts,
+                    "tools": tools,
+                    "credential_flows": credential_flows,
+                    "rule_packs": rule_packs,
+                    "health_checks": health_checks,
+                    "environment_sources": environment_sources,
+                    "resources": resources,
+                    "prompts": prompts,
+                    "environment_facts": environment_facts,
+                    "context_rules": context_rules,
+                    "links": links,
+                    "events": events,
+                    "enabled": enabled,
+                    "author": author,
+                    "updated_at": updated_at,
+                    "html_bytes": html.len(),
                 })
             })
             .collect();

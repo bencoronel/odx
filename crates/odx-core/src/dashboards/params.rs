@@ -1,14 +1,20 @@
 //! Dashboard pages and parameters. A parameter is a value the user picks in the filter bar (a month, an
 //! option, records, text) that widget domains use through `{{param:id}}` placeholders.
 use crate::error::{OdxError, Result};
-use chrono::{Datelike, Days, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub const MAX_PAGES: usize = 20;
 pub const MAX_PARAMS: usize = 15;
-const MAX_OPTIONS: usize = 200;
+pub(crate) const MAX_OPTIONS: usize = 200;
+/// Letters, digits, `_` or `-` of a page or parameter id.
+pub(crate) const MAX_PARAM_ID: usize = 40;
+/// Characters of a page title or a parameter label.
+pub(crate) const MAX_PARAM_LABEL: usize = 60;
+/// Characters of a select option's value, and of its label.
+pub(crate) const MAX_OPTION_TEXT: usize = 120;
 
 /// A screen of a dashboard; widgets name the page they sit on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,7 +110,7 @@ pub struct DashboardParam {
 
 fn valid_id(raw: &str) -> bool {
     !raw.is_empty()
-        && raw.len() <= 40
+        && raw.len() <= MAX_PARAM_ID
         && raw.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
         && raw
             .bytes()
@@ -122,7 +128,7 @@ pub(crate) fn validate_pages(pages: &[DashboardPage]) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for p in pages {
         let title = p.title.trim();
-        if !valid_id(p.id.trim()) || title.is_empty() || title.chars().count() > 60 {
+        if !valid_id(p.id.trim()) || title.is_empty() || title.chars().count() > MAX_PARAM_LABEL {
             return Err(invalid(
                 "a page needs a simple id and a title of 1 to 60 characters",
             ));
@@ -141,7 +147,7 @@ pub(crate) fn validate_params(params: &[DashboardParam]) -> Result<()> {
     let mut seen = std::collections::HashSet::new();
     for p in params {
         let label = p.label.trim();
-        if !valid_id(p.id.trim()) || label.is_empty() || label.chars().count() > 60 {
+        if !valid_id(p.id.trim()) || label.is_empty() || label.chars().count() > MAX_PARAM_LABEL {
             return Err(invalid(
                 "a parameter needs a simple id and a label of 1 to 60 characters",
             ));
@@ -158,9 +164,9 @@ pub(crate) fn validate_params(params: &[DashboardParam]) -> Result<()> {
                     let val = opt.value.trim();
                     let lbl = opt.label.trim();
                     if val.is_empty()
-                        || val.chars().count() > 120
+                        || val.chars().count() > MAX_OPTION_TEXT
                         || lbl.is_empty()
-                        || lbl.chars().count() > 120
+                        || lbl.chars().count() > MAX_OPTION_TEXT
                     {
                         return Err(invalid(
                             "each select option needs a value and label of 1 to 120 characters",
@@ -177,7 +183,7 @@ pub(crate) fn validate_params(params: &[DashboardParam]) -> Result<()> {
             }
             // An exported dashboard blanks the environment: the filter stays off until one is set.
             ParamKind::Record { model, domain, .. } => {
-                if !crate::tools::args::valid_model(model.trim()) {
+                if !crate::odoo::vocabulary::valid_model(model.trim()) {
                     return Err(invalid("a record parameter needs a model"));
                 }
                 if !domain.is_array() {
@@ -357,29 +363,16 @@ pub(crate) fn used_params(spec: &super::WidgetSpec, defs: &[DashboardParam]) -> 
         super::WidgetSpec::Kpi {
             domain,
             compare_param,
-            target,
             ..
         } => {
             collect_domain_params(domain, &mut found);
             if let Some(p) = compare_param {
                 found.push(p.trim().to_owned());
             }
-            if let Some(Value::String(t)) = target {
-                collect_template_param_refs(t, &mut found);
-            }
         }
-        super::WidgetSpec::Table {
-            domain, columns, ..
-        } => {
-            collect_domain_params(domain, &mut found);
-            for col in columns {
-                collect_template_param_refs(&col.expr, &mut found);
-                if let Some(tone) = &col.tone {
-                    collect_template_param_refs(tone, &mut found);
-                }
-            }
-        }
-        super::WidgetSpec::Chart { domain, .. } | super::WidgetSpec::Pivot { domain, .. } => {
+        super::WidgetSpec::Table { domain, .. }
+        | super::WidgetSpec::Chart { domain, .. }
+        | super::WidgetSpec::Pivot { domain, .. } => {
             collect_domain_params(domain, &mut found);
         }
         super::WidgetSpec::Text { template, datasets } => {
@@ -625,6 +618,65 @@ impl ParamContext {
     }
 }
 
+/// Replace `{{today}}` and `{{days_ago:N}}` against `today` inside domain strings, and `{{now}}` and
+/// `{{hours_ago:N}}` against `now`, in UTC as Odoo stores datetimes. Tools pass the UTC day; dashboards
+/// the local one, as `ParamContext`, `Expr::eval` and `Template::render` use.
+pub(crate) fn expand_domain_placeholders(
+    value: &Value,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Value {
+    match value {
+        Value::String(s) => Value::String(expand_string(s, today, now)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|v| expand_domain_placeholders(v, today, now))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), expand_domain_placeholders(v, today, now)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn expand_string(input: &str, today: NaiveDate, now: DateTime<Utc>) -> String {
+    if !input.contains("{{") {
+        return input.to_owned();
+    }
+    let mut out = input
+        .replace("{{today}}", &today.format("%Y-%m-%d").to_string())
+        .replace("{{now}}", &now.format("%Y-%m-%d %H:%M:%S").to_string());
+    // Expand {{days_ago:N}} and {{hours_ago:N}}
+    for prefix in ["{{days_ago:", "{{hours_ago:"] {
+        while let Some(start) = out.find(prefix) {
+            let rest = &out[start + prefix.len()..];
+            let Some(end) = rest.find("}}") else {
+                break;
+            };
+            let raw_n = rest[..end].trim();
+            let Ok(n) = raw_n.parse::<i64>() else {
+                break;
+            };
+            let clamped = n.clamp(0, 3650);
+            let formatted = if prefix == "{{days_ago:" {
+                (today - Duration::days(clamped))
+                    .format("%Y-%m-%d")
+                    .to_string()
+            } else {
+                (now - Duration::hours(clamped))
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            };
+            out.replace_range(start..start + prefix.len() + end + 2, &formatted);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,10 +890,20 @@ mod tests {
         .unwrap();
         let spec: super::super::WidgetSpec = serde_json::from_value(json!({
             "kind": "kpi", "model": "sale.order", "compare_param": "mes",
+            "target": "concat('{{param:user}}')",
             "domain": [["name", "ilike", "{{param: q}}"], ["x", "=", "{{param:mesa}}"]]
         }))
         .unwrap();
         assert_eq!(used_params(&spec, &defs), ["mes", "q"]);
+
+        // Nor do a target or computed columns: parameters are never bound there.
+        let table: super::super::WidgetSpec = serde_json::from_value(json!({
+            "kind": "table", "model": "sale.order", "fields": ["name"],
+            "domain": [["name", "ilike", "{{param:q}}"]],
+            "columns": [{"name": "c", "expr": "concat('{{param:user}}')", "tone": "'{{param:mes}}'"}]
+        }))
+        .unwrap();
+        assert_eq!(used_params(&table, &defs), ["q"]);
 
         // Markdown prose and artifact HTML mentioning param:id must not produce false positives.
         let md: super::super::WidgetSpec = serde_json::from_value(json!({
@@ -867,5 +929,27 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(used_params(&text, &defs), ["mes", "q"]);
+    }
+
+    #[test]
+    fn expands_date_and_time_placeholders_in_domains() {
+        use chrono::TimeZone;
+        let now = Utc.with_ymd_and_hms(2026, 11, 26, 14, 30, 0).unwrap();
+        let domain = json!([
+            ["create_date", ">=", "{{days_ago:7}}"],
+            ["write_date", "<=", "{{hours_ago:2}}"],
+            ["date", "=", "{{today}}"],
+            ["state", "=", "draft"]
+        ]);
+        let expanded = expand_domain_placeholders(&domain, now.date_naive(), now);
+        assert_eq!(
+            expanded,
+            json!([
+                ["create_date", ">=", "2026-11-19"],
+                ["write_date", "<=", "2026-11-26 12:30:00"],
+                ["date", "=", "2026-11-26"],
+                ["state", "=", "draft"]
+            ])
+        );
     }
 }

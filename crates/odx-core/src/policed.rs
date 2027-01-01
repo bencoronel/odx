@@ -2,18 +2,25 @@
 //! Terminal, a saved view or monitor, or an agent's `terminal_run`. Credentials rejection, field
 //! protection, relational domain paths, block rules, audit and the pre-send policy re-check live here only.
 use crate::ErrorCode;
-use crate::tools::args::kw;
 use crate::{
     audit::{AuditDetails, AuditOutcome},
     clients::ClientIdentity,
-    config::Protocol,
+    config::{Environment, Protocol},
     error::OdxError,
-    execution::{AuditedCall, Core, Upstream},
+    execution::{AuditedCall, Core, Target, Upstream},
+    odoo::vocabulary::{has_relational_delete, is_identifier, valid_model},
     output::{Outcome, ToolError},
     policy,
-    tools::registry::Target,
 };
 use serde_json::{Map, Value, json};
+
+/// Named arguments of a call.
+pub(crate) fn kw(pairs: &[(&str, Value)]) -> Map<String, Value> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
+}
 
 type UidArgs<'a> = Box<dyn Fn(Option<i64>) -> Value + Send + Sync + 'a>;
 
@@ -111,6 +118,36 @@ impl Core {
         })
     }
 
+    /// Deny and audit API-key generation/exposure in every mode. No approval request or Odoo call is made.
+    pub(crate) async fn reject_credential_call(
+        &self,
+        client: Option<&str>,
+        env: &Environment,
+        model: &str,
+        method: &str,
+        args: &Value,
+        kwargs: &Value,
+    ) -> Result<(), ToolError> {
+        if !policy::is_credential_call(model, method) {
+            return Ok(());
+        }
+        self.log_as(
+            client,
+            &env.id,
+            &format!("{method}:{model}"),
+            AuditOutcome::Denied,
+            AuditDetails::call(env, model, method, args, kwargs),
+        )
+        .await?;
+        Err(ToolError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "{model}.{method} generates or exposes Odoo API keys; Odx never returns credentials to clients and denies this in every mode, without approval"
+            ),
+            Outcome::NotSent,
+        ))
+    }
+
     /// Read with permissions, audit and pre-send revision checks; discards the response size.
     pub(crate) async fn read_call(
         &self,
@@ -143,7 +180,7 @@ impl Core {
         let (context, context_rules) = self
             .effective_context(&env, &target.global, call_context, model, method)
             .await?;
-        if write && crate::tools::mutations::has_relational_delete(&context) {
+        if write && has_relational_delete(&context) {
             return Err(ToolError::invalid(
                 "context cannot contain relational delete commands; send them in values",
             ));
@@ -221,11 +258,7 @@ impl Core {
             for path in domain_paths {
                 let mut current = model.to_owned();
                 let parts: Vec<_> = path.split('.').collect();
-                if parts.len() > 16
-                    || parts
-                        .iter()
-                        .any(|part| !crate::tools::args::is_identifier(part, false))
-                {
+                if parts.len() > 16 || parts.iter().any(|part| !is_identifier(part, false)) {
                     return Err(denied("invalid relational domain path"));
                 }
                 for (index, field) in parts.iter().enumerate() {
@@ -259,7 +292,7 @@ impl Core {
                         let relation = definition
                             .get("relation")
                             .and_then(Value::as_str)
-                            .filter(|v| crate::tools::args::valid_model(v))
+                            .filter(|v| valid_model(v))
                             .ok_or_else(|| denied("relation target unavailable"))?;
                         current = relation.to_owned();
                     }

@@ -5,7 +5,6 @@ pub(crate) mod dispatch;
 pub(crate) mod extensions;
 pub(crate) mod files;
 pub mod mutations;
-pub(crate) mod nested;
 pub(crate) mod onchange;
 pub(crate) mod query;
 pub(crate) mod read;

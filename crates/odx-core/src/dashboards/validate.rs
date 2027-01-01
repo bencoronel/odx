@@ -3,16 +3,19 @@ use super::{
     ArtifactDataset, ArtifactDatasetKind, DashboardDraft, DashboardWidget, KpiAggregate,
     MAX_ARTIFACT_DATASETS, MAX_ARTIFACT_HEIGHT, MAX_ARTIFACT_HTML_LEN, MAX_ARTIFACT_MODELS,
     MAX_CHART_LIMIT, MAX_DASHBOARD_DESCRIPTION, MAX_DASHBOARD_NAME, MAX_DASHBOARD_TAGS,
-    MAX_MARKDOWN_LEN, MAX_WIDGET_DESCRIPTION, MAX_WIDGET_ENVIRONMENTS, MAX_WIDGET_TITLE,
-    MAX_WIDGETS_PER_DASHBOARD, MIN_ARTIFACT_HEIGHT, ParamKind, WidgetAction, WidgetSpec,
+    MAX_INTERVAL_MINUTES, MAX_MARKDOWN_LEN, MAX_WIDGET_DESCRIPTION, MAX_WIDGET_ENVIRONMENTS,
+    MAX_WIDGET_TITLE, MAX_WIDGETS_PER_DASHBOARD, MIN_ARTIFACT_HEIGHT, MIN_INTERVAL_MINUTES,
+    ParamKind, WidgetAction, WidgetSpec,
     expr::Expr,
     params::{validate_pages, validate_params},
     template::Template,
 };
 use crate::{
     error::{OdxError, Result},
-    tools::args::{valid_field_path, valid_model, validate_domain},
-    views::{MAX_INTERVAL_MINUTES, MAX_VIEW_LIMIT, MIN_INTERVAL_MINUTES},
+    odoo::vocabulary::{
+        valid_aggregate, valid_field_path, valid_groupby, valid_model, validate_domain,
+    },
+    views::MAX_VIEW_LIMIT,
 };
 use serde_json::Value;
 
@@ -66,14 +69,12 @@ fn valid_table_order(order: Option<&str>) -> bool {
 }
 
 fn valid_group_order(order: Option<&str>) -> bool {
-    valid_order_with(order, false, |f| {
-        crate::tools::composite::valid_aggregate(f) || crate::tools::composite::valid_groupby(f)
-    })
+    valid_order_with(order, false, |f| valid_aggregate(f) || valid_groupby(f))
 }
 
 /// A read_group groupby (`field` or `field:granularity`), as the read_group tool accepts it.
 fn valid_groupby_expr(raw: &str) -> bool {
-    crate::tools::composite::valid_groupby(raw.trim())
+    valid_groupby(raw.trim())
 }
 
 /// The model and domain every Odoo-reading widget has.
@@ -161,11 +162,7 @@ pub(crate) fn validate_dataset(ds: &ArtifactDataset) -> Result<()> {
                     "invalid groupby expression",
                 ));
             }
-            if ds.fields.len() > MAX_FIELDS
-                || ds
-                    .fields
-                    .iter()
-                    .any(|f| !crate::tools::composite::valid_aggregate(f.trim()))
+            if ds.fields.len() > MAX_FIELDS || ds.fields.iter().any(|f| !valid_aggregate(f.trim()))
             {
                 return Err(OdxError::validation(
                     "validation.dashboard.fields_invalid",
@@ -352,14 +349,13 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
         }
         WidgetSpec::Text { template, datasets } => {
             if template.len() > MAX_MARKDOWN_LEN {
-                return Err(invalid_widget("text template exceeds 20,000 bytes"));
+                return Err(invalid_template(
+                    "exceeds 20,000 bytes",
+                    "text template exceeds 20,000 bytes",
+                ));
             }
-            Template::parse(template).map_err(|e| {
-                OdxError::validation(
-                    "validation.dashboard.widget_invalid",
-                    format!("template: {e}"),
-                )
-            })?;
+            Template::parse(template)
+                .map_err(|e| invalid_template(&e.to_string(), format!("template: {e}")))?;
             validate_datasets(widget, datasets)?;
         }
         WidgetSpec::Markdown { content, .. } => {
@@ -411,6 +407,15 @@ pub fn validate_widget(widget: &DashboardWidget) -> Result<()> {
 
 fn invalid_widget(msg: &'static str) -> OdxError {
     OdxError::validation("validation.dashboard.widget_invalid", msg)
+}
+
+/// A text widget's template error; the window shows `reason`.
+fn invalid_template(reason: &str, message: impl Into<String>) -> OdxError {
+    OdxError::validation_with_params(
+        "validation.dashboard.template_invalid",
+        serde_json::json!({ "reason": reason }),
+        message,
+    )
 }
 
 fn validate_datasets(widget: &DashboardWidget, datasets: &[ArtifactDataset]) -> Result<()> {
@@ -747,5 +752,22 @@ mod tests {
             .validate()
             .unwrap_err();
         assert_eq!(err.code(), "validation.dashboard.too_large");
+    }
+
+    #[test]
+    fn a_broken_template_tells_the_window_why_and_mcp_clients_as_before() {
+        let widget: DashboardWidget = serde_json::from_value(json!({
+            "id": "w", "title": "T", "col_span": 6, "environment_ids": [],
+            "spec": {"kind": "text", "template": "{{#if x}}never closed", "datasets": []}
+        }))
+        .unwrap();
+        let error = validate_widget(&widget).unwrap_err();
+        assert_eq!(error.code(), "validation.dashboard.template_invalid");
+        let reason = error.ui_params()["reason"].as_str().unwrap().to_owned();
+        assert!(!reason.is_empty());
+        let tool = crate::output::ToolError::from(error);
+        assert_eq!(tool.message, format!("template: {reason}"));
+        assert_eq!(tool.envelope("r")["error"]["code"], "invalid_arguments");
+        assert!(!tool.envelope("r").to_string().contains("template_invalid"));
     }
 }

@@ -3,10 +3,10 @@ use crate::ErrorCode;
 use crate::{
     clients::Capability,
     error::{OdxError, Result},
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::{is_read_method, valid_method, valid_model},
     output::{Outcome, ToolError},
     policed::CallSpec,
-    tools::registry::{Target, is_read_method},
 };
 use chrono::{DateTime, Utc};
 use rusqlite::OptionalExtension;
@@ -268,10 +268,10 @@ impl Core {
         call: ShellCall,
         via: Option<&str>,
     ) -> Result<ShellResult, ToolError> {
-        if !crate::tools::args::valid_model(&call.model) {
+        if !valid_model(&call.model) {
             return Err(ToolError::invalid(format!("invalid model: {}", call.model)));
         }
-        if !crate::tools::args::valid_method(&call.method) {
+        if !valid_method(&call.method) {
             return Err(ToolError::invalid(format!(
                 "method not allowed: {} (private methods are not exposed)",
                 call.method
@@ -290,14 +290,8 @@ impl Core {
             let v = s.vault()?;
             // The app already limits agents to their grant; the core checks again, as for any client call.
             if let Some(client_id) = &actor {
-                let grant = v
-                    .data()
-                    .clients
-                    .iter()
-                    .find(|g| {
-                        &g.id == client_id && !g.revoked && Some(g.revision) == call.client_revision
-                    })
-                    .ok_or(OdxError::Unauthorized)?;
+                let revision = call.client_revision.ok_or(OdxError::Unauthorized)?;
+                let grant = crate::clients::current_grant(v.data(), client_id, revision)?;
                 let in_scope =
                     grant.all_environments || grant.environment_ids.contains(&call.environment_id);
                 let capability = if write {

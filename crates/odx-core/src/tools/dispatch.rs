@@ -1,12 +1,12 @@
-//! Tool dispatch: grant checks, target resolution and the credential-call guard.
-use super::registry::{Access, Target, is_read_method, tool};
+//! Tool dispatch: grant checks and target resolution.
+use super::registry::{Access, tool};
 use crate::ErrorCode;
-use crate::audit::{AuditDetails, AuditOutcome};
 use crate::{
     clients::{Capability, ClientIdentity},
     config::Environment,
     error::OdxError,
-    execution::Core,
+    execution::{Core, Target},
+    odoo::vocabulary::is_read_method,
     output::{Outcome, ToolError, ToolOutput},
     policy,
     tools::args::{Args, common},
@@ -167,24 +167,6 @@ impl Core {
         }
     }
 
-    /// Current grant; fail if the token was replaced or revoked after authentication.
-    pub(crate) async fn current_grant(
-        &self,
-        client: &ClientIdentity,
-    ) -> Result<(Vec<String>, Vec<Capability>), ToolError> {
-        let s = self.inner.lock().await;
-        let v = s.vault()?;
-        let grant = v
-            .data()
-            .clients
-            .iter()
-            .find(|g| g.id == client.client_id && !g.revoked && g.revision == client.revision)
-            .ok_or(OdxError::Unauthorized)?;
-        // Resolved per call, so an all-environment grant includes environments added since.
-        let current = crate::clients::identity(grant, v.data());
-        Ok((current.environment_ids, current.capabilities))
-    }
-
     pub(crate) async fn target(
         &self,
         client: &ClientIdentity,
@@ -283,35 +265,5 @@ impl Core {
             format,
             trunc,
         })
-    }
-
-    /// Deny and audit API-key generation/exposure in every mode. No approval request or Odoo call is made.
-    pub(crate) async fn reject_credential_call(
-        &self,
-        client: Option<&str>,
-        env: &Environment,
-        model: &str,
-        method: &str,
-        args: &Value,
-        kwargs: &Value,
-    ) -> Result<(), ToolError> {
-        if !policy::is_credential_call(model, method) {
-            return Ok(());
-        }
-        self.log_as(
-            client,
-            &env.id,
-            &format!("{method}:{model}"),
-            AuditOutcome::Denied,
-            AuditDetails::call(env, model, method, args, kwargs),
-        )
-        .await?;
-        Err(ToolError::new(
-            ErrorCode::Forbidden,
-            format!(
-                "{model}.{method} generates or exposes Odoo API keys; Odx never returns credentials to clients and denies this in every mode, without approval"
-            ),
-            Outcome::NotSent,
-        ))
     }
 }

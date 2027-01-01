@@ -1,6 +1,5 @@
-//! The tool registry: names, MCP metadata, grants, the schema and the read-method list.
+//! The tool registry: names, MCP metadata, grants and the schema.
 use crate::clients::Capability;
-use crate::config::Environment;
 use serde_json::Value;
 
 const SCHEMAS: &str = include_str!("tools.schema.json");
@@ -473,24 +472,6 @@ pub(crate) fn tool(name: &str) -> Option<&'static Tool> {
 pub(crate) static SCHEMA: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(SCHEMAS).expect("valid tools.schema.json"));
 
-/// Methods call treats as reads; all others are potential writes.
-const READ_METHODS: [&str; 10] = [
-    "check_access_rights",
-    "fields_get",
-    "get_external_id",
-    "get_views",
-    "name_search",
-    "read",
-    "read_group",
-    "search",
-    "search_count",
-    "search_read",
-];
-
-pub(crate) fn is_read_method(method: &str) -> bool {
-    READ_METHODS.contains(&method)
-}
-
 #[derive(Debug, Clone)]
 pub struct ToolDefinition {
     pub name: &'static str,
@@ -514,13 +495,6 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             destructive: tool.destructive,
         })
         .collect()
-}
-
-/// Environment resolved within the client's current grant.
-pub(crate) struct Target {
-    pub(crate) env: Environment,
-    pub(crate) global: Value,
-    pub(crate) session: u64,
 }
 
 #[cfg(test)]

@@ -158,6 +158,10 @@ impl Environment {
             self.write_mode
         }
     }
+    /// Whether `wanted` is this environment's id, or its name in any case.
+    pub(crate) fn is_called(&self, wanted: &str) -> bool {
+        self.id == wanted || self.name.eq_ignore_ascii_case(wanted)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -359,7 +363,7 @@ pub fn normalize_tags(tags: &[String]) -> Result<Vec<String>> {
 }
 
 /// Long enough for a dozen instructions; every agent reads all of them on every start.
-const MAX_NOTES_CHARS: usize = 2000;
+pub(crate) const MAX_NOTES_CHARS: usize = 2000;
 pub fn normalize_notes(notes: &str) -> Result<String> {
     let notes = notes.trim();
     if notes.chars().count() > MAX_NOTES_CHARS {
@@ -374,73 +378,6 @@ pub fn normalize_notes(notes: &str) -> Result<String> {
 impl Drop for EnvironmentDraft {
     fn drop(&mut self) {
         self.secret.zeroize();
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct VaultData {
-    pub global_disabled_context: serde_json::Map<String, Value>,
-    pub global_headers: Vec<crate::headers::HeaderEntry>,
-    pub environments: Vec<Environment>,
-    pub global_context: Value,
-    pub clients: Vec<crate::clients::ClientGrant>,
-    pub rules: Vec<crate::policy::Rule>,
-    /// Plugin rule packs enabled by the user (globally or per environment).
-    pub enabled_rule_packs: Vec<crate::extensions::EnabledRulePack>,
-    pub dashboards: Vec<crate::dashboards::Dashboard>,
-    /// Versions of dashboards an agent replaced, to restore.
-    pub dashboard_revisions: Vec<crate::dashboards::DashboardRevision>,
-    pub settings: Settings,
-    /// Named outbound proxies.
-    pub proxies: Vec<crate::proxy::ProxyProfile>,
-    /// Proxy for environments that use the default; `None` means direct.
-    pub default_proxy: Option<String>,
-    /// Lowercase tag → color name; tags without one use the default look.
-    pub tag_colors: std::collections::BTreeMap<String, String>,
-    /// Saved expiry clock floor, restored on unlock.
-    pub clock_floor: Option<chrono::DateTime<chrono::Utc>>,
-    pub(crate) backup: crate::backup::BackupSettings,
-    /// Folders agents may upload files from.
-    pub(crate) upload_folders: Vec<String>,
-    /// MCP tools answer in JSON (with structuredContent) when a call does not choose a format.
-    pub mcp_json: bool,
-}
-impl VaultData {
-    /// The stored environment `id`; `EnvironmentNotFound` otherwise.
-    pub(crate) fn environment(&self, id: &str) -> Result<&Environment> {
-        self.environments
-            .iter()
-            .find(|e| e.id == id)
-            .ok_or(OdxError::EnvironmentNotFound)
-    }
-    /// `name_exists` unless no environment but `except` uses `name`.
-    pub(crate) fn check_environment_name(&self, name: &str, except: Option<&str>) -> Result<()> {
-        if self
-            .environments
-            .iter()
-            .any(|e| e.name == name && Some(e.id.as_str()) != except)
-        {
-            return Err(OdxError::validation(
-                "validation.environment.name_exists",
-                "an environment with this name already exists",
-            ));
-        }
-        Ok(())
-    }
-    /// Bump the revision of the given environments, invalidating their pending approvals; optionally forget the detected protocol.
-    pub(crate) fn touch(&mut self, ids: &[String], reset_protocol: bool) {
-        for env in self.environments.iter_mut().filter(|e| ids.contains(&e.id)) {
-            env.revision += 1;
-            if reset_protocol {
-                env.detected_protocol = None;
-            }
-        }
-    }
-    pub(crate) fn environment_mut(&mut self, id: &str) -> Result<&mut Environment> {
-        self.environments
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or(OdxError::EnvironmentNotFound)
     }
 }
 
@@ -532,127 +469,6 @@ impl Settings {
             ));
         }
         Ok(())
-    }
-}
-
-/// Saved settings, dropping ones this version no longer has: a vault written by another version must still
-/// open. The window's own input keeps rejecting unknown settings.
-fn stored_settings<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Settings, D::Error> {
-    let mut saved = serde_json::Map::<String, Value>::deserialize(deserializer)?;
-    let known = Settings::bounds();
-    saved.retain(|name, _| known.contains_key(name.as_str()));
-    serde_json::from_value(Value::Object(saved)).map_err(serde::de::Error::custom)
-}
-
-#[derive(Serialize, Deserialize)]
-struct StoredVaultData {
-    #[serde(default)]
-    global_disabled_context: serde_json::Map<String, Value>,
-    #[serde(default)]
-    global_headers: Vec<crate::headers::HeaderEntry>,
-    environments: Vec<Environment>,
-    global_context: Value,
-    #[serde(default)]
-    clients: Vec<crate::clients::ClientGrant>,
-    #[serde(default)]
-    rules: Vec<crate::policy::Rule>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    enabled_rule_packs: Vec<crate::extensions::EnabledRulePack>,
-    #[serde(default)]
-    dashboards: Vec<crate::dashboards::Dashboard>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    dashboard_revisions: Vec<crate::dashboards::DashboardRevision>,
-    /// Legacy single-query saved views, migrated into `dashboards` on load.
-    #[serde(default, skip_serializing)]
-    views: Vec<crate::views::SavedView>,
-    #[serde(default, deserialize_with = "stored_settings")]
-    settings: Settings,
-    #[serde(default)]
-    backup: crate::backup::BackupSettings,
-    #[serde(default)]
-    upload_folders: Vec<String>,
-    #[serde(default)]
-    mcp_json: bool,
-    #[serde(default)]
-    proxies: Vec<crate::proxy::ProxyProfile>,
-    #[serde(default)]
-    default_proxy: Option<String>,
-    #[serde(default)]
-    tag_colors: std::collections::BTreeMap<String, String>,
-    /// Old single global proxy, migrated to `proxies` on load.
-    #[serde(default, skip_serializing)]
-    proxy: Option<crate::proxy::ProxySettings>,
-    #[serde(default)]
-    clock_floor: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-impl Serialize for VaultData {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        StoredVaultData {
-            global_disabled_context: self.global_disabled_context.clone(),
-            global_headers: self.global_headers.clone(),
-            environments: self.environments.clone(),
-            global_context: self.global_context.clone(),
-            clients: self.clients.clone(),
-            rules: self.rules.clone(),
-            enabled_rule_packs: self.enabled_rule_packs.clone(),
-            dashboards: Vec::new(),
-            dashboard_revisions: Vec::new(),
-            views: Vec::new(),
-            settings: self.settings,
-            backup: self.backup.clone(),
-            upload_folders: self.upload_folders.clone(),
-            mcp_json: self.mcp_json,
-            proxies: self.proxies.clone(),
-            default_proxy: self.default_proxy.clone(),
-            tag_colors: self.tag_colors.clone(),
-            proxy: None,
-            clock_floor: self.clock_floor,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for VaultData {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        let stored = StoredVaultData::deserialize(deserializer)?;
-        let mut dashboards = stored.dashboards;
-        for d in &mut dashboards {
-            d.move_default_environment_into_widgets();
-        }
-        for legacy in stored.views {
-            if !dashboards.iter().any(|d| d.id == legacy.id) {
-                dashboards.push(crate::dashboards::Dashboard::from_saved_view(legacy));
-            }
-        }
-        let mut data = Self {
-            global_disabled_context: stored.global_disabled_context,
-            global_headers: stored.global_headers,
-            environments: stored.environments,
-            global_context: stored.global_context,
-            clients: stored.clients,
-            rules: stored.rules,
-            enabled_rule_packs: stored.enabled_rule_packs,
-            dashboards,
-            dashboard_revisions: stored.dashboard_revisions,
-            settings: stored.settings,
-            backup: stored.backup,
-            upload_folders: stored.upload_folders,
-            mcp_json: stored.mcp_json,
-            proxies: stored.proxies,
-            default_proxy: stored.default_proxy,
-            tag_colors: stored.tag_colors,
-            clock_floor: stored.clock_floor,
-        };
-        data.migrate_legacy_proxies(stored.proxy);
-        Ok(data)
     }
 }
 
@@ -841,19 +657,6 @@ pub fn validate_json(input: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn a_vault_with_settings_from_another_version_still_opens() {
-        let mut saved = serde_json::to_value(VaultData::default()).unwrap();
-        saved["settings"]["production_concurrency"] = serde_json::json!(2);
-        saved["settings"]["approval_minutes"] = serde_json::json!(3);
-        let data: VaultData = serde_json::from_value(saved).unwrap();
-        assert_eq!(data.settings.approval_minutes, 3, "known settings are kept");
-        // The window still gets an error for a setting that does not exist.
-        assert!(
-            serde_json::from_value::<Settings>(serde_json::json!({"production_concurrency": 2}))
-                .is_err()
-        );
-    }
     fn draft() -> EnvironmentDraft {
         EnvironmentDraft {
             name: "test".into(),

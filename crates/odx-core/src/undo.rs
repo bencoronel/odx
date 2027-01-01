@@ -3,15 +3,11 @@
 use crate::{
     config::Environment,
     error::{OdxError, Result},
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::{differs, integer_ids, is_command_list, is_identifier, parameter},
     output::ToolError,
-    policed::CallSpec,
+    policed::{CallSpec, kw},
     policy,
-    tools::{
-        args::{is_identifier, kw},
-        mutations::{differs, integer_ids, is_command_list, parameter},
-        registry::Target,
-    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

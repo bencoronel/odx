@@ -1,10 +1,14 @@
 //! Tool arguments: the JSON object a tool receives, checked against its tools.schema.json entry, and the shared
 //! parsers for models, fields, domains, ids, order and paging.
 use crate::{
+    dashboards::params::expand_domain_placeholders,
+    odoo::vocabulary::{
+        MAX_PATH, is_identifier, valid_model, valid_path, validate_domain, validate_ids,
+    },
     output::{Format, ToolError},
-    tools::{mutations, registry::SCHEMA},
+    tools::registry::SCHEMA,
 };
-use chrono::{DateTime, Duration, Utc};
+use chrono::Utc;
 use serde_json::{Map, Value, json};
 
 pub(crate) struct Args {
@@ -98,21 +102,6 @@ impl Args {
     }
 }
 
-pub(crate) fn is_identifier(s: &str, dotted: bool) -> bool {
-    let mut chars = s.chars();
-    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_' || (!dotted && c.is_ascii_uppercase()))
-        && s.len() <= 128
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dotted && c == '.'))
-}
-/// Technical model name such as res.partner.
-pub(crate) fn valid_model(m: &str) -> bool {
-    is_identifier(m, true) && !m.contains("..") && !m.ends_with('.')
-}
-/// Public method name: private ones (leading underscore) are never exposed.
-pub(crate) fn valid_method(m: &str) -> bool {
-    is_identifier(m, false) && !m.starts_with('_')
-}
 pub(crate) fn model(args: &mut Args) -> Result<String, ToolError> {
     let m = args.str("model")?;
     if !valid_model(&m) {
@@ -130,19 +119,9 @@ pub(crate) fn field_list(
 ) -> Result<Vec<String>, ToolError> {
     parse_fields(args, key, default, 1)
 }
-/// Longest relational path read and search_read resolve: partner_id.country_id.code is three segments.
-pub(crate) const MAX_PATH: usize = 4;
 /// Fields of read and search_read: plain names or relational paths of up to MAX_PATH segments.
 pub(crate) fn field_paths(args: &mut Args, default: &[&str]) -> Result<Vec<String>, ToolError> {
     parse_fields(args, "fields", default, MAX_PATH)
-}
-fn valid_path(s: &str, max_segments: usize) -> bool {
-    s.split('.').count() <= max_segments
-        && s.split('.').all(|segment| is_identifier(segment, false))
-}
-/// A field name or a relational path such as partner_id.country_id.code.
-pub(crate) fn valid_field_path(s: &str) -> bool {
-    valid_path(s, MAX_PATH)
 }
 fn parse_fields(
     args: &mut Args,
@@ -174,79 +153,18 @@ pub(crate) fn with_id(mut fields: Vec<String>) -> Vec<String> {
     }
     fields
 }
-/// Domain items are `&`, `|`, `!` or `[field, operator, value]`; the one check for MCP calls and saved views.
-pub(crate) fn validate_domain(items: &[Value]) -> Result<(), String> {
-    for item in items {
-        let ok = match item {
-            Value::String(op) => matches!(op.as_str(), "&" | "|" | "!"),
-            Value::Array(t) => {
-                t.len() == 3 && t[0].as_str().is_some_and(|f| !f.is_empty()) && t[1].is_string()
-            }
-            _ => false,
-        };
-        if !ok {
-            return Err(format!(
-                "invalid domain item: {item}; use [field, operator, value] or '&', '|', '!'"
-            ));
-        }
-    }
-    Ok(())
-}
 pub(crate) fn domain(args: &mut Args) -> Result<Value, ToolError> {
     let Some(items) = args.array("domain")? else {
         return Ok(json!([]));
     };
     validate_domain(&items).map_err(ToolError::invalid)?;
     // {{today}}, {{now}}, {{days_ago:N}} and {{hours_ago:N}}, as in saved views.
-    Ok(expand_domain_placeholders(&Value::Array(items), Utc::now()))
-}
-/// Replace `{{today}}`, `{{now}}`, `{{days_ago:N}}`, and `{{hours_ago:N}}` inside domain strings.
-pub(crate) fn expand_domain_placeholders(value: &Value, now: DateTime<Utc>) -> Value {
-    match value {
-        Value::String(s) => Value::String(expand_string(s, now)),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|v| expand_domain_placeholders(v, now))
-                .collect(),
-        ),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), expand_domain_placeholders(v, now)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
-fn expand_string(input: &str, now: DateTime<Utc>) -> String {
-    if !input.contains("{{") {
-        return input.to_owned();
-    }
-    let mut out = input
-        .replace("{{today}}", &now.format("%Y-%m-%d").to_string())
-        .replace("{{now}}", &now.format("%Y-%m-%d %H:%M:%S").to_string());
-    // Expand {{days_ago:N}} and {{hours_ago:N}}
-    for (prefix, unit_secs, fmt) in [
-        ("{{days_ago:", 86_400_i64, "%Y-%m-%d"),
-        ("{{hours_ago:", 3_600_i64, "%Y-%m-%d %H:%M:%S"),
-    ] {
-        while let Some(start) = out.find(prefix) {
-            let rest = &out[start + prefix.len()..];
-            let Some(end) = rest.find("}}") else {
-                break;
-            };
-            let raw_n = rest[..end].trim();
-            let Ok(n) = raw_n.parse::<i64>() else {
-                break;
-            };
-            let clamped = n.clamp(0, 3650);
-            let ts = now - Duration::seconds(clamped.saturating_mul(unit_secs));
-            let formatted = ts.format(fmt).to_string();
-            out.replace_range(start..start + prefix.len() + end + 2, &formatted);
-        }
-    }
-    out
+    let now = Utc::now();
+    Ok(expand_domain_placeholders(
+        &Value::Array(items),
+        now.date_naive(),
+        now,
+    ))
 }
 
 /// Append id as a stable tie-breaker if missing.
@@ -285,7 +203,7 @@ pub(crate) fn ids(args: &mut Args) -> Result<Vec<i64>, ToolError> {
         .map(|v| v.as_i64().filter(|n| *n > 0 && *n <= 9_007_199_254_740_991))
         .collect::<Option<_>>()
         .ok_or_else(|| ToolError::invalid("ids must be positive integers"))?;
-    mutations::validate_ids(&ids)?;
+    validate_ids(&ids)?;
     Ok(ids)
 }
 /// Remove the extra fetched row and populate meta.page.
@@ -319,17 +237,9 @@ pub(crate) fn record_id(args: &mut Args) -> Result<i64, ToolError> {
     args.int("id", 0, 1, 9_007_199_254_740_991)
 }
 
-pub(crate) fn kw(pairs: &[(&str, Value)]) -> Map<String, Value> {
-    pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.clone()))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn arguments_reject_unknown_fields_nulls_and_bad_identifiers() {
@@ -345,26 +255,5 @@ mod tests {
         assert_eq!(order(&mut a, "order").unwrap(), "name desc, id asc");
         let mut a = Args::for_tool("search_read", json!({"fields":["name","name"]})).unwrap();
         assert!(fields(&mut a, &[]).is_err());
-    }
-
-    #[test]
-    fn expands_date_and_time_placeholders_in_domains() {
-        let now = Utc.with_ymd_and_hms(2026, 11, 26, 14, 30, 0).unwrap();
-        let domain = json!([
-            ["create_date", ">=", "{{days_ago:7}}"],
-            ["write_date", "<=", "{{hours_ago:2}}"],
-            ["date", "=", "{{today}}"],
-            ["state", "=", "draft"]
-        ]);
-        let expanded = expand_domain_placeholders(&domain, now);
-        assert_eq!(
-            expanded,
-            json!([
-                ["create_date", ">=", "2026-11-19"],
-                ["write_date", "<=", "2026-11-26 12:30:00"],
-                ["date", "=", "2026-11-26"],
-                ["state", "=", "draft"]
-            ])
-        );
     }
 }

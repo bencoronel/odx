@@ -7,13 +7,13 @@
 use super::bridge::{PluginRun, crosses_relations};
 use super::*;
 use serde_json::Map;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const MAX_PLUGIN_HEALTH_CHECKS: usize = 10;
 pub const MIN_HEALTH_CHECK_INTERVAL_SECS: u32 = 30;
 pub const DEFAULT_HEALTH_CHECK_INTERVAL_SECS: u32 = 300;
 pub const MAX_HEALTH_CHECK_INTERVAL_SECS: u32 = 86_400;
-const MAX_HEALTH_LABEL_CHARS: usize = 80;
+pub(crate) const MAX_HEALTH_LABEL_CHARS: usize = 80;
 const MAX_HEALTH_DETAIL_CHARS: usize = 300;
 const MAX_CACHED_HEALTH_CHECKS: usize = 2_000;
 /// Checks run at once for one environment, and how long all of them may hold back its report.
@@ -123,21 +123,7 @@ pub struct HealthCheckResult {
     pub checked_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct CachedHealthCheck {
-    pub result: HealthCheckResult,
-    pub recorded_at: Instant,
-    pub expires_at: Instant,
-}
-
-impl CachedHealthCheck {
-    fn fresh(&self) -> bool {
-        self.expires_at > Instant::now()
-    }
-}
-
-pub(crate) type HealthCheckCache =
-    std::sync::Mutex<HashMap<(String, String, String), CachedHealthCheck>>;
+pub(crate) type HealthCheckCache = PluginReads<HealthCheckResult, MAX_CACHED_HEALTH_CHECKS>;
 
 fn validate_thresholds(id: &str, warn_above: Option<f64>, error_above: Option<f64>) -> Result<()> {
     if warn_above.is_none() && error_above.is_none() {
@@ -224,7 +210,7 @@ pub(super) fn clean_health_checks(
                     let items = domain.as_array().ok_or_else(|| {
                         invalid(format!("health check {id}: domain must be a JSON array"))
                     })?;
-                    crate::tools::args::validate_domain(items)
+                    crate::odoo::vocabulary::validate_domain(items)
                         .map_err(|msg| invalid(format!("health check {id}: {msg}")))?;
                     if crosses_relations(domain) {
                         return Err(invalid(format!(
@@ -255,7 +241,7 @@ pub(super) fn clean_health_checks(
                     let items = domain.as_array().ok_or_else(|| {
                         invalid(format!("health check {id}: domain must be a JSON array"))
                     })?;
-                    crate::tools::args::validate_domain(items)
+                    crate::odoo::vocabulary::validate_domain(items)
                         .map_err(|msg| invalid(format!("health check {id}: {msg}")))?;
                     if crosses_relations(domain) {
                         return Err(invalid(format!(
@@ -264,7 +250,7 @@ pub(super) fn clean_health_checks(
                     }
                     let field = match field.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                         Some(f) => {
-                            if !crate::tools::args::is_identifier(f, false) {
+                            if !crate::odoo::vocabulary::is_identifier(f, false) {
                                 return Err(invalid(format!(
                                     "health check {id}: invalid read_group field {f}"
                                 )));
@@ -344,27 +330,6 @@ impl PluginHealthCheck {
 }
 
 impl Core {
-    pub(crate) fn clear_all_health_checks(&self) {
-        self.health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
-    }
-
-    pub(crate) fn clear_plugin_health_checks(&self, plugin_id: &str) {
-        self.health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(_, pid, _), _| pid != plugin_id);
-    }
-
-    pub(crate) fn clear_environment_health_checks(&self, env_id: &str) {
-        self.health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(eid, _, _), _| eid != env_id);
-    }
-
     /// Cached and still fresh plugin health check results for `env_id`, filtered to currently enabled plugins.
     pub(crate) fn cached_plugin_health_checks_in(
         &self,
@@ -372,10 +337,6 @@ impl Core {
         env_id: &str,
     ) -> Vec<HealthCheckResult> {
         let plugins = plugins_in(vault).unwrap_or_default();
-        let cache = self
-            .health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
         for plugin in plugins.iter() {
             if plugin.health_checks.is_empty() || !plugin.active_in(env_id) {
@@ -383,9 +344,7 @@ impl Core {
             }
             for check in &plugin.health_checks {
                 let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
-                if let Some(entry) = cache.get(&key).filter(|entry| entry.fresh()) {
-                    out.push(entry.result.clone());
-                }
+                out.extend(self.health_check_cache.get(&key));
             }
         }
         out
@@ -393,26 +352,16 @@ impl Core {
 
     fn insert_health_check(
         &self,
+        since: u64,
         env_id: &str,
         plugin: &Plugin,
         check: &PluginHealthCheck,
         failed: bool,
         result: HealthCheckResult,
     ) {
-        let now = Instant::now();
         let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
-        let entry = CachedHealthCheck {
-            result,
-            recorded_at: now,
-            expires_at: now + check.ttl(failed),
-        };
-        let mut cache = self
-            .health_check_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        insert_bounded(&mut cache, MAX_CACHED_HEALTH_CHECKS, key, entry, |e| {
-            e.recorded_at
-        });
+        self.health_check_cache
+            .insert(since, key, check.ttl(failed), result);
     }
 
     /// The number a declarative check watches and its thresholds, or why it could not be read.
@@ -481,15 +430,8 @@ impl Core {
             });
         for (index, (plugin, check)) in checks.enumerate() {
             let key = (env_id.to_owned(), plugin.id.clone(), check.id.clone());
-            let cached = self
-                .health_check_cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&key)
-                .filter(|entry| entry.fresh())
-                .cloned();
-            if let Some(entry) = cached {
-                results.push((index, entry.result));
+            if let Some(result) = self.health_check_cache.get(&key) {
+                results.push((index, result));
             } else if !matches!(check.check, HealthCheckKind::Bridge) {
                 due.push((index, plugin, check));
             }
@@ -512,6 +454,7 @@ impl Core {
                     session,
                 };
                 let started = tokio::time::Instant::now() < deadline;
+                let since = self.health_check_cache.forgets();
                 let late = || Err("no answer in time".into());
                 let evaluated = if started {
                     tokio::time::timeout_at(deadline, self.evaluate_health_check(&run, check))
@@ -534,7 +477,14 @@ impl Core {
                 let current = self
                     .if_current(&run, || {
                         if started {
-                            self.insert_health_check(env_id, plugin, check, failed, result.clone());
+                            self.insert_health_check(
+                                since,
+                                env_id,
+                                plugin,
+                                check,
+                                failed,
+                                result.clone(),
+                            );
                         }
                     })
                     .await;
@@ -576,7 +526,7 @@ impl Core {
                 .data()
                 .environments
                 .iter()
-                .find(|e| e.id == wanted || e.name.eq_ignore_ascii_case(wanted))
+                .find(|e| e.is_called(wanted))
                 .ok_or_else(|| invalid("environment not found"))?;
             if !plugin.covers(&env.id) {
                 return Err(invalid("environment is outside the plugin's scope"));
@@ -612,7 +562,8 @@ impl Core {
             label,
             ..check.result(&plugin, status, None, detail)
         };
-        self.insert_health_check(&env_id, &plugin, &check, false, result.clone());
+        let since = self.health_check_cache.forgets();
+        self.insert_health_check(since, &env_id, &plugin, &check, false, result.clone());
         Ok(result)
     }
 }

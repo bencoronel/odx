@@ -161,12 +161,6 @@ impl Values<'_> {
     }
 }
 
-pub(super) fn valid_ident(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 40
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
 /// What the steps before a template make available to it.
 pub(super) struct Earlier {
     pub(super) any: bool,
@@ -185,7 +179,7 @@ pub(super) fn check_placeholders(
             Part::Secret(_) if !allow_secrets => {
                 return Err(invalid(format!("{what}: secrets are not allowed here")));
             }
-            Part::Secret(name) if !valid_ident(name) => {
+            Part::Secret(name) if !fetch::valid_ident(name) => {
                 return Err(invalid(format!(
                     "{what}: secret names are 1 to 40 letters, digits or _"
                 )));

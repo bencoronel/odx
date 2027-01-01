@@ -239,7 +239,7 @@ pub(super) fn clean_plugin_links(links: &[PluginLink]) -> Result<Vec<PluginLink>
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty());
-            if model.is_some_and(|m| !crate::tools::args::valid_model(m)) {
+            if model.is_some_and(|m| !crate::odoo::vocabulary::valid_model(m)) {
                 return Err(invalid(format!(
                     "link {id}: model must be a technical model name"
                 )));

@@ -3,15 +3,14 @@
 use crate::ErrorCode;
 use crate::audit::AuditOutcome;
 use crate::{
-    approval::{Approval, Corrections, Decision, State},
+    approval::{Approval, Corrections, Decision, State, Upload},
     audit::{AuditDetails, AuditLog, AuditRequest},
     clients::ClientIdentity,
     config::Environment,
     error::{OdxError, Result},
-    execution::{AuditedCall, Core, Inner, Upstream},
+    execution::{AuditedCall, Core, Inner, Target, Upstream},
     output::{Outcome, ToolError},
     policy::{self, Effect},
-    tools::{registry::Target, upload::Upload},
     vault::Vault,
 };
 use chrono::Utc;
@@ -192,6 +191,9 @@ pub struct PendingApproval {
     pub environment_name: String,
     pub model: String,
     pub method: String,
+    /// `delete` for unlink and relational deletes, x2many shorthand included. Never `read`.
+    #[cfg_attr(test, ts(type = "\"write\" | \"delete\""))]
+    pub effect: Effect,
     #[cfg_attr(test, ts(type = "unknown"))]
     pub args: Value,
     #[cfg_attr(test, ts(type = "unknown"))]
@@ -297,6 +299,7 @@ impl Core {
                     environment_name: e.name.clone(),
                     model: p.call.model.clone(),
                     method: p.call.method.clone(),
+                    effect: p.effect.clone(),
                     args: p.call.args.clone(),
                     kwargs: p.call.kwargs.clone(),
                     context: p.call.kwargs.get("context").cloned().unwrap_or(json!({})),
@@ -712,15 +715,16 @@ impl Core {
             {
                 return Err(OdxError::Capacity.into());
             }
-            let mut approval = Approval::with_ttl(
-                env,
-                model.into(),
-                method.into(),
+            let call = crate::approval::ApprovalCall {
+                environment_id: env.id.clone(),
+                model: model.into(),
+                method: method.into(),
                 args,
                 kwargs,
-                chrono::Duration::minutes(i64::from(minutes)),
-                now,
-            );
+                revision: env.revision,
+                expires_at: now + super::ttl(chrono::Duration::minutes(i64::from(minutes))),
+            };
+            let mut approval = Approval::for_call(env, call, effect, now);
             approval.client_id = Some(client.client_id.clone());
             approval.upload = upload;
             approval.details.authorization = Some(authorization);

@@ -1,6 +1,7 @@
 use crate::{
+    odoo::vocabulary::is_identifier,
     output::ToolError,
-    tools::args::{Args, domain, field_list, fields, ids, is_identifier, order, with_id},
+    tools::args::{Args, domain, field_list, fields, ids, order, with_id},
 };
 use serde_json::{Map, Value, json};
 
@@ -176,48 +177,4 @@ pub(crate) fn prepare_read(
         _ => {}
     }
     Ok(out)
-}
-pub(crate) fn effective_context(
-    global: &Value,
-    environment: &Value,
-    apply_rules: impl FnOnce(&mut Map<String, Value>),
-    call: &Value,
-) -> Value {
-    let mut out = Map::new();
-    fn merge_into(out: &mut Map<String, Value>, source: &Value) {
-        if let Some(m) = source.as_object() {
-            for (k, v) in m {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    merge_into(&mut out, global);
-    merge_into(&mut out, environment);
-    apply_rules(&mut out);
-    merge_into(&mut out, call);
-    Value::Object(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn context_precedence_is_global_then_environment_then_call() {
-        assert_eq!(
-            effective_context(
-                &json!({"lang":"global","tz":"UTC","active_test":true}),
-                &json!({"lang":"environment","allowed_company_ids":[1]}),
-                |_| {},
-                &json!({"lang":"call"}),
-            ),
-            json!({
-                "lang":"call",
-                "tz":"UTC",
-                "active_test":true,
-                "allowed_company_ids":[1]
-            })
-        );
-    }
 }

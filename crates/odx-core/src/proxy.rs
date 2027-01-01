@@ -1,10 +1,11 @@
 //! Named outbound proxies; one may be the default. Environments use the default, a named proxy or a direct connection. Admin-only configuration and credentials are hidden from API/MCP clients.
 use crate::{
     Core,
-    config::{Environment, VaultData},
+    config::Environment,
     error::{OdxError, Result},
     headers::MASK,
     security::Secret,
+    vault::VaultData,
 };
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;

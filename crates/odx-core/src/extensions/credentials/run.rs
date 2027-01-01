@@ -456,8 +456,7 @@ impl Core {
             }
         };
         self.odoo.invalidate_auth(id).await;
-        self.clear_environment_health_checks(id);
-        self.clear_environment_facts(id);
+        self.forget_odoo_reads(OdooReads::Environment(id));
         let _ = self.send_desktop(crate::DesktopRequest::EnvironmentsChanged);
         Ok(outcome)
     }

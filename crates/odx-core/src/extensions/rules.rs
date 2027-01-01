@@ -11,8 +11,8 @@ use crate::policy::{
 pub const MAX_PLUGIN_RULE_PACKS: usize = 10;
 pub const MAX_RULES_PER_PACK: usize = 50;
 pub const MAX_RULE_PACKS_BYTES: usize = 64 * 1024;
-const MAX_PACK_NAME: usize = 80;
-const MAX_PACK_DESCRIPTION: usize = 300;
+pub(crate) const MAX_PACK_NAME: usize = 80;
+pub(crate) const MAX_PACK_DESCRIPTION: usize = 300;
 
 fn default_all() -> String {
     "all".into()
@@ -445,12 +445,10 @@ impl Core {
         }
         match environment_id {
             Some(env_id) => {
-                self.clear_environment_health_checks(env_id);
-                self.clear_environment_facts(env_id);
+                self.forget_odoo_reads(OdooReads::Environment(env_id));
             }
             None => {
-                self.clear_all_health_checks();
-                self.clear_all_facts();
+                self.forget_odoo_reads(OdooReads::Plugins);
             }
         }
         result

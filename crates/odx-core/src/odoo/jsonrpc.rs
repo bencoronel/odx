@@ -4,6 +4,7 @@ use crate::proxy::{EnvironmentProxy, ProxySettings};
 use crate::{
     config::{Environment, Protocol},
     error::{OdxError, Result},
+    output::{ErrorCode, Outcome, ToolError},
 };
 use reqwest::{Client, redirect::Policy};
 use serde::Serialize;
@@ -14,6 +15,10 @@ use zeroize::Zeroizing;
 
 /// Ordinary response limit; `download` has a separate limit.
 pub(crate) const MAX_RESPONSE: usize = 16 * 1024 * 1024;
+/// Maximum decoded download size.
+pub(crate) const MAX_DOWNLOAD_DECODED: usize = 32 * 1024 * 1024;
+/// Maximum base64 text before decoding.
+pub(crate) const MAX_DOWNLOAD_ENCODED: usize = 48 * 1024 * 1024;
 
 #[derive(Serialize)]
 struct RpcParams<'a, A> {
@@ -924,6 +929,47 @@ pub(super) fn with_exception(name: Option<&str>, message: &str) -> String {
     }
 }
 
+/// Decode Odoo base64 with encoded and decoded size limits.
+pub(crate) fn decode_binary(encoded: &str) -> Result<Vec<u8>, ToolError> {
+    if encoded.len() > MAX_DOWNLOAD_ENCODED {
+        return Err(ToolError::new(
+            ErrorCode::OutputTooLarge,
+            format!(
+                "encoded binary uses {} bytes, exceeding {MAX_DOWNLOAD_ENCODED}",
+                encoded.len()
+            ),
+            Outcome::Failed,
+        ));
+    }
+    libsodium_rs::ensure_init().map_err(|_| {
+        ToolError::new(
+            ErrorCode::ServiceUnavailable,
+            "libsodium unavailable",
+            Outcome::Failed,
+        )
+    })?;
+    let decoded =
+        libsodium_rs::utils::base642bin(encoded, libsodium_rs::utils::BASE64_VARIANT_ORIGINAL)
+            .map_err(|_| {
+                ToolError::new(
+                    ErrorCode::UpstreamError,
+                    "Odoo returned invalid base64",
+                    Outcome::Failed,
+                )
+            })?;
+    if decoded.len() > MAX_DOWNLOAD_DECODED {
+        return Err(ToolError::new(
+            ErrorCode::OutputTooLarge,
+            format!(
+                "binary uses {} bytes, exceeding {MAX_DOWNLOAD_DECODED}",
+                decoded.len()
+            ),
+            Outcome::Failed,
+        ));
+    }
+    Ok(decoded)
+}
+
 #[cfg(test)]
 mod sent_error_tests {
     use super::*;
@@ -1051,5 +1097,29 @@ mod header_tests {
             scrub("Record 12 does not exist", &env),
             "Record 12 does not exist"
         );
+    }
+
+    #[test]
+    fn download_limits_apply_before_and_after_decoding() {
+        assert_eq!(
+            decode_binary(&"A".repeat(MAX_DOWNLOAD_ENCODED + 4))
+                .unwrap_err()
+                .code,
+            "output_too_large"
+        );
+        // 33 MiB decoded fits 48 MiB encoded but exceeds the 32 MiB decoded limit.
+        let big = vec![0u8; MAX_DOWNLOAD_DECODED + 1];
+        let encoded =
+            libsodium_rs::utils::bin2base64(&big, libsodium_rs::utils::BASE64_VARIANT_ORIGINAL);
+        assert!(encoded.len() <= MAX_DOWNLOAD_ENCODED);
+        assert_eq!(
+            decode_binary(&encoded).unwrap_err().code,
+            "output_too_large"
+        );
+        assert_eq!(
+            decode_binary("no*base64").unwrap_err().code,
+            "upstream_error"
+        );
+        assert_eq!(decode_binary("aGk=").unwrap(), b"hi");
     }
 }

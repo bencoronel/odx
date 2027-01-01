@@ -1,4 +1,10 @@
-use crate::error::{OdxError, Result};
+use crate::{
+    error::{OdxError, Result},
+    odoo::vocabulary::{
+        command_code, has_relational_delete, integer_ids, is_identifier, parameter,
+        relational_delete_count, validate_ids,
+    },
+};
 use serde_json::Value;
 
 pub(crate) fn validate_create(values: &Value) -> Result<()> {
@@ -20,36 +26,6 @@ pub(crate) fn validate_create(values: &Value) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-/// Positional `index` or named `name`; an error when missing or given both ways.
-pub(crate) fn parameter<'a>(
-    args: &'a [Value],
-    kwargs: &'a serde_json::Map<String, Value>,
-    index: usize,
-    name: &str,
-) -> Result<&'a Value> {
-    match (args.get(index), kwargs.get(name)) {
-        (Some(_), Some(_)) => Err(OdxError::validation(
-            "validation.console.parameter_duplicated",
-            format!("duplicate parameter: {name}"),
-        )),
-        (Some(value), None) | (None, Some(value)) => Ok(value),
-        (None, None) => Err(OdxError::validation(
-            "validation.console.parameter_required",
-            format!("missing {name}"),
-        )),
-    }
-}
-
-/// An ID list as integers; validate_ids checks the values.
-pub(crate) fn integer_ids(value: &Value) -> Result<Vec<i64>> {
-    serde_json::from_value(value.clone()).map_err(|_| {
-        OdxError::validation(
-            "validation.console.ids_must_be_integers",
-            "ids must be an integer list",
-        )
-    })
 }
 
 /// Values of a write that targets existing records: write(ids, vals) and web_save with IDs.
@@ -226,64 +202,6 @@ pub(crate) fn validate_write(ids: &[i64], values: &Value) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn validate_ids(ids: &[i64]) -> Result<()> {
-    if ids.is_empty()
-        || ids.len() > 1000
-        || ids.iter().any(|v| *v <= 0)
-        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
-    {
-        return Err(OdxError::validation(
-            "validation.console.ids_invalid",
-            "IDs must be unique, positive and limited to 1000",
-        ));
-    }
-    Ok(())
-}
-pub(crate) fn has_relational_delete(values: &Value) -> bool {
-    relational_delete_count(values) > 0
-}
-/// Python treats 2.0 == 2; recognize integral floats as command codes. Treat fractional codes in range as potential deletes to prevent bypasses.
-fn command_code(value: &Value) -> Option<Option<i64>> {
-    let code = value.as_f64().filter(|code| (0.0..=6.0).contains(code))?;
-    Some((code.fract() == 0.0).then_some(code as i64))
-}
-/// x2many command list: an array containing a command array such as [1, id, {..}] or [0, 0, {..}].
-pub(crate) fn is_command_list(value: &Value) -> bool {
-    value.as_array().is_some_and(|a| {
-        a.iter().any(|c| {
-            c.as_array()
-                .and_then(|c| command_code(c.first()?))
-                .is_some()
-        })
-    })
-}
-pub(crate) fn relational_delete_count(values: &Value) -> usize {
-    fn visit(v: &Value) -> usize {
-        match v {
-            Value::Array(a) => a
-                .iter()
-                .map(|value| {
-                    if let Some((command, code)) = value
-                        .as_array()
-                        .and_then(|c| Some((c, command_code(c.first()?)?)))
-                    {
-                        usize::from(!matches!(code, Some(0 | 1 | 4)))
-                            + command
-                                .iter()
-                                .filter(|v| v.is_object())
-                                .map(visit)
-                                .sum::<usize>()
-                    } else {
-                        visit(value)
-                    }
-                })
-                .sum(),
-            Value::Object(o) => o.values().map(visit).sum(),
-            _ => 0,
-        }
-    }
-    visit(values)
-}
 
 /// Top-level fields create or write sets, for dry_run and read_back.
 pub(crate) fn value_fields(method: &str, positional: &[Value]) -> Vec<String> {
@@ -301,50 +219,16 @@ pub(crate) fn value_fields(method: &str, positional: &[Value]) -> Vec<String> {
         .filter_map(Value::as_object)
         .flat_map(|values| values.keys())
     {
-        if crate::tools::args::is_identifier(key, false) && !fields.contains(key) {
+        if is_identifier(key, false) && !fields.contains(key) {
             fields.push(key.clone());
         }
     }
     fields
 }
 
-/// Whether writing `new` changes the stored `old` as read returns it: many2one as [id, name], empty as false.
-/// x2many commands always count as a change.
-pub(crate) fn differs(old: &Value, new: &Value) -> bool {
-    let empty = |v: &Value| matches!(v, Value::Null | Value::Bool(false)) || v == "";
-    match (old, new) {
-        (_, Value::Array(_)) => true,
-        (Value::Array(pair), id) if pair.len() == 2 && pair[0].is_i64() => pair[0] != *id,
-        (a, b) if empty(a) && empty(b) => false,
-        (Value::Number(a), Value::Number(b)) => a.as_f64() != b.as_f64(),
-        (a, b) => a != b,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn detects_relational_delete_commands() {
-        assert!(has_relational_delete(
-            &serde_json::json!({"tag_ids":[[3,12,0]]})
-        ));
-        assert!(!has_relational_delete(
-            &serde_json::json!({"name":"fixture"})
-        ));
-        assert_eq!(
-            relational_delete_count(&serde_json::json!({"tag_ids":[[2,12],[3,13]]})),
-            2
-        );
-        assert_eq!(
-            relational_delete_count(&serde_json::json!({"tag_ids":[[6,0,[3,5]]]})),
-            1
-        );
-        assert!(!has_relational_delete(&serde_json::json!({"ids":[3,5]})));
-        assert!(has_relational_delete(
-            &serde_json::json!({"lines":[[1,8,{"tags":[[5,0,0]]}]]})
-        ));
-    }
 
     #[test]
     fn call_classifies_known_mutations_without_confusing_ids_with_commands() {
@@ -425,24 +309,6 @@ mod tests {
             call_effect("write", &[json!([1])], &vals, &[], 1).unwrap(),
             crate::policy::Effect::Delete
         );
-    }
-
-    #[test]
-    fn decimal_command_codes_never_hide_deletions() {
-        use serde_json::json;
-        // Python equates 2.0 with 2.
-        assert_eq!(
-            relational_delete_count(&json!({"tags":[[2.0,8],[3.0,9],[6.0,0,[1]]]})),
-            3
-        );
-        assert!(!has_relational_delete(
-            &json!({"tags":[[4.0,8],[1.0,8,{"name":"x"}]]})
-        ));
-        assert!(has_relational_delete(
-            &json!({"lines":[[1.0,8,{"tags":[[5.0,0,0]]}]]})
-        ));
-        // Treat fractional codes as potential deletes.
-        assert!(has_relational_delete(&json!({"tags":[[2.5,8]]})));
     }
 
     #[test]

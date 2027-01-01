@@ -1,29 +1,27 @@
 //! The onchange tool: what a form would fill in for given values, without saving. It is an audited read of the
 //! model's `onchange`, so read rules apply and field protection refuses it (its values cannot be filtered).
 use crate::ErrorCode;
-use crate::policed::CallSpec;
+use crate::policed::{CallSpec, kw};
 use crate::{
     clients::{Capability, ClientIdentity},
     config::Protocol,
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::is_identifier,
     output::{ToolError, ToolOutput},
-    tools::args::{Args, common, field_list, is_identifier, kw, model, record_id},
+    tools::args::{Args, common, field_list, model, record_id},
 };
 use serde_json::{Map, Value, json};
 use std::time::Instant;
 
 /// Odoo's major version, from the unauthenticated common.version, cached like field metadata.
-async fn major_version(
-    core: &Core,
-    target: &crate::tools::registry::Target,
-) -> Result<u32, ToolError> {
+async fn major_version(core: &Core, target: &Target) -> Result<u32, ToolError> {
     let key = format!("\0version\0{}\0{}", target.env.id, target.env.revision);
     if let Some((at, value)) = core
         .field_cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&key)
-        && at.elapsed() < crate::tools::nested::FIELD_TTL
+        && at.elapsed() < crate::nested::FIELD_TTL
         && let Some(major) = value.as_u64()
     {
         return Ok(major as u32);

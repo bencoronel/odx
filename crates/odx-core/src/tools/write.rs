@@ -1,15 +1,15 @@
 //! The write tools: create, write, unlink, call and batch_write, plus dry_run, read_back and approval_status.
-use super::registry::{Target, is_read_method};
 use crate::ErrorCode;
-use crate::policed::CallSpec;
+use crate::policed::{CallSpec, kw};
 use crate::{
     approval::Handling,
     clients::{Capability, ClientIdentity},
-    execution::{Core, Upstream},
+    execution::{Core, Target, Upstream},
+    odoo::vocabulary::{differs, has_relational_delete, is_read_method, valid_method},
     output::{Outcome, ToolError, ToolOutput},
     policy,
     tools::{
-        args::{Args, common, ids, kw, model, valid_method, with_id},
+        args::{Args, common, ids, model, with_id},
         files::OutputKind,
         mutations,
     },
@@ -32,123 +32,78 @@ impl Core {
         // Absent means wait, as before.
         let wait_approval = !args.has("wait_approval") || args.bool("wait_approval")?;
         let env_name = args.str("env")?;
-        let explicit_context = args.has("context");
-        let mut call_context = args.object("context")?;
+        let call_context = args.object("context")?;
         let model = model(&mut args)?;
-        // Method, args, kwargs without context, effect. create/write/unlink share call validation and delete policy.
-        let (method, positional, kwargs, _) = match name {
-            "create" | "write" | "unlink" => {
-                let positional = match name {
-                    "create" => vec![
-                        args.raw("values")
-                            .ok_or_else(|| ToolError::invalid("missing values"))?,
-                    ],
-                    "write" => vec![
-                        json!(ids(&mut args)?),
-                        Value::Object(args.object("values")?),
-                    ],
-                    _ => vec![json!(ids(&mut args)?)],
-                };
-                let effect = mutations::call_effect(name, &positional, &Map::new(), &[], 0)?;
-                (name.to_string(), positional, Map::new(), effect)
-            }
-            _ => {
-                let method = args.str("method")?;
-                if !valid_method(&method) {
-                    return Err(ToolError::invalid(format!("method not allowed: {method}")));
-                }
-                let positional = args.array("args")?.unwrap_or_default();
-                let mut kwargs = args.object("kwargs")?;
-                if let Some(ctx) = kwargs.remove("context") {
-                    if explicit_context {
-                        return Err(ToolError::invalid(
-                            "set context in context or kwargs.context, not both",
-                        ));
-                    }
-                    let Value::Object(ctx) = ctx else {
-                        return Err(ToolError::invalid("kwargs.context must be an object"));
-                    };
-                    call_context = ctx;
-                }
-                if is_read_method(&method) {
-                    // Known reads share the read tools' execution path and permissions.
-                    let target = self.target(client, &env_name, Capability::OdooRead).await?;
-                    crate::odoo::json2::reject_positional(&target.env, &positional)?;
-                    let request = super::query::prepare_read(
+        let call = parse_mutation(name, &mut args, model, call_context)?;
+        if is_read_method(&call.method) {
+            let Mutation {
+                model,
+                method,
+                positional,
+                kwargs,
+                call_context,
+            } = call;
+            // Known reads share the read tools' execution path and permissions.
+            let target = self.target(client, &env_name, Capability::OdooRead).await?;
+            crate::odoo::json2::reject_positional(&target.env, &positional)?;
+            let request = super::query::prepare_read(
+                &method,
+                positional,
+                kwargs,
+                target.env.protocol == crate::config::Protocol::Json2,
+            )?;
+            let mut up = Upstream::start();
+            let data = self
+                .read_call(
+                    CallSpec::read(
+                        client,
+                        &target,
+                        &model,
                         &method,
-                        positional.clone(),
-                        kwargs,
-                        target.env.protocol == crate::config::Protocol::Json2,
-                    )?;
-                    let mut up = Upstream::start();
-                    let data = self
-                        .read_call(
-                            CallSpec::read(
-                                client,
-                                &target,
-                                &model,
-                                &method,
-                                request.args,
-                                request.kwargs,
-                                &Value::Object(call_context),
-                            ),
-                            &mut up,
-                        )
-                        .await?;
-                    let mut meta = Map::new();
-                    up.write_meta(&mut meta);
-                    let mut out = ToolOutput {
-                        data,
-                        meta,
-                        format,
-                        trunc,
-                    };
-                    if let Some((limit, offset)) = request.page {
-                        out.page(limit, offset);
-                    }
-                    if let Some(limit) = request.name_limit
-                        && let Some(rows) = out.data.as_array_mut()
-                    {
-                        let more = rows.len() > limit;
-                        rows.truncate(limit);
-                        if more {
-                            out.warn("refine_query", "more matches exist; refine name or domain (name_search has no offset)");
-                        }
-                    }
-                    if to_file {
-                        return self.output_to_file(out, OutputKind::Json, &method).await;
-                    }
-                    return Ok(out);
-                }
-                let _ = if is_read_method(&method) {
-                    policy::Effect::Read
-                } else {
-                    mutations::call_effect(&method, &positional, &kwargs, &[], 0)?
-                };
-                (method, positional, kwargs, policy::Effect::Write)
+                        request.args,
+                        request.kwargs,
+                        &Value::Object(call_context),
+                    ),
+                    &mut up,
+                )
+                .await?;
+            let mut meta = Map::new();
+            up.write_meta(&mut meta);
+            let mut out = ToolOutput {
+                data,
+                meta,
+                format,
+                trunc,
+            };
+            if let Some((limit, offset)) = request.page {
+                out.page(limit, offset);
             }
-        };
-        // Odoo applies default_* context values to the records a call creates, x2many commands included.
-        if mutations::has_relational_delete(&Value::Object(call_context.clone())) {
-            return Err(ToolError::invalid(
-                "context cannot contain relational delete commands; send them in values",
-            ));
+            if let Some(limit) = request.name_limit
+                && let Some(rows) = out.data.as_array_mut()
+            {
+                let more = rows.len() > limit;
+                rows.truncate(limit);
+                if more {
+                    out.warn(
+                        "refine_query",
+                        "more matches exist; refine name or domain (name_search has no offset)",
+                    );
+                }
+            }
+            if to_file {
+                return self.output_to_file(out, OutputKind::Json, &method).await;
+            }
+            return Ok(out);
         }
+        check_mutation(&call)?;
         let target = self
             .target(client, &env_name, Capability::OdooWriteRequest)
             .await?;
         if name == "call" {
-            crate::odoo::json2::reject_positional(&target.env, &positional)?;
+            crate::odoo::json2::reject_positional(&target.env, &call.positional)?;
         }
         // Odoo turns x2many false/null and flat id lists into clear/set; classify them by field type.
         let mut checked = Upstream::start();
-        let call = Mutation {
-            model,
-            method,
-            positional,
-            kwargs,
-            call_context,
-        };
         let effect = self
             .classify_mutation_effect(client, &target, &call, &mut checked)
             .await?;
@@ -164,7 +119,7 @@ impl Core {
                     &call.method,
                 )
                 .await?;
-            if mutations::has_relational_delete(&context) {
+            if has_relational_delete(&context) {
                 return Err(ToolError::invalid(
                     "context cannot contain relational delete commands; send them in values",
                 ));
@@ -640,7 +595,7 @@ impl Core {
                 &method,
             )
             .await?;
-        if mutations::has_relational_delete(&context) {
+        if has_relational_delete(&context) {
             return Err(ToolError::invalid(
                 "context cannot contain relational delete commands; send them in values",
             ));
@@ -837,7 +792,7 @@ impl Core {
                     if let Some(values) = values {
                         let changes: Map<String, Value> = fields
                             .iter()
-                            .filter(|field| mutations::differs(&row[field.as_str()], &values[field.as_str()]))
+                            .filter(|field| differs(&row[field.as_str()], &values[field.as_str()]))
                             .map(|field| {
                                 (field.clone(), json!({"old": row[field.as_str()], "new": values[field.as_str()]}))
                             })
@@ -890,6 +845,67 @@ fn normalize_mutation_result(op: &str, data: Value) -> Value {
     }
 }
 
+/// The call of `op`: create, write, unlink, or any other for `call`, with its kwargs.context taken out.
+fn parse_mutation(
+    op: &str,
+    args: &mut Args,
+    model: String,
+    mut call_context: Map<String, Value>,
+) -> Result<Mutation, ToolError> {
+    let (method, positional, kwargs) = match op {
+        "create" => {
+            let values = args
+                .raw("values")
+                .ok_or_else(|| ToolError::invalid("missing values"))?;
+            (op.to_owned(), vec![values], Map::new())
+        }
+        "write" => {
+            let positional = vec![json!(ids(args)?), Value::Object(args.object("values")?)];
+            (op.to_owned(), positional, Map::new())
+        }
+        "unlink" => (op.to_owned(), vec![json!(ids(args)?)], Map::new()),
+        _ => {
+            let method = args.str("method")?;
+            if !valid_method(&method) {
+                return Err(ToolError::invalid(format!("method not allowed: {method}")));
+            }
+            let positional = args.array("args")?.unwrap_or_default();
+            let mut kwargs = args.object("kwargs")?;
+            if let Some(ctx) = kwargs.remove("context") {
+                if args.has("context") {
+                    return Err(ToolError::invalid(
+                        "set context in context or kwargs.context, not both",
+                    ));
+                }
+                let Value::Object(ctx) = ctx else {
+                    return Err(ToolError::invalid("kwargs.context must be an object"));
+                };
+                call_context = ctx;
+            }
+            (method, positional, kwargs)
+        }
+    };
+    Ok(Mutation {
+        model,
+        method,
+        positional,
+        kwargs,
+        call_context,
+    })
+}
+
+/// Checks a mutation before anything is asked of Odoo; its effect is classified later, by field type.
+fn check_mutation(call: &Mutation) -> Result<(), ToolError> {
+    mutations::call_effect(&call.method, &call.positional, &call.kwargs, &[], 0)?;
+    // Odoo applies default_* context values to the records a call creates, x2many commands included.
+    if has_relational_delete(&Value::Object(call.call_context.clone())) {
+        return Err(ToolError::invalid(
+            "context cannot contain relational delete commands; send them in values",
+        ));
+    }
+    Ok(())
+}
+
 fn prepare_batch_op(target: &Target, raw_op: Value) -> Result<PreparedBatchOp, ToolError> {
     let mut op_args = Args::new(
         raw_op,
@@ -911,9 +927,8 @@ fn prepare_batch_op(target: &Target, raw_op: Value) -> Result<PreparedBatchOp, T
             "op must be create, write, unlink or call",
         ));
     }
-    let model_name = model(&mut op_args)?;
-    let explicit_context = op_args.has("context");
-    let mut call_context = op_args.object("context")?;
+    let model = model(&mut op_args)?;
+    let call_context = op_args.object("context")?;
 
     let disallowed: &[&str] = match op.as_str() {
         "create" => &["ids", "method", "args", "kwargs"],
@@ -929,102 +944,132 @@ fn prepare_batch_op(target: &Target, raw_op: Value) -> Result<PreparedBatchOp, T
         }
     }
 
-    let (method, positional, kwargs) = match op.as_str() {
-        "create" => {
-            let create_arg = match (op_args.raw("values"), op_args.raw("vals_list")) {
-                (Some(_), Some(_)) => {
-                    return Err(ToolError::invalid("set values or vals_list, not both"));
-                }
-                (None, None) => {
-                    return Err(ToolError::invalid("missing values or vals_list"));
-                }
-                (Some(val), None) => {
-                    if !val.is_object() {
-                        return Err(ToolError::invalid("values must be a JSON object"));
-                    }
-                    val
-                }
-                (None, Some(list)) => {
-                    if !list.is_array() {
-                        return Err(ToolError::invalid("vals_list must be a list"));
-                    }
-                    list
-                }
-            };
-            let positional = vec![create_arg];
-            mutations::call_effect("create", &positional, &Map::new(), &[], 0)?;
-            ("create".to_string(), positional, Map::new())
-        }
-        "write" => {
-            let record_ids = ids(&mut op_args)?;
-            if !op_args.has("values") {
-                return Err(ToolError::invalid("missing values"));
+    match op.as_str() {
+        "create" => match (op_args.raw("values"), op_args.raw("vals_list")) {
+            (Some(_), Some(_)) => {
+                return Err(ToolError::invalid("set values or vals_list, not both"));
             }
-            let values = op_args.object("values")?;
-            let positional = vec![json!(record_ids), Value::Object(values)];
-            mutations::call_effect("write", &positional, &Map::new(), &[], 0)?;
-            ("write".to_string(), positional, Map::new())
+            (None, None) => {
+                return Err(ToolError::invalid("missing values or vals_list"));
+            }
+            (Some(values), None) if !values.is_object() => {
+                return Err(ToolError::invalid("values must be a JSON object"));
+            }
+            (Some(_), None) => {}
+            (None, Some(list)) => {
+                if !list.is_array() {
+                    return Err(ToolError::invalid("vals_list must be a list"));
+                }
+                op_args.map.insert("values".into(), list);
+            }
+        },
+        "write" if !op_args.has("values") => {
+            ids(&mut op_args)?;
+            return Err(ToolError::invalid("missing values"));
         }
-        "unlink" => {
-            let record_ids = ids(&mut op_args)?;
-            let positional = vec![json!(record_ids)];
-            mutations::call_effect("unlink", &positional, &Map::new(), &[], 0)?;
-            ("unlink".to_string(), positional, Map::new())
-        }
-        _ => {
+        "call" => {
             let method = op_args.str("method")?;
-            if !valid_method(&method) {
-                return Err(ToolError::invalid(format!("method not allowed: {method}")));
-            }
             if is_read_method(&method) {
                 return Err(ToolError::invalid(format!(
                     "method {method} is a read method; batch_write only supports write operations"
                 )));
             }
-            let mut positional = op_args.array("args")?.unwrap_or_default();
-            let mut kwargs = op_args.object("kwargs")?;
-            if let Some(ctx) = kwargs.remove("context") {
-                if explicit_context {
-                    return Err(ToolError::invalid(
-                        "set context in context or kwargs.context, not both",
-                    ));
-                }
-                let Value::Object(ctx) = ctx else {
-                    return Err(ToolError::invalid("kwargs.context must be an object"));
-                };
-                call_context = ctx;
-            }
-            if op_args.has("ids") {
-                let call_ids = ids(&mut op_args)?;
-                if kwargs.contains_key("ids") {
-                    return Err(ToolError::invalid("set ids in ids or kwargs.ids, not both"));
-                }
-                if target.env.protocol == crate::config::Protocol::Json2 {
-                    kwargs.insert("ids".into(), json!(call_ids));
-                } else {
-                    positional.insert(0, json!(call_ids));
-                }
-            }
-            crate::odoo::json2::reject_positional(&target.env, &positional)?;
-            mutations::call_effect(&method, &positional, &kwargs, &[], 0)?;
-            (method, positional, kwargs)
         }
-    };
-
-    if mutations::has_relational_delete(&Value::Object(call_context.clone())) {
-        return Err(ToolError::invalid(
-            "context cannot contain relational delete commands; send them in values",
-        ));
+        _ => {}
     }
 
-    Ok(PreparedBatchOp {
-        op,
-        call: Mutation {
-            model: model_name,
-            method,
-            positional,
-            kwargs,
-            call_context,
-        },
-    })
+    let mut call = parse_mutation(&op, &mut op_args, model, call_context)?;
+    if op == "call" {
+        if op_args.has("ids") {
+            let call_ids = ids(&mut op_args)?;
+            if call.kwargs.contains_key("ids") {
+                return Err(ToolError::invalid("set ids in ids or kwargs.ids, not both"));
+            }
+            if target.env.protocol == crate::config::Protocol::Json2 {
+                call.kwargs.insert("ids".into(), json!(call_ids));
+            } else {
+                call.positional.insert(0, json!(call_ids));
+            }
+        }
+        crate::odoo::json2::reject_positional(&target.env, &call.positional)?;
+    }
+    check_mutation(&call)?;
+    Ok(PreparedBatchOp { op, call })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Environment, Protocol};
+
+    #[test]
+    fn batch_operations_keep_their_own_arguments_and_errors() {
+        let prepare = |protocol, op: Value| {
+            let target = Target {
+                env: Environment {
+                    protocol,
+                    ..Environment::default()
+                },
+                global: json!({}),
+                session: 0,
+            };
+            prepare_batch_op(&target, op)
+                .map(|p| {
+                    (
+                        Value::Array(p.call.positional),
+                        Value::Object(p.call.kwargs),
+                    )
+                })
+                .map_err(|e| e.message)
+        };
+        let legacy = |op| prepare(Protocol::LegacyJsonrpc, op);
+        assert_eq!(
+            legacy(json!({"op":"create","model":"m","vals_list":[{"a":1},{"a":2}]})).unwrap(),
+            (json!([[{"a":1},{"a":2}]]), json!({}))
+        );
+        // The ids of a call go first in args, or in kwargs for JSON-2.
+        let call = json!({"op":"call","model":"m","method":"go","ids":[3],"kwargs":{"x":1}});
+        assert_eq!(
+            legacy(call.clone()).unwrap(),
+            (json!([[3]]), json!({"x":1}))
+        );
+        assert_eq!(
+            prepare(Protocol::Json2, call).unwrap(),
+            (json!([]), json!({"x":1,"ids":[3]}))
+        );
+        for (op, message) in [
+            (
+                json!({"op":"create","model":"m"}),
+                "missing values or vals_list",
+            ),
+            (
+                json!({"op":"create","model":"m","values":{"a":1},"vals_list":[{"a":1}]}),
+                "set values or vals_list, not both",
+            ),
+            (
+                json!({"op":"create","model":"m","values":[{"a":1}]}),
+                "values must be a JSON object",
+            ),
+            (json!({"op":"write","model":"m"}), "missing ids"),
+            (
+                json!({"op":"write","model":"m","ids":[1]}),
+                "missing values",
+            ),
+            (
+                json!({"op":"call","model":"m","method":"go","ids":[1],"kwargs":{"ids":[1]}}),
+                "set ids in ids or kwargs.ids, not both",
+            ),
+            (
+                json!({"op":"call","model":"m","method":"go","context":{},"kwargs":{"context":{}}}),
+                "set context in context or kwargs.context, not both",
+            ),
+            // call_effect still validates before anything is sent.
+            (
+                json!({"op":"call","model":"m","method":"copy","args":[[1],{"t":[[2,1]]}]}),
+                "copy forbids relational delete commands in defaults",
+            ),
+        ] {
+            assert_eq!(legacy(op).unwrap_err(), message);
+        }
+    }
 }

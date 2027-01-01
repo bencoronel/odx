@@ -33,7 +33,7 @@ pub const MAX_CREDENTIAL_HEADERS: usize = 20;
 pub const MAX_CREDENTIAL_BODY: usize = 64 * 1024;
 pub const MAX_CREDENTIAL_VALUE: usize = 16 * 1024;
 const MAX_CREDENTIAL_HTTP_RESPONSE: usize = 1024 * 1024;
-const MAX_CREDENTIAL_EXPIRES_IN_SECS: u32 = 365 * 24 * 3600;
+pub(crate) const MAX_CREDENTIAL_EXPIRES_IN_SECS: u32 = 365 * 24 * 3600;
 
 /// Browser isolation mode for `browser` steps in a credential flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

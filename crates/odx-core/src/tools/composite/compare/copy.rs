@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Records per call; each one is at least one approval and an environment holds 50 pending ones.
-const MAX_KEYS: usize = 50;
+pub(crate) const MAX_KEYS: usize = 50;
 /// Rows read per side: room for duplicated keys, which are reported and never written.
 const MAX_ROWS: usize = 200;
 const MAX_XMLIDS: usize = 5000;

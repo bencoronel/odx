@@ -353,3 +353,81 @@ async fn facts_enforce_policy_and_plugin_and_environment_scope() {
             .is_err()
     );
 }
+
+/// Rules of one plugin reach the reads of every other one, so their facts cannot outlive a change of those rules.
+#[tokio::test]
+async fn changing_a_plugin_with_rules_forgets_the_facts_of_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sim = support::simulator().await;
+    let core = support::unlocked_core(&tmp).await;
+    let env = core
+        .save_environment(support::draft_with_secret(
+            "Prod",
+            &sim.url,
+            "fixture-secret",
+        ))
+        .await
+        .unwrap();
+    let facts = core.save_plugin(facts_draft()).await.unwrap();
+    core.set_plugin_enabled(&facts.id, true).await.unwrap();
+    let partners = async || {
+        let facts = core.environment_facts(&env.id, false).await.unwrap();
+        value_of(&facts, "partner-count").map(str::to_owned)
+    };
+    assert_eq!(partners().await.as_deref(), Some("5"));
+
+    // A plugin without rules changes nothing the others read.
+    let queries = sim.counts.queries();
+    let plain: PluginDraft =
+        serde_json::from_value(json!({"name": "Plain", "html": "<p/>"})).unwrap();
+    let plain = core.save_plugin(plain).await.unwrap();
+    core.set_plugin_enabled(&plain.id, true).await.unwrap();
+    core.delete_plugin(&plain.id).await.unwrap();
+    partners().await;
+    assert_eq!(sim.counts.queries(), queries, "still cached");
+
+    // Turning a rule pack on is a change of rules already; the plugin going away is one too.
+    let guard: PluginDraft = serde_json::from_value(json!({
+        "name": "Guard", "permissions": ["rules"],
+        "rule_packs": [{"id": "no-reads", "name": "No partner reads", "description": "Blocks reads.", "rules": [{
+            "action": "block", "name": "No partner reads", "operations": ["read"], "method": "all", "kind": "method",
+            "model_selector": {"kind": "exact", "value": "res.partner"}
+        }]}]
+    }))
+    .unwrap();
+    let guard = core.save_plugin(guard).await.unwrap();
+    core.set_plugin_enabled(&guard.id, true).await.unwrap();
+    core.set_rule_pack_enabled(&guard.id, "no-reads", None, true)
+        .await
+        .unwrap();
+    assert_eq!(partners().await, None, "blocked");
+    core.set_plugin_enabled(&guard.id, false).await.unwrap();
+    assert_eq!(partners().await.as_deref(), Some("5"), "turned off");
+    core.set_plugin_enabled(&guard.id, true).await.unwrap();
+    assert_eq!(partners().await, None, "its pack is back on");
+    core.delete_plugin(&guard.id).await.unwrap();
+    assert_eq!(partners().await.as_deref(), Some("5"), "deleted");
+
+    // Context rules: turning them on, and saving over them, which turns the plugin off.
+    let context = |lang: &str| -> PluginDraft {
+        serde_json::from_value(json!({
+            "name": "Language", "permissions": ["context_rules"],
+            "context_rules": [{"id": "lang", "set": {"lang": lang}}]
+        }))
+        .unwrap()
+    };
+    let language = core.save_plugin(context("es_ES")).await.unwrap();
+    let mut queries = sim.counts.queries();
+    let mut asked_again = async |why: &str| {
+        partners().await;
+        let now = sim.counts.queries();
+        assert!(now > queries, "{why}");
+        queries = now;
+    };
+    core.set_plugin_enabled(&language.id, true).await.unwrap();
+    asked_again("turned on").await;
+    let mut changed = context("fr_FR");
+    changed.id = Some(language.id.clone());
+    assert!(!core.save_plugin(changed).await.unwrap().enabled);
+    asked_again("saved over").await;
+}

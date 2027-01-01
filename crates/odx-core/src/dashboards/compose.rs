@@ -4,10 +4,10 @@ use super::{
     DashboardWidget, KpiAggregate, KpiValue, ParamKind, ParamOption, PivotRow, WidgetEnvironment,
     WidgetRunData, WidgetRunResult, WidgetSpec,
     expr::Expr,
-    params::ParamContext,
+    params::{ParamContext, expand_domain_placeholders},
     run::{
-        DASHBOARD_POOL, DatasetsQuery, RunOutcome, aggregate_spec, expand_dashboard_domain,
-        extract_group_label, extract_number, group_key, read_call, read_call_as,
+        DASHBOARD_POOL, DatasetsQuery, RunOutcome, aggregate_spec, extract_group_label,
+        extract_number, group_key, read_call, read_call_as,
     },
     template::Template,
 };
@@ -331,7 +331,10 @@ impl Core {
             .chain((!columns.is_empty()).then_some(columns))
             .collect();
         let mut kwargs = Map::new();
-        kwargs.insert("domain".into(), expand_dashboard_domain(domain, today, now));
+        kwargs.insert(
+            "domain".into(),
+            expand_domain_placeholders(domain, today, now),
+        );
         kwargs.insert(
             "fields".into(),
             json!(agg.iter().map(|(e, _)| e.clone()).collect::<Vec<_>>()),
@@ -457,7 +460,7 @@ impl Core {
         let today = chrono::Local::now().date_naive();
         let now = Utc::now();
         let ctx = ParamContext::new(&param_defs, params, today);
-        let domain = expand_dashboard_domain(&ctx.bind_domain(&domain), today, now);
+        let domain = expand_domain_placeholders(&ctx.bind_domain(&domain), today, now);
         let query: String = query.chars().take(100).collect();
         let res = self
             .shell_call(read_call(

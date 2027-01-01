@@ -21,7 +21,7 @@ impl Core {
     ) -> std::result::Result<(Value, u64), String> {
         match ds.kind {
             ArtifactDatasetKind::SearchCount => {
-                let expanded = expand_dashboard_domain(&ds.domain, today, now);
+                let expanded = expand_domain_placeholders(&ds.domain, today, now);
                 let call = read_call_as(
                     environment_id,
                     &ds.model,
@@ -64,7 +64,7 @@ impl Core {
                 let mut kwargs = Map::new();
                 kwargs.insert(
                     "domain".into(),
-                    expand_dashboard_domain(&ds.domain, today, now),
+                    expand_domain_placeholders(&ds.domain, today, now),
                 );
                 kwargs.insert("fields".into(), json!(ds.fields));
                 kwargs.insert("groupby".into(), json!(ds.groupby));

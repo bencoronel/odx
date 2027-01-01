@@ -710,6 +710,42 @@ async fn a_hung_server_is_not_asked_for_every_fact() {
 }
 
 #[tokio::test]
+async fn a_read_in_flight_when_rules_change_is_not_remembered() {
+    let f = fixture(WriteMode::ReadOnly).await;
+    install(&f.core, watcher(1), &[]).await;
+    let asked = || {
+        let calls = f.sim.counts.calls();
+        calls
+            .iter()
+            .filter(|call| call[4] == "search_count")
+            .count()
+    };
+    f.sim.counts.hold_database("base-a");
+    let (facts, checks) = {
+        let (core, env) = (f.core.clone(), f.env.clone());
+        let facts = tokio::spawn(async move { core.environment_facts(&env, false).await });
+        let (core, env) = (f.core.clone(), f.env.clone());
+        let checks = tokio::spawn(async move { core.run_plugin_health_checks(&env).await });
+        (facts, checks)
+    };
+    wait_in_flight(&f.sim, 2).await;
+    // Its rules reach those reads, which were sent without them.
+    context_plugin(&f.core).await;
+    f.sim.counts.release_databases();
+    assert_eq!(facts.await.unwrap().unwrap().len(), 2);
+    assert_eq!(checks.await.unwrap().unwrap().len(), 1);
+
+    let before = asked();
+    f.core.environment_facts(&f.env, false).await.unwrap();
+    assert_eq!(asked() - before, 1, "only the fact read before the change");
+    f.core.run_plugin_health_checks(&f.env).await.unwrap();
+    assert_eq!(asked() - before, 2, "and the check");
+    f.core.environment_facts(&f.env, false).await.unwrap();
+    f.core.run_plugin_health_checks(&f.env).await.unwrap();
+    assert_eq!(asked() - before, 2, "now remembered");
+}
+
+#[tokio::test]
 async fn whoami_shows_facts_without_computing_them() {
     let f = fixture(WriteMode::ReadOnly).await;
     install(&f.core, watcher(1), &[]).await;

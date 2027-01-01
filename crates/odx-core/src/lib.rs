@@ -17,6 +17,7 @@ pub(crate) mod extensions;
 pub mod favicon;
 pub mod headers;
 pub(crate) mod limits;
+pub(crate) mod nested;
 pub(crate) mod odoo;
 pub mod output;
 pub(crate) mod policed;
@@ -43,14 +44,15 @@ pub use config::{
     Stage, WriteMode,
 };
 pub use dashboards::{
-    ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType, ColumnFormat,
-    ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam, DashboardRevision,
-    DashboardRunResult, DashboardWidget, FieldInfo, KpiAggregate, KpiFormat, KpiSparkline,
-    KpiValue, ModelInfo, ParamKind, ParamOption, PivotRow, TableColumn, WidgetAction,
-    WidgetEnvironment, WidgetRunData, WidgetRunResult, WidgetSpec,
+    AlertCondition, ArtifactDataset, ArtifactDatasetKind, ArtifactQuery, ChartPoint, ChartType,
+    ColumnFormat, ComputedColumn, Dashboard, DashboardDraft, DashboardPage, DashboardParam,
+    DashboardRevision, DashboardRunResult, DashboardWidget, FieldInfo, KpiAggregate, KpiFormat,
+    KpiSparkline, KpiValue, ModelInfo, ParamKind, ParamOption, PivotRow, TableColumn, ViewAlert,
+    ViewRunSummary, ViewSchedule, ViewScheduleDraft, WidgetAction, WidgetEnvironment,
+    WidgetRunData, WidgetRunResult, WidgetSpec,
 };
 pub use environments::{EnvironmentView, HealthReport};
-pub use execution::{Core, SettingsView};
+pub use execution::{Core, DesktopRequest, SettingsView};
 pub use extensions::{
     BatchSignInItem, BatchSignInProgress, BatchSignInReport, BatchSignInStatus, BrowserCapture,
     BrowserFlowDriver, BrowserProfile, BrowserStepOutcome, BrowserStepRequest, CredentialApply,
@@ -81,14 +83,10 @@ pub use policy::{Authorization, Rule, RuleDraft, RuleKind, RuleTrace, RuleView};
 pub use shell::{HistoryEntry, ShellCall, ShellResult};
 pub use tools::mutations::call_effect;
 pub use tools::registry::{ToolDefinition, tool_definitions};
-pub use tools::terminal::DesktopRequest;
 pub use transports::socket::{config_dir, home_dir, runtime_dir};
 pub use undo::{UndoChange, UndoPreview};
 pub use vault::Vault;
-pub use views::{
-    AlertCondition, SavedView, SavedViewDraft, ViewAlert, ViewRunResult, ViewRunSummary,
-    ViewSchedule, ViewScheduleDraft,
-};
+pub use views::{SavedView, SavedViewDraft, ViewRunResult};
 
 mod database;
 mod host;

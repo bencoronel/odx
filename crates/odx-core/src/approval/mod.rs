@@ -1,16 +1,19 @@
 mod correct;
 mod lifecycle;
+mod upload;
 pub use correct::Corrections;
 pub(crate) use lifecycle::{
     ApprovalEnd, CORRECTED, Detached, Handling, Submitted, revoke_all, revoke_client,
     revoke_environment,
 };
 pub use lifecycle::{ApprovalNotice, PendingApproval};
+pub(crate) use upload::Upload;
 
 use crate::{
     audit::AuditDetails,
     config::Environment,
     error::{OdxError, Result},
+    policy::Effect,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -61,10 +64,12 @@ pub struct Approval {
     pub call: ApprovalCall,
     pub created_at: DateTime<Utc>,
     pub state: State,
+    /// What the call does, as `submit` received it: it knows x2many shorthand by field type.
+    pub effect: Effect,
     /// Redacted audit request, including requests closed without sending; also the single home of `authorization`.
     pub details: AuditDetails,
     /// The local file this request sends, when it is an upload.
-    pub(crate) upload: Option<crate::tools::upload::Upload>,
+    pub(crate) upload: Option<Upload>,
 }
 impl Approval {
     #[cfg(test)]
@@ -74,36 +79,35 @@ impl Approval {
         method: String,
         args: Value,
         kwargs: Value,
+        effect: Effect,
         now: DateTime<Utc>,
     ) -> Self {
-        Self::with_ttl(env, model, method, args, kwargs, Duration::minutes(5), now)
+        let call = ApprovalCall {
+            environment_id: env.id.clone(),
+            model,
+            method,
+            args,
+            kwargs,
+            revision: env.revision,
+            expires_at: now + ttl(Duration::minutes(5)),
+        };
+        Self::for_call(env, call, effect, now)
     }
-    /// Use the configured lifetime (default 5 minutes). `now` comes from the vault clock, which never goes back.
-    pub(crate) fn with_ttl(
+    /// `now` comes from the vault clock, which never goes back.
+    pub(crate) fn for_call(
         env: &Environment,
-        model: String,
-        method: String,
-        args: Value,
-        kwargs: Value,
-        ttl_configured: Duration,
+        call: ApprovalCall,
+        effect: Effect,
         now: DateTime<Utc>,
     ) -> Self {
-        let details = AuditDetails::call(env, &model, &method, &args, &kwargs);
         Self {
             id: Uuid::new_v4().to_string(),
             client_id: None,
-            details,
-            call: ApprovalCall {
-                environment_id: env.id.clone(),
-                model,
-                method,
-                args,
-                kwargs,
-                revision: env.revision,
-                expires_at: now + ttl(ttl_configured),
-            },
+            details: AuditDetails::call(env, &call.model, &call.method, &call.args, &call.kwargs),
+            call,
             created_at: now,
             state: State::Pending,
+            effect,
             upload: None,
         }
     }
@@ -182,6 +186,7 @@ mod tests {
             "write".into(),
             json!([[1],{"name":"x"}]),
             json!({}),
+            Effect::Write,
             Utc::now(),
         );
         approval.call.expires_at = Utc::now() - Duration::seconds(1);
@@ -200,6 +205,7 @@ mod tests {
                 "write".into(),
                 json!([]),
                 json!({}),
+                Effect::Write,
                 created,
             );
             a.decide(Decision::Approve, now)
@@ -242,6 +248,7 @@ mod tests {
             "write".into(),
             json!([]),
             json!({}),
+            Effect::Write,
             Utc::now(),
         );
         assert!(approval.revoke());

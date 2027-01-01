@@ -85,7 +85,7 @@ pub struct ActivityPage {
 /// Treat `method:model` as a write unless the exact method is a known read.
 pub(crate) fn is_write(operation: &str) -> bool {
     let method = operation.split_once(':').map_or(operation, |(m, _)| m);
-    !crate::tools::registry::is_read_method(method)
+    !crate::odoo::vocabulary::is_read_method(method)
 }
 impl Core {
     pub async fn activity(

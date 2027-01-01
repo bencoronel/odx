@@ -103,10 +103,7 @@ fn secret_names(text: &str, what: &str) -> Result<Vec<String>> {
             .find("}}")
             .ok_or_else(|| invalid(format!("{what}: unclosed {{{{secret:...}}}} tag")))?;
         let name = &after[..end];
-        if name.is_empty()
-            || name.len() > 40
-            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
+        if !fetch::valid_ident(name) {
             return Err(invalid(format!("{what}: invalid secret name {name}")));
         }
         names.push(name.to_owned());
@@ -210,12 +207,7 @@ pub(in crate::extensions) fn clean_environment_sources(
                         let name = HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| {
                             invalid(format!("environment source header {k} is not valid"))
                         })?;
-                        if matches!(
-                            name.as_str(),
-                            "host" | "content-length" | "connection" | "transfer-encoding"
-                        ) {
-                            return Err(invalid(format!("Odx sets the {name} header itself")));
-                        }
+                        fetch::check_not_reserved(&name)?;
                         if v.len() > 4096 || v.chars().any(char::is_control) {
                             return Err(invalid("environment source header value is invalid"));
                         }

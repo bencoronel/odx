@@ -188,7 +188,7 @@ mod tests {
             }
         ));
         let reason = |json: &str| {
-            let error = serde_json::from_str::<crate::config::VaultData>(json).unwrap_err();
+            let error = serde_json::from_str::<crate::vault::VaultData>(json).unwrap_err();
             match decode_error(error) {
                 OdxError::Validation {
                     code: "validation.vault.unreadable",

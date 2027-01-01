@@ -11,11 +11,11 @@ pub const MAX_RESOURCE_BYTES: usize = 65_536;
 pub const MAX_PLUGIN_TOTAL_CONTEXT_BYTES: usize = 262_144;
 pub const MAX_PLUGIN_PROMPTS: usize = 10;
 pub const MAX_PROMPT_BYTES: usize = 32_768;
-const MAX_PROMPT_ARGUMENTS: usize = 10;
-const MAX_RESOURCE_SLUG: usize = 60;
-const MAX_PROMPT_NAME: usize = 60;
-const MAX_RESOURCE_NAME: usize = 80;
-const MAX_CONTEXT_DESCRIPTION: usize = 300;
+pub(crate) const MAX_PROMPT_ARGUMENTS: usize = 10;
+pub(crate) const MAX_RESOURCE_SLUG: usize = 60;
+pub(crate) const MAX_PROMPT_NAME: usize = 60;
+pub(crate) const MAX_RESOURCE_NAME: usize = 80;
+pub(crate) const MAX_CONTEXT_DESCRIPTION: usize = 300;
 const MAX_ENV_REF: usize = 200;
 
 fn default_mime_type() -> String {
@@ -138,7 +138,7 @@ fn clean_optional_model(model: Option<&str>) -> Result<Option<String>> {
     let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) else {
         return Ok(None);
     };
-    if !crate::tools::args::valid_model(model) {
+    if !crate::odoo::vocabulary::valid_model(model) {
         return Err(invalid(format!(
             "model {model}: a technical Odoo model name such as res.partner"
         )));
@@ -464,18 +464,14 @@ fn covers_environment(
 
 /// Current environment ids from the client's saved grant, revalidated on every MCP context request.
 fn current_client_environments(
-    data: &crate::config::VaultData,
+    data: &crate::vault::VaultData,
     client: &ClientIdentity,
 ) -> Result<Vec<String>> {
-    let grant = data
-        .clients
-        .iter()
-        .find(|g| g.id == client.client_id && !g.revoked && g.revision == client.revision)
-        .ok_or(OdxError::Unauthorized)?;
+    let grant = crate::clients::current_grant(data, &client.client_id, client.revision)?;
     Ok(crate::clients::identity(grant, data).environment_ids)
 }
 
-fn vault_environment_ids(data: &crate::config::VaultData) -> Vec<String> {
+fn vault_environment_ids(data: &crate::vault::VaultData) -> Vec<String> {
     data.environments.iter().map(|e| e.id.clone()).collect()
 }
 
