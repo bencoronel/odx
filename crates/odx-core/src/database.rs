@@ -26,6 +26,9 @@ pub(crate) struct Database {
     pub path: PathBuf,
     connection: Mutex<Connection>,
 }
+/// Storage version. Raise it also when the stored JSON only gains a field: an older Odx would open the vault, ignore
+/// the field and lose it on its next save, instead of refusing the vault. tests/it/vault_format.rs checks it.
+pub(crate) const VERSION: i64 = 6;
 /// Largest serialized configuration, written and read.
 const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
 /// Serialize the configuration, enforcing the size limit.
@@ -73,27 +76,50 @@ impl Database {
         }
         result
     }
-    pub fn open(path: &Path, password: &str) -> Result<Self> {
-        let mut connection = Self::connection(path, password)?;
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    /// Open and migrate. An older vault is first copied into `backups`, if given: the version that wrote it cannot
+    /// open the migrated one.
+    pub fn open(path: &Path, password: &str, backups: Option<&Path>) -> Result<Self> {
+        let database = Self {
+            path: path.to_owned(),
+            connection: Mutex::new(Self::connection(path, password)?),
+        };
+        let version: i64 = database
+            .lock()?
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         // v3 shipped in 0.1.0-alpha.1; older storage never left development.
-        if !(3..=5).contains(&version) {
+        if !(3..=VERSION).contains(&version) {
             return Err(OdxError::validation(
                 "validation.vault.version_unsupported",
-                "unsupported storage version",
+                "the vault was saved by a newer version of Odx",
             ));
         }
-        if version <= 4 {
-            // Failure preserves the original database.
-            let tx = connection.transaction()?;
-            if version == 3 {
-                migrate_v4(&tx)?;
+        if version < VERSION {
+            if let Some(folder) = backups {
+                crate::backup::write_beside(&database, folder).map_err(|error| {
+                    crate::log(format_args!(
+                        "the vault was not copied before its migration: {error}"
+                    ));
+                    OdxError::validation(
+                        "validation.vault.copy_failed",
+                        "the vault could not be copied before updating it",
+                    )
+                })?;
             }
-            migrate_v5(&tx)?;
-            tx.commit()?;
+            // Failure preserves the original database.
+            database.transaction(|tx| {
+                if version == 3 {
+                    migrate_v4(tx)?;
+                }
+                if version <= 4 {
+                    migrate_v5(tx)?;
+                }
+                // v5→v6: no table changes; alpha.12 added fields that older versions drop.
+                tx.pragma_update(None, "user_version", VERSION)?;
+                Ok(())
+            })?;
         }
         // Not a version bump: older binaries ignore extra indexes and tables. Built once on databases that predate them.
-        connection.execute_batch(
+        database.lock()?.execute_batch(
             "CREATE INDEX IF NOT EXISTS activity_environment_date ON activity(environment_id,at DESC,activity_key DESC);
             CREATE INDEX IF NOT EXISTS activity_client_date ON activity(client_id,at DESC,activity_key DESC);
             CREATE TABLE IF NOT EXISTS extensions (id TEXT PRIMARY KEY, kind TEXT NOT NULL, updated_at TEXT NOT NULL, data BLOB NOT NULL);
@@ -102,14 +128,12 @@ impl Database {
             CREATE TRIGGER IF NOT EXISTS undo_removed AFTER DELETE ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes-length(old.data) WHERE id=1; END;
             CREATE TRIGGER IF NOT EXISTS undo_forgotten AFTER DELETE ON activity BEGIN DELETE FROM undo WHERE activity_key=old.activity_key; END;",
         )?;
-        Ok(Self {
-            path: path.to_owned(),
-            connection: Mutex::new(connection),
-        })
+        Ok(database)
     }
     /// Published vault connection: encrypted WAL with full synchronization per commit.
     pub fn open_live(path: &Path, password: &str) -> Result<Self> {
-        let database = Self::open(path, password)?;
+        let folder = crate::backup::folder_beside(path);
+        let database = Self::open(path, password, Some(&folder))?;
         database.set_journal("WAL")?;
         Ok(database)
     }
@@ -277,7 +301,7 @@ impl Database {
             ));
         }
         // Verify the current password without retaining or logging it.
-        drop(Self::open(&self.path, current)?);
+        drop(Self::open(&self.path, current, None)?);
         let password = crate::security::Secret::new(new)?;
         let length = i32::try_from(password.as_str().len()).map_err(|_| OdxError::Persistence)?;
         let connection = self.lock()?;

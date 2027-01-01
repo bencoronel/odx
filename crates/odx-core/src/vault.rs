@@ -76,7 +76,7 @@ impl Vault {
             std::io::copy(&mut File::open(backup)?, &mut copy)?;
             copy.sync_all()?;
             // Everything that could refuse it happens before the current vault moves.
-            let database = Database::open(&temp, password)?;
+            let database = Database::open(&temp, password, None)?;
             crate::policy::validate_persisted_rules(&database.load()?.rules)?;
             database.close_as_file()
         })();
@@ -291,7 +291,8 @@ mod tests {
         let path = dir.path().join("vault.sqlite3");
         drop(Vault::create(&path, "fictional password").unwrap());
         {
-            let database = crate::database::Database::open(&path, "fictional password").unwrap();
+            let database =
+                crate::database::Database::open(&path, "fictional password", None).unwrap();
             database
                 .lock()
                 .unwrap()
@@ -301,6 +302,65 @@ mod tests {
         let vault = Vault::unlock(&path, "fictional password").unwrap();
         vault.shell_sessions_save("[]").unwrap();
         assert_eq!(vault.shell_sessions().unwrap().as_deref(), Some("[]"));
+    }
+
+    #[test]
+    fn an_older_vault_is_copied_before_migrating_and_a_newer_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.sqlite3");
+        let set_version = |version: i64| {
+            let database = Database::open(&path, "fictional password", None).unwrap();
+            let conn = database.lock().unwrap();
+            conn.pragma_update(None, "user_version", version).unwrap();
+        };
+        let copies = || match fs::read_dir(crate::backup::folder_beside(&path)) {
+            Ok(files) => files.map(|f| f.unwrap().path()).collect(),
+            Err(_) => vec![],
+        };
+        drop(Vault::create(&path, "fictional password").unwrap());
+        drop(Vault::unlock(&path, "fictional password").unwrap());
+        assert!(copies().is_empty(), "nothing to migrate");
+
+        set_version(5);
+        assert!(Vault::unlock(&path, "another password").is_err());
+        assert!(copies().is_empty(), "a wrong password copies nothing");
+        drop(Vault::unlock(&path, "fictional password").unwrap());
+        drop(Vault::unlock(&path, "fictional password").unwrap());
+        let files = copies();
+        assert_eq!(files.len(), 1);
+        // The copy keeps the version it had, so the Odx that wrote it can still open it.
+        let conn = rusqlite::Connection::open(&files[0]).unwrap();
+        conn.pragma_update(None, "key", "fictional password")
+            .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 5);
+
+        // Without its copy the vault is not migrated.
+        set_version(5);
+        let folder = crate::backup::folder_beside(&path);
+        fs::remove_dir_all(&folder).unwrap();
+        fs::write(&folder, b"not a folder").unwrap();
+        assert!(matches!(
+            Vault::unlock(&path, "fictional password"),
+            Err(OdxError::Validation {
+                code: "validation.vault.copy_failed",
+                ..
+            })
+        ));
+        fs::remove_file(&folder).unwrap();
+        drop(Vault::unlock(&path, "fictional password").unwrap());
+        assert_eq!(copies().len(), 1, "it was still version 5");
+
+        set_version(crate::database::VERSION + 1);
+        assert!(matches!(
+            Vault::unlock(&path, "fictional password"),
+            Err(OdxError::Validation {
+                code: "validation.vault.version_unsupported",
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -398,7 +458,8 @@ mod tests {
         let path = dir.path().join("vault.sqlite3");
         drop(Vault::create(&path, "fictional password").unwrap());
         {
-            let database = crate::database::Database::open(&path, "fictional password").unwrap();
+            let database =
+                crate::database::Database::open(&path, "fictional password", None).unwrap();
             let v4_config = serde_json::json!({
                 "environments": [],
                 "global_context": {},
@@ -463,7 +524,7 @@ mod tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 5);
+            assert_eq!(version, crate::database::VERSION);
             let dash_rows: i64 = conn
                 .query_row("SELECT count(*) FROM dashboards", [], |r| r.get(0))
                 .unwrap();

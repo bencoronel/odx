@@ -167,6 +167,7 @@ export const codeKeys: Record<string, string> = {
   "validation.vault.password_empty": "errors.validation.vaultPasswordEmpty",
   "validation.vault.protected_memory_unavailable": "errors.validation.vaultProtectedMemoryUnavailable",
   "validation.vault.unreadable": "errors.validation.vaultUnreadable",
+  "validation.vault.copy_failed": "errors.validation.vaultCopyFailed",
   "validation.vault.version_unsupported": "errors.validation.vaultVersionUnsupported",
   "validation.environment.project_too_long": "errors.validation.environmentProjectTooLong",
   "validation.environment.tag_color_invalid": "errors.validation.environmentTagColorInvalid",

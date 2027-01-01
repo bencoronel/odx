@@ -1029,7 +1029,7 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!((n, version), (2, 5));
+        assert_eq!((n, version), (2, crate::database::VERSION));
     }
     #[test]
     fn text_search_pages_stop_at_the_scan_bound_and_continue() {

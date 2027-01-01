@@ -45,4 +45,4 @@ CREATE TABLE IF NOT EXISTS undo (activity_key TEXT PRIMARY KEY, data BLOB NOT NU
 CREATE TRIGGER IF NOT EXISTS undo_added AFTER INSERT ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes+length(new.data) WHERE id=1; END;
 CREATE TRIGGER IF NOT EXISTS undo_removed AFTER DELETE ON undo BEGIN UPDATE metadata SET history_bytes=history_bytes-length(old.data) WHERE id=1; END;
 CREATE TRIGGER IF NOT EXISTS undo_forgotten AFTER DELETE ON activity BEGIN DELETE FROM undo WHERE activity_key=old.activity_key; END;
-PRAGMA user_version=5;
+PRAGMA user_version=6;

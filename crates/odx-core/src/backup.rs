@@ -130,6 +130,25 @@ fn write(vault: &crate::database::Database, folder: &Path, now: DateTime<Local>)
     Ok(())
 }
 
+/// The default folder: `backups` beside the vault.
+pub(crate) fn folder_beside(vault: &Path) -> PathBuf {
+    vault
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
+}
+fn create_folder(folder: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    Ok(builder.recursive(true).create(folder)?)
+}
+/// Copy the vault into the default `folder`, as a daily backup.
+pub(crate) fn write_beside(vault: &crate::database::Database, folder: &Path) -> Result<()> {
+    create_folder(folder)?;
+    write(vault, folder, Local::now())
+}
+
 fn folder_missing() -> OdxError {
     OdxError::validation(
         "validation.backup.folder_missing",
@@ -139,19 +158,13 @@ fn folder_missing() -> OdxError {
 
 impl Core {
     fn default_backup_folder(&self) -> PathBuf {
-        self.path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("backups")
+        folder_beside(&self.path)
     }
     /// The folder in use, ready to write. A chosen one is never created: it may be a disk that is not mounted.
     fn backup_folder(&self, settings: &BackupSettings) -> Result<PathBuf> {
         let Some(folder) = &settings.folder else {
             let folder = self.default_backup_folder();
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            builder.recursive(true).create(&folder)?;
+            create_folder(&folder)?;
             return Ok(folder);
         };
         let folder = PathBuf::from(folder);

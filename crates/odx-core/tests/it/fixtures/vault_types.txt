@@ -1,0 +1,1090 @@
+version 6
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum AlertCondition {
+  AnyRows,
+  CountAbove {
+  threshold: u64,
+  },
+  Changed,
+  }
+
+struct ArtifactDataset {
+  name: String,
+  #[serde(default)]
+  kind: ArtifactDatasetKind,
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default)]
+  fields: Vec<String>,
+  #[serde(default)]
+  groupby: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  order: Option<String>,
+  #[serde(default = "default_limit")]
+  limit: u32,
+  #[serde(
+  default,
+  alias = "environment",
+  skip_serializing_if = "Option::is_none"
+  )]
+  environment_id: Option<String>,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum ArtifactDatasetKind {
+  SearchRead,
+  ReadGroup,
+  SearchCount,
+  }
+
+#[serde(default)]
+  struct BackupSettings {
+  enabled: bool,
+  folder: Option<String>,
+  last_at: Option<DateTime<Utc>>,
+  }
+
+#[serde(tag = "from", rename_all = "snake_case")]
+  enum BrowserCapture {
+  Query { name: String },
+  Fragment {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  name: Option<String>,
+  },
+  Cookie { name: String },
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum BrowserProfile {
+  Ephemeral,
+  Persistent,
+  }
+
+enum Capability {
+  #[serde(rename = "odoo:read")]
+  OdooRead,
+  #[serde(rename = "odoo:write-request")]
+  OdooWriteRequest,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum ChartType {
+  Bar,
+  HorizontalBar,
+  Line,
+  Donut,
+  StackedBar,
+  Area,
+  StackedArea,
+  Funnel,
+  }
+
+struct ClientGrant {
+  id: String,
+  label: String,
+  token_hash: String,
+  environment_ids: Vec<String>,
+  #[serde(default)]
+  all_environments: bool,
+  capabilities: Vec<Capability>,
+  revision: u64,
+  revoked: bool,
+  created_at: DateTime<Utc>,
+  token_issued_at: DateTime<Utc>,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum ColumnFormat {
+  Text,
+  Number,
+  Percent,
+  Currency,
+  Progress,
+  }
+
+struct ComputedColumn {
+  name: String,
+  #[serde(default)]
+  label: String,
+  expr: String,
+  #[serde(default)]
+  format: ColumnFormat,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  tone: Option<String>,
+  }
+
+#[serde(tag = "target", rename_all = "snake_case")]
+  enum CredentialApply {
+  Secret,
+  Header { name: String, template: String },
+  }
+
+struct CredentialFlow {
+  id: String,
+  label: String,
+  steps: Vec<CredentialStep>,
+  apply: CredentialApply,
+  #[serde(default)]
+  browser_profile: BrowserProfile,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  expires_in: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  timeout_secs: Option<u32>,
+  }
+
+struct CredentialProvider {
+  plugin_id: String,
+  flow_id: String,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum CredentialStep {
+  Browser {
+  url: String,
+  match_url: String,
+  capture: BrowserCapture,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  finish_url: Option<String>,
+  #[serde(default)]
+  cancel_navigation: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  save_as: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  expires_in_param: Option<String>,
+  },
+  Http {
+  url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  method: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  headers: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  body: Option<String>,
+  capture: HttpCapture,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  save_as: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  expires_in_pointer: Option<String>,
+  },
+  }
+
+struct Dashboard {
+  id: String,
+  name: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default)]
+  tags: Vec<String>,
+  #[serde(default, skip_serializing)]
+  default_environment_id: Option<String>,
+  #[serde(default)]
+  pages: Vec<DashboardPage>,
+  #[serde(default)]
+  params: Vec<DashboardParam>,
+  #[serde(default)]
+  widgets: Vec<DashboardWidget>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  schedule: Option<ViewSchedule>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  monitor_widget_id: Option<String>,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+  }
+
+struct DashboardPage {
+  id: String,
+  title: String,
+  }
+
+struct DashboardParam {
+  id: String,
+  label: String,
+  #[serde(flatten)]
+  kind: ParamKind,
+  }
+
+struct DashboardRevision {
+  dashboard_id: String,
+  replaced_at: DateTime<Utc>,
+  replaced_by: String,
+  dashboard: Dashboard,
+  }
+
+struct DashboardWidget {
+  id: String,
+  title: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default = "default_col_span")]
+  col_span: u8,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  col_start: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  row_start: Option<u16>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  height: Option<u32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  refresh_minutes: Option<u16>,
+  #[serde(default, skip_serializing_if = "Not::not")]
+  hide_header: bool,
+  #[serde(default, alias = "environment_id", deserialize_with = "one_or_many")]
+  environment_ids: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  page: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  action: Option<WidgetAction>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  css: Option<String>,
+  spec: WidgetSpec,
+  }
+
+struct EnabledRulePack {
+  plugin_id: String,
+  pack_id: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  environment_id: Option<String>,
+  }
+
+struct Environment {
+  #[serde(default)]
+  disabled_context: Map<String, Value>,
+  #[serde(default)]
+  headers: Vec<HeaderEntry>,
+  id: String,
+  name: String,
+  url: String,
+  database: String,
+  login: String,
+  protocol: Protocol,
+  #[serde(default)]
+  detected_protocol: Option<Protocol>,
+  context: Value,
+  write_mode: WriteMode,
+  #[serde(default)]
+  write_until: Option<DateTime<Utc>>,
+  #[serde(default)]
+  tags: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  project: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  stage: Option<Stage>,
+  #[serde(default, skip_serializing_if = "String::is_empty")]
+  notes: String,
+  revision: u64,
+  #[serde(default, skip_serializing_if = "is_zero")]
+  credential_revision: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  credential_provider: Option<CredentialProvider>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  credential_expires_at: Option<DateTime<Utc>>,
+  #[serde(default, skip_serializing_if = "Not::not")]
+  needs_sign_in: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  source: Option<EnvironmentSourceRef>,
+  secret: Secret,
+  #[serde(default)]
+  proxy: EnvironmentProxy,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum EnvironmentFactKind {
+  ServerVersion,
+  Exists {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  },
+  Count {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  },
+  Field {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  field: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  order: Option<String>,
+  },
+  Bridge,
+  }
+
+#[serde(tag = "mode", rename_all = "snake_case")]
+  enum EnvironmentProxy {
+  Inherit,
+  Profile {
+  id: String,
+  },
+  Custom(ProxySettings),
+  Direct,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum EnvironmentSourceKind {
+  Http {
+  url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  method: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  headers: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  body: Option<String>,
+  #[serde(default)]
+  list_pointer: String,
+  mapping: Box<EnvironmentSourceMapping>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  credential_flow_id: Option<String>,
+  },
+  Bridge,
+  }
+
+struct EnvironmentSourceMapping {
+  external_key: String,
+  name: String,
+  url: String,
+  database: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  login: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  default_login: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  project: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  stage: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  tags: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  headers: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  credential_flow_id: Option<String>,
+  }
+
+struct EnvironmentSourceRef {
+  plugin_id: String,
+  source_id: String,
+  external_key: String,
+  }
+
+struct EventRoute {
+  plugin_id: String,
+  event: String,
+  program: String,
+  args: Vec<String>,
+  approved_version: Option<DateTime<Utc>>,
+  }
+
+struct HeaderEntry {
+  name: String,
+  value: String,
+  enabled: bool,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum HealthCheckKind {
+  SearchCount {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  warn_above: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  error_above: Option<f64>,
+  },
+  ReadGroup {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  field: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  warn_above: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  error_above: Option<f64>,
+  },
+  Bridge,
+  }
+
+#[serde(tag = "from", rename_all = "snake_case")]
+  enum HttpCapture {
+  Json { pointer: String },
+  Header { name: String },
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum KpiAggregate {
+  Count,
+  Sum {
+  field: String,
+  },
+  Avg {
+  field: String,
+  },
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum KpiFormat {
+  Number,
+  Currency,
+  Percent,
+  }
+
+struct KpiSparkline {
+  field: String,
+  #[serde(default = "default_granularity")]
+  granularity: String,
+  }
+
+struct LockedBytes(SecureVec<u8>);
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum ModelSelector {
+  All,
+  Exact {
+  value: String,
+  },
+  Regex {
+  pattern: String,
+  },
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum ParamKind {
+  Month,
+  Select {
+  options: Vec<ParamOption>,
+  #[serde(default)]
+  multiple: bool,
+  },
+  Record {
+  model: String,
+  environment_id: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default)]
+  multiple: bool,
+  },
+  Date,
+  DateRange {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  default_preset: Option<String>,
+  },
+  Text,
+  }
+
+struct ParamOption {
+  value: String,
+  label: String,
+  }
+
+struct Plugin {
+  id: String,
+  name: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default)]
+  icon: String,
+  html: String,
+  #[serde(default)]
+  permissions: Vec<PluginPermission>,
+  #[serde(default)]
+  models: Vec<String>,
+  #[serde(default = "page_only")]
+  placements: Vec<PluginPlacement>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  table_views: Vec<PluginTableView>,
+  #[serde(default)]
+  actions: Vec<PluginAction>,
+  #[serde(default)]
+  hosts: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  tools: Vec<PluginTool>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environments: Vec<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  credential_flows: Vec<CredentialFlow>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  rule_packs: Vec<PluginRulePack>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  health_checks: Vec<PluginHealthCheck>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environment_sources: Vec<PluginEnvironmentSource>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  resources: Vec<PluginResource>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  prompts: Vec<PluginPrompt>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environment_facts: Vec<PluginEnvironmentFact>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  context_rules: Vec<PluginContextRule>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  links: Vec<PluginLink>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  events: Vec<PluginEvent>,
+  #[serde(default)]
+  enabled: bool,
+  #[serde(default)]
+  code_updates: bool,
+  author: String,
+  updated_at: DateTime<Utc>,
+  }
+
+struct PluginAction {
+  id: String,
+  label: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model: Option<String>,
+  }
+
+struct PluginContextRule {
+  id: String,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environments: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  method: Option<String>,
+  #[serde(default, skip_serializing_if = "Map::is_empty")]
+  set: Map<String, Value>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  unset: Vec<String>,
+  }
+
+struct PluginEnvironmentFact {
+  key: String,
+  label: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  ttl_secs: Option<u32>,
+  #[serde(flatten)]
+  fact: EnvironmentFactKind,
+  }
+
+struct PluginEnvironmentSource {
+  id: String,
+  label: String,
+  #[serde(flatten)]
+  source: EnvironmentSourceKind,
+  }
+
+struct PluginEvent {
+  name: String,
+  #[serde(default)]
+  description: String,
+  }
+
+struct PluginHealthCheck {
+  id: String,
+  label: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  interval_secs: Option<u32>,
+  #[serde(flatten)]
+  check: HealthCheckKind,
+  }
+
+struct PluginLink {
+  id: String,
+  label: String,
+  #[serde(default)]
+  icon: String,
+  url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model: Option<String>,
+  }
+
+enum PluginPermission {
+  #[serde(rename = "odoo:read")]
+  OdooRead,
+  #[serde(rename = "odoo:write")]
+  OdooWrite,
+  #[serde(rename = "storage")]
+  Storage,
+  #[serde(rename = "net")]
+  Net,
+  #[serde(rename = "credentials")]
+  Credentials,
+  #[serde(rename = "rules")]
+  Rules,
+  #[serde(rename = "environment_sources")]
+  EnvironmentSources,
+  #[serde(rename = "mcp_context")]
+  McpContext,
+  #[serde(rename = "context_rules")]
+  ContextRules,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum PluginPlacement {
+  Page,
+  Environment,
+  EnvironmentTab,
+  Widget,
+  Approval,
+  Status,
+  #[serde(rename = "table_view")]
+  TableView,
+  }
+
+#[serde(deny_unknown_fields)]
+  struct PluginPrompt {
+  name: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environments: Vec<String>,
+  #[serde(default)]
+  arguments: Vec<PluginPromptArgument>,
+  template: String,
+  }
+
+#[serde(deny_unknown_fields)]
+  struct PluginPromptArgument {
+  name: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default)]
+  required: bool,
+  }
+
+#[serde(deny_unknown_fields)]
+  struct PluginResource {
+  slug: String,
+  name: String,
+  #[serde(default)]
+  description: String,
+  #[serde(default = "default_mime_type")]
+  mime_type: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  environments: Vec<String>,
+  content: String,
+  }
+
+struct PluginRulePack {
+  id: String,
+  name: String,
+  #[serde(default)]
+  description: String,
+  rules: Vec<PluginRuleSpec>,
+  }
+
+struct PluginRuleSpec {
+  #[serde(default)]
+  action: RuleAction,
+  #[serde(default)]
+  name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  model_selector: Option<ModelSelector>,
+  #[serde(default)]
+  model: String,
+  #[serde(default)]
+  operations: Vec<String>,
+  #[serde(default = "default_all")]
+  method: String,
+  #[serde(default = "default_method_kind")]
+  kind: RuleKind,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  field_selectors: Vec<Selector>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  fields: Option<Vec<String>>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  values: Option<Value>,
+  #[serde(default = "empty_object")]
+  context: Value,
+  #[serde(default = "default_max_records")]
+  max_records: u32,
+  }
+
+struct PluginTableView {
+  model: String,
+  label: String,
+  }
+
+struct PluginTool {
+  name: String,
+  #[serde(default)]
+  description: String,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum Protocol {
+  Auto,
+  LegacyJsonrpc,
+  Xmlrpc,
+  Json2,
+  }
+
+struct ProxyProfile {
+  id: String,
+  name: String,
+  #[serde(flatten)]
+  settings: ProxySettings,
+  }
+
+struct ProxySettings {
+  url: String,
+  #[serde(default)]
+  username: Secret,
+  #[serde(default)]
+  password: Secret,
+  }
+
+#[serde(from = "StoredRule")]
+  struct Rule {
+  id: String,
+  action: RuleAction,
+  scope: RuleScope,
+  name: String,
+  model_selector: ModelSelector,
+  operations: Vec<String>,
+  field_selectors: Vec<Selector>,
+  environment_id: String,
+  model: String,
+  method: String,
+  kind: RuleKind,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  values: Option<Map<String, Value>>,
+  context: Map<String, Value>,
+  max_records: u32,
+  expires_at: Option<DateTime<Utc>>,
+  revision: u64,
+  created_at: DateTime<Utc>,
+  #[serde(skip)]
+  origin: Option<RuleOrigin>,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum RuleAction {
+  Approve,
+  Block,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum RuleKind {
+  Method,
+  Fields,
+  Values,
+  }
+
+struct RuleOrigin {
+  plugin_id: String,
+  plugin_name: String,
+  pack_id: String,
+  pack_name: String,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum RuleScope {
+  Environment,
+  Global,
+  }
+
+struct SavedView {
+  id: String,
+  name: String,
+  #[serde(default)]
+  description: String,
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default)]
+  fields: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  order: Option<String>,
+  #[serde(default = "default_limit")]
+  limit: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  schedule: Option<ViewSchedule>,
+  created_at: DateTime<Utc>,
+  updated_at: DateTime<Utc>,
+  }
+
+struct Secret(Arc<LockedBytes>);
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum Selector {
+  Exact { value: String },
+  Regex { pattern: String },
+  }
+
+#[serde(default, deny_unknown_fields)]
+  struct Settings {
+  global_concurrency: u32,
+  environment_concurrency: u32,
+  upstream_timeout_secs: u32,
+  approval_minutes: u32,
+  activity_days: u32,
+  activity_mib: u32,
+  output_hours: u32,
+  output_mib: u32,
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum Stage {
+  Dev,
+  Test,
+  Pre,
+  Pro,
+  }
+
+struct StoredRule {
+  id: String,
+  #[serde(default)]
+  action: RuleAction,
+  #[serde(default)]
+  scope: RuleScope,
+  #[serde(default)]
+  name: String,
+  #[serde(default)]
+  model_selector: Option<ModelSelector>,
+  #[serde(default)]
+  operations: Vec<String>,
+  #[serde(default)]
+  field_selectors: Vec<Selector>,
+  environment_id: String,
+  model: String,
+  method: String,
+  kind: RuleKind,
+  #[serde(default)]
+  fields: Option<Vec<String>>,
+  #[serde(default)]
+  values: Option<Map<String, Value>>,
+  context: Map<String, Value>,
+  max_records: u32,
+  expires_at: Option<DateTime<Utc>>,
+  revision: u64,
+  created_at: DateTime<Utc>,
+  }
+
+struct StoredVaultData {
+  #[serde(default)]
+  global_disabled_context: Map<String, Value>,
+  #[serde(default)]
+  global_headers: Vec<HeaderEntry>,
+  environments: Vec<Environment>,
+  global_context: Value,
+  #[serde(default)]
+  clients: Vec<ClientGrant>,
+  #[serde(default)]
+  rules: Vec<Rule>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  enabled_rule_packs: Vec<EnabledRulePack>,
+  #[serde(default)]
+  dashboards: Vec<Dashboard>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  dashboard_revisions: Vec<DashboardRevision>,
+  #[serde(default, skip_serializing)]
+  views: Vec<SavedView>,
+  #[serde(default, deserialize_with = "stored_settings")]
+  settings: Settings,
+  #[serde(default)]
+  backup: BackupSettings,
+  #[serde(default)]
+  upload_folders: Vec<String>,
+  #[serde(default)]
+  mcp_json: bool,
+  #[serde(default)]
+  proxies: Vec<ProxyProfile>,
+  #[serde(default)]
+  default_proxy: Option<String>,
+  #[serde(default)]
+  tag_colors: BTreeMap<String, String>,
+  #[serde(default, skip_serializing)]
+  proxy: Option<ProxySettings>,
+  #[serde(default)]
+  clock_floor: Option<DateTime<Utc>>,
+  }
+
+struct Theme {
+  id: String,
+  name: String,
+  base: ThemeBase,
+  #[serde(default)]
+  tokens: BTreeMap<String, String>,
+  #[serde(default)]
+  background: Option<ThemeBackground>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  widget_css: Option<String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  icons: BTreeMap<String, String>,
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  zone_css: BTreeMap<String, String>,
+  author: String,
+  updated_at: DateTime<Utc>,
+  }
+
+#[serde(rename_all = "lowercase")]
+  enum ThemeAnimation {
+  None,
+  Drift,
+  Pulse,
+  Hue,
+  Float,
+  }
+
+struct ThemeBackground {
+  image: String,
+  #[serde(default)]
+  size: Option<String>,
+  #[serde(default)]
+  position: Option<String>,
+  #[serde(default)]
+  repeat: Option<String>,
+  #[serde(default = "full")]
+  opacity: f64,
+  #[serde(default)]
+  blur: u32,
+  #[serde(default)]
+  animation: ThemeAnimation,
+  #[serde(default = "default_duration")]
+  duration: u32,
+  }
+
+#[serde(rename_all = "lowercase")]
+  enum ThemeBase {
+  Dark,
+  Light,
+  }
+
+struct ViewRunSummary {
+  environment_id: String,
+  environment_name: String,
+  at: DateTime<Utc>,
+  count: u64,
+  triggered: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  error: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  previous_count: Option<u64>,
+  duration_ms: u64,
+  }
+
+struct ViewSchedule {
+  enabled: bool,
+  #[serde(default)]
+  environment_ids: Vec<String>,
+  interval_minutes: u32,
+  alert_on: AlertCondition,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  last_run_at: Option<DateTime<Utc>>,
+  #[serde(default)]
+  last_runs: Vec<ViewRunSummary>,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum WidgetAction {
+  SetParam {
+  param: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  field: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  page: Option<String>,
+  },
+  OpenPage {
+  page: String,
+  },
+  OpenRecord,
+  }
+
+#[serde(tag = "kind", rename_all = "snake_case")]
+  enum WidgetSpec {
+  Kpi {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default)]
+  aggregate: KpiAggregate,
+  #[serde(default)]
+  format: KpiFormat,
+  #[serde(default)]
+  suffix: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  warn_above: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  err_above: Option<f64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  compare_param: Option<String>,
+  #[serde(default, skip_serializing_if = "Not::not")]
+  lower_is_better: bool,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  target: Option<Value>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  sparkline: Option<KpiSparkline>,
+  },
+  Table {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  #[serde(default)]
+  fields: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  order: Option<String>,
+  #[serde(default = "default_limit")]
+  limit: u32,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  columns: Vec<ComputedColumn>,
+  #[serde(default, skip_serializing_if = "Not::not")]
+  totals: bool,
+  },
+  Chart {
+  #[serde(default)]
+  chart_type: ChartType,
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  groupby: String,
+  #[serde(default)]
+  measure: KpiAggregate,
+  #[serde(default = "default_chart_limit")]
+  limit: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  order: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  series_groupby: Option<String>,
+  },
+  Pivot {
+  model: String,
+  #[serde(default = "empty_array")]
+  domain: Value,
+  rows: String,
+  #[serde(default)]
+  columns: String,
+  #[serde(default)]
+  measure: KpiAggregate,
+  #[serde(default = "default_chart_limit")]
+  limit: u32,
+  },
+  Text {
+  template: String,
+  #[serde(default)]
+  datasets: Vec<ArtifactDataset>,
+  },
+  Markdown {
+  content: String,
+  #[serde(default, skip_serializing_if = "Not::not")]
+  section: bool,
+  },
+  Artifact {
+  #[serde(default)]
+  datasets: Vec<ArtifactDataset>,
+  html: String,
+  #[serde(default = "default_artifact_height")]
+  height: u32,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  allowed_models: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  plugin: Option<String>,
+  },
+  }
+
+#[serde(rename_all = "snake_case")]
+  enum WriteMode {
+  ReadOnly,
+  Approval,
+  Temporary,
+  Permanent,
+  }
