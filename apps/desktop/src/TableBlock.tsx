@@ -97,7 +97,7 @@ function Cell({ t, value, column, model, row, pos, active, selected, edges, pin,
   return <td className={className} {...cell} data-tip={typed?.tip ?? (short !== text || (amount !== null && amount !== String(value)) ? cellText(value) : undefined)}>{short}</td>;
 }
 
-/** Rows a table draws in the output before "show all". */
+/** Rows a table draws in the output before "show all", at once: the terminal scrolls to the end when it is added, so it must not grow after. */
 const SHOWN_ROWS = 50;
 /** Rows drawn per step: a table that shows every row (show all, a table window) fills in step by step instead of blocking
  * the window for as long as it takes to build tens of thousands of cells. */
@@ -183,7 +183,7 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
   // shortcut: find-in-output only sees drawn rows; "show all" makes the rest searchable.
   const [all, setAll] = useState(false);
   const target = bare || all ? rows.length : Math.min(SHOWN_ROWS, rows.length);
-  const [drawn, setDrawn] = useFillIn(target, CHUNK, CHUNK);
+  const [drawn, setDrawn] = useFillIn(target, bare ? CHUNK : SHOWN_ROWS, CHUNK);
   const shown = useMemo(() => rows.slice(0, drawn), [rows, drawn]);
   // A sum per numeric column (record ids aside), over the rows shown: \grep filters first. Empty values count as nothing.
   const totals = useMemo(() => rows.length > 1 ? table.columns.map((column, j) => {
@@ -293,7 +293,10 @@ export function TableBlock({ table, expanded, footer, onToggle, bare, headerEnd 
 
   return <div className={`term-block relative max-w-full min-w-[min(100%,420px)] ${bare ? "flex flex-1 flex-col min-h-0" : "w-fit mt-1 mb-2"}`}>
     {activeTable ? <div key={activeTable.key} className="mt-1 mb-2 max-w-full">{activeTable.render(table)}</div> : <>
-    <div className={`term-scroll overflow-auto bg-surface-2 [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent] scroll-pt-[2em] data-pinned:scroll-pl-[6ch] focus:outline-none ${bare ? "flex-1" : "border border-line rounded-md focus-visible:border-accent"}`} ref={scroller} tabIndex={expanded ? undefined : 0} data-pinned={pinned || undefined}
+    <div className={`term-scroll overflow-auto bg-surface-2 [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent] scroll-pt-[2em] data-pinned:scroll-pl-[6ch] focus:outline-none ${bare ? "flex-1" : "border border-line rounded-md focus-visible:border-accent"}`} ref={scroller}
+      // The height it is given while skipped off screen (see style.css), until it has been drawn once.
+      style={bare ? undefined : { containIntrinsicSize: `auto 420px auto calc(${expanded ? shown.length * (table.columns.length + 1) : shown.length + (totalsShown ? 2 : 1)} * (1lh + 7px))` }}
+      tabIndex={expanded ? undefined : 0} data-pinned={pinned || undefined}
       aria-label={t("shell.tableNavigation")} onKeyDown={onKey}
       onFocus={() => { if (!active) setActive({ r: 0, c: 0 }); }}
       onMouseDown={(event) => {

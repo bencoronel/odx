@@ -266,6 +266,11 @@ kbd { display: inline-block; min-width: 18px; margin: 0 2px; padding: 0 4px; bor
 .prose-odx :where(th) { background: var(--surface-2); color: var(--text-2); font-weight: 600; }
 .prose-odx :where(img) { max-width: 100%; }
 
+/* Off-screen rows and tables skip layout, so returning to a long page is quick. The last table keeps its real height: the
+   terminal scrolls to the end as soon as it is added. The table, not its group, as this also clips menus. */
+.activity-item { content-visibility: auto; contain-intrinsic-size: auto 33px; }
+.term-group:has(~ .term-group) .term-scroll { content-visibility: auto; }
+
 /* Terminal tables and highlighting: sticky cells, selection states and ::highlight, too many state chains for utilities. */
 /* Pinned cells need an opaque background so scrolled cells pass beneath them. */
 .term-table { border-collapse: separate; border-spacing: 0; font-size: inherit; min-width: 100%; }

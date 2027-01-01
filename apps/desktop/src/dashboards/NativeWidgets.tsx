@@ -1,24 +1,32 @@
-import { Suspense, lazy, memo, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChartPoint, ComputedColumn, PivotRow, TableColumn } from "../ipc";
 import { Icon } from "../Icon";
 import CopyButton from "../CopyButton";
 import { formatDateTime, formatNumber } from "../i18n/format";
-import { useFillIn } from "../fillIn";
+import { lazyComponent } from "../lazyComponent";
+import { useStable } from "../pageVisibility";
+import { useSeen } from "../useSeen";
 import { cellText, isM2o, type Table } from "../table";
 import { Button, cx, valuesTable, valuesTables } from "../ui";
 
 type Row = Record<string, unknown>;
 
-const MarkdownView = lazy(() => import("./MarkdownView"));
+const MarkdownView = lazyComponent(() => import("./MarkdownView"));
 /** Rendered Markdown; the raw text shows while the renderer's chunk loads. */
 export function MarkdownBlock({ content }: { content: string }) {
-  return <Suspense fallback={<div className="whitespace-pre-wrap">{content}</div>}><MarkdownView content={content} /></Suspense>;
+  return <MarkdownView content={content} fallback={<div className="whitespace-pre-wrap">{content}</div>} />;
 }
 
-// Long tables draw their first rows at once and the rest behind, so a 500-row widget never blocks the window.
+// Long tables draw their first rows, and more as they are scrolled to: a dashboard of 500-row tables laid out every row on each visit.
 const FIRST_ROWS = 60;
-const ROWS_STEP = 120;
+
+/** Past the last drawn row: asks for more when scrolled to. */
+function MoreRows({ columns, draw }: { columns: number; draw: () => void }) {
+  const { ref, seen } = useSeen<HTMLTableRowElement>();
+  useEffect(() => { if (seen) draw(); }, [seen, draw]);
+  return <tr ref={ref} aria-hidden="true"><td colSpan={columns} className="h-px p-0! border-0!" /></tr>;
+}
 
 // A widget with a fixed height scrolls inside it; otherwise long content stops at 420px.
 export const scroller = (fill: boolean) => (fill ? "flex-1 min-h-0 overflow-auto" : "max-h-[420px] overflow-auto");
@@ -121,6 +129,44 @@ function ComputedCell({ column, value, tone }: { column: ComputedColumn; value: 
   return <span className={toneClass}>{text}</span>;
 }
 
+/** One row. Memoized: typing in the search re-renders only the rows that change. */
+const DataRow = memo(function DataRow({ row, cols, computed, info, onClick, onOpen }: {
+  row: Row; cols: string[]; computed: Map<string, ComputedColumn>; info: Map<string, TableColumn>;
+  onClick?: (row: Row) => void; onOpen?: (row: Row) => void;
+}) {
+  const { t } = useTranslation();
+  const typeOf = (col: string) => info.get(col)?.type;
+  const numeric = (col: string) => NUMERIC.has(typeOf(col) ?? "");
+  return (
+    <tr
+      {...clickableRow(onClick && (() => onClick(row)))}
+    >
+      {cols.map((col) => {
+        const column = computed.get(col);
+        return (
+          <td key={col} className={cx("text-xs", (numeric(col) || column || col === "id") && "mono", numeric(col) && "text-right!", (numeric(col) || typeOf(col)?.startsWith("date")) && "whitespace-nowrap")}>
+            {column ? <ComputedCell column={column} value={row[col]} tone={row[`_tone:${col}`]} /> : formatTyped(row[col], typeOf(col), info.get(col)?.selection)}
+          </td>
+        );
+      })}
+      {onOpen && (
+        <td className="w-7 text-right">
+          {typeof row.id === "number" && (
+            <button
+              type="button"
+              className="text-fg-3 hover:text-fg cursor-pointer bg-transparent border-0 p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+              title={t("dashboards.openRecord")}
+              onClick={(e) => { e.stopPropagation(); onOpen(row); }}
+            >
+              <Icon name="external" />
+            </button>
+          )}
+        </td>
+      )}
+    </tr>
+  );
+});
+
 /** A table that sorts by any column, searches its rows and colors computed columns. */
 export const DataTable = memo(function DataTable({
   rows,
@@ -153,16 +199,20 @@ export const DataTable = memo(function DataTable({
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  // Typing stays quick: the rows follow behind.
+  const search = useDeferredValue(query);
   const [sort, setSort] = useState<{ col: string; desc: boolean } | null>(null);
   const computed = useMemo(() => new Map(columns.map((c) => [c.name, c])), [columns]);
   const compare = rows.some((r) => typeof r._environment === "string");
-  const cols = [...(compare ? ["_environment"] : []), ...fields.filter((f) => !computed.has(f)), ...columns.map((c) => c.name)];
+  const cols = useMemo(() => [...(compare ? ["_environment"] : []), ...fields.filter((f) => !computed.has(f)), ...columns.map((c) => c.name)], [compare, fields, columns, computed]);
+  const rowClick = useStable((row: Row) => onRowClick?.(row));
+  const openRecord = useStable((row: Row) => onOpenRecord?.(row));
 
   const info = useMemo(() => new Map((fieldInfo ?? []).map((c) => [c.name, c])), [fieldInfo]);
   const typeOf = (col: string) => info.get(col)?.type;
 
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = search.trim().toLowerCase();
     const found = q
       ? rows.filter((r) =>
           cols.some((c) => {
@@ -175,11 +225,16 @@ export const DataTable = memo(function DataTable({
       : rows;
     if (!sort) return found;
     return sortTableRows(found, sort.col, sort.desc);
-    // cols derives from fields and columns
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, query, sort, fields, columns, info]);
+  }, [rows, search, sort, cols, info]);
 
-  const [drawn] = useFillIn(shown.length, FIRST_ROWS, ROWS_STEP);
+  const [drawn, setDrawn] = useState(FIRST_ROWS);
+  const drawMore = useStable(() => setDrawn((n) => n * 2));
+  // Another search or order draws from the top again. During render, not in an effect: that would first draw every row.
+  const [drawnFor, setDrawnFor] = useState({ search, sort });
+  if (drawnFor.search !== search || drawnFor.sort !== sort) {
+    setDrawnFor({ search, sort });
+    setDrawn(FIRST_ROWS);
+  }
 
   const numeric = (col: string) => NUMERIC.has(typeOf(col) ?? "");
   const [loading, setLoading] = useState(false);
@@ -230,34 +285,10 @@ export const DataTable = memo(function DataTable({
           </thead>
           <tbody>
             {shown.slice(0, drawn).map((row, idx) => (
-              <tr
-                key={`${String(row._environment ?? "")}-${String(row.id ?? idx)}`}
-                {...clickableRow(onRowClick && (() => onRowClick(row)))}
-              >
-                {cols.map((col) => {
-                  const column = computed.get(col);
-                  return (
-                    <td key={col} className={cx("text-xs", (numeric(col) || column || col === "id") && "mono", numeric(col) && "text-right!", (numeric(col) || typeOf(col)?.startsWith("date")) && "whitespace-nowrap")}>
-                      {column ? <ComputedCell column={column} value={row[col]} tone={row[`_tone:${col}`]} /> : formatTyped(row[col], typeOf(col), info.get(col)?.selection)}
-                    </td>
-                  );
-                })}
-                {onOpenRecord && (
-                  <td className="w-7 text-right">
-                    {typeof row.id === "number" && (
-                      <button
-                        type="button"
-                        className="text-fg-3 hover:text-fg cursor-pointer bg-transparent border-0 p-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                        title={t("dashboards.openRecord")}
-                        onClick={(e) => { e.stopPropagation(); onOpenRecord(row); }}
-                      >
-                        <Icon name="external" />
-                      </button>
-                    )}
-                  </td>
-                )}
-              </tr>
+              <DataRow key={`${String(row._environment ?? "")}-${String(row.id ?? idx)}`} row={row} cols={cols} computed={computed} info={info}
+                onClick={onRowClick && rowClick} onOpen={onOpenRecord && openRecord} />
             ))}
+            {drawn < shown.length && <MoreRows key={drawn} columns={cols.length + (onOpenRecord ? 1 : 0)} draw={drawMore} />}
           </tbody>
           {totals && Object.keys(totals).length > 0 && (
             <tfoot>

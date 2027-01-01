@@ -112,3 +112,8 @@ it("formats amounts like the totals row, but not ids or references", async () =>
   fireEvent.keyDown(document.querySelector(".term-scroll")!, { key: "c" });
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("320.5"));
 });
+
+it("draws all its first rows at once, so the terminal that scrolled to its end stays there", () => {
+  show(Array.from({ length: 80 }, (_, i) => ({ id: i + 1, name: `Row ${i + 1}` })));
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(50);
+});
