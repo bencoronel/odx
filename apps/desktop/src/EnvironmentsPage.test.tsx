@@ -250,7 +250,7 @@ it("only saves the proxy when it changed", async () => {
 it("asks before saving the connection when the environment has pending requests", async () => {
   vi.mocked(ipc.environmentProxy).mockResolvedValue({ mode: "inherit", id: null });
   const update = vi.fn().mockResolvedValue({ ...env });
-  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "fixture", environment_name: "Fixture", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
+  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "fixture", environment_name: "Fixture", model: "res.partner", method: "write", effect: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
   render(withProps({ update, pending }));
   editConnection();
   // Editing before the proxy loads still shows the selector when ready.
@@ -795,7 +795,7 @@ it("asks before bulk-updating credentials of environments with pending requests"
   const b: Environment = { ...env, id: "b", name: "Beta" };
   const updateEnvironment = vi.fn().mockResolvedValue(env);
   Object.assign(ipc, { updateEnvironment });
-  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "b", environment_name: "Beta", model: "res.partner", method: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
+  const pending: Pending[] = [{ id: "p1", client_id: null, client_label: null, environment_id: "b", environment_name: "Beta", model: "res.partner", method: "write", effect: "write", args: [], kwargs: {}, context: {}, created_at: "2026-10-16T00:00:00Z", expires_at: "2026-10-16T00:00:00Z" }];
   render(withProps({ envs: [a, b], pending }));
   selectMultiple();
   fireEvent.click(screen.getByRole("checkbox", { name: "Alpha" }));
@@ -809,10 +809,22 @@ it("asks before bulk-updating credentials of environments with pending requests"
   await waitFor(() => expect(updateEnvironment).toHaveBeenCalledTimes(2));
 });
 
+it("gives each part of the page only the plugins placed there", () => {
+  const plugins = [pluginFixture({ id: "b", name: "Button one", placements: ["environment"] }), pluginFixture({ id: "t", name: "Tab one", placements: ["environment_tab"] }), pluginFixture({ id: "p", name: "Page one", placements: ["page"] })];
+  const openPlugin = vi.fn();
+  render(withProps({ plugins, openPlugin, renderPlugin: (plugin) => <p>drawn {plugin.id}</p> }));
+  fireEvent.click(screen.getByRole("button", { name: "Button one" }));
+  expect(openPlugin).toHaveBeenCalledWith("b", env);
+  fireEvent.click(screen.getByRole("button", { name: "Tab one" }));
+  expect(screen.getByText("drawn t")).toBeTruthy();
+  expect(screen.queryByText("drawn b")).toBeNull();
+  expect(screen.queryByText("Page one")).toBeNull();
+});
+
 it("asks an imported environment without a key for facts only on a click", async () => {
   const plugin = pluginFixture({ environment_facts: [{ key: "version", label: "Version", kind: "server_version" }] } as unknown as Partial<ReturnType<typeof pluginFixture>>);
   vi.mocked(ipc.environmentFactsGet).mockClear().mockResolvedValue([]);
-  render(withProps({ envs: [{ ...env, has_secret: false }], factPlugins: [plugin] }));
+  render(withProps({ envs: [{ ...env, has_secret: false }], plugins: [plugin] }));
   const panel = within(await screen.findByRole("region", { name: "Metadata" }));
   await act(async () => { await Promise.resolve(); });
   expect(ipc.environmentFactsGet).not.toHaveBeenCalled();
@@ -829,7 +841,7 @@ it("loads facts when their plugin is turned on, shows a page's report at once an
   expect(screen.queryByRole("region", { name: "Metadata" })).toBeNull();
   vi.mocked(ipc.environmentFactsGet).mockResolvedValue([fact]);
   vi.mocked(ipc.environmentFactsCached).mockResolvedValueOnce({ [env.id]: [fact] });
-  rerender(withProps({ factPlugins: [plugin] }));
+  rerender(withProps({ plugins: [plugin] }));
   const panel = within(await screen.findByRole("region", { name: "Metadata" }));
   expect(await panel.findByText("main")).toBeTruthy();
   act(() => reportedFact({ environmentId: env.id, fact: { ...fact, value: "release" } }));
@@ -839,6 +851,25 @@ it("loads facts when their plugin is turned on, shows a page's report at once an
   fireEvent.click(panel.getByRole("button", { name: "Refresh" }));
   expect(await panel.findByRole("alert")).toBeTruthy();
   expect(panel.getByText("release")).toBeTruthy();
+  vi.mocked(ipc.environmentFactsGet).mockResolvedValue([]);
+});
+
+it("asks for the open environment's facts again when another plugin changes, since its rules may have emptied them", async () => {
+  const fact = { plugin_id: "p1", plugin_name: "Helper", key: "branch", label: "Branch", value: "main", computed_at: "2026-12-01T10:00:00Z" };
+  const plugin = pluginFixture({ environment_facts: [{ key: "branch", label: "Branch", kind: "server_version" }] } as unknown as Partial<ReturnType<typeof pluginFixture>>);
+  const guard = pluginFixture({ id: "guard", name: "Guard" });
+  vi.mocked(ipc.environmentFactsGet).mockClear().mockResolvedValue([fact]);
+  vi.mocked(ipc.environmentFactsCached).mockResolvedValueOnce({ [env.id]: [fact] });
+  const { rerender } = render(withProps({ plugins: [plugin, guard] }));
+  const panel = within(await screen.findByRole("region", { name: "Metadata" }));
+  expect(await panel.findByText("main")).toBeTruthy();
+  let answer: (facts: typeof fact[]) => void = () => undefined;
+  vi.mocked(ipc.environmentFactsGet).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  vi.mocked(ipc.environmentFactsCached).mockResolvedValueOnce({});
+  rerender(withProps({ plugins: [plugin] }));
+  await waitFor(() => expect(panel.queryByText("main")).toBeNull());
+  await act(async () => answer([{ ...fact, value: "release" }]));
+  expect(await panel.findByText("release")).toBeTruthy();
   vi.mocked(ipc.environmentFactsGet).mockResolvedValue([]);
 });
 

@@ -8,7 +8,7 @@ import type { SignIn } from "./useSignIns";
 import { covers, onReportedFact } from "./pluginHost";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ipc, type Environment, type EnvironmentDraft, type EnvironmentFactValue, type EnvironmentProxyInput, type EnvironmentProxyView, type Pending, type Plugin, type ProxiesView, type ResolvedPluginLink, type Stage, type WriteMode } from "./ipc";
-import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, draftFrom, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
+import EnvironmentForm, { ProtocolSelect, type EnvironmentOrganization, type FormDraft, connectionComplete, credentialFlowOptions, decodeCredentialProvider, draftFrom, encodeCredentialProvider, loadEnvironmentDefaults, protocolLabels, proxyChoice, proxyOptions, proxyValue, resolveCredentialFlow, urlError, type ConnectionValues, type Protocol } from "./EnvironmentForm";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, isIconName } from "./Icon";
 import { ListResizer, useListWidth } from "./ListResizer";
@@ -32,7 +32,9 @@ import EnvironmentFilters, { matchesFacts } from "./EnvironmentFilters";
 import { groupEnvironments, hostOf, type GroupBy } from "./hosts";
 import { FloatingMenu, MenuItems, MoreMenu } from "./Menu";
 import { modalOpen } from "./modal";
+import { useSearchShortcut } from "./useSearchShortcut";
 import { Banner, Button, IconButton, PanelHeader, Props, type Tone, chip, count as countPill, cx, detail, detailHeader, detailPane, empty, emptyIcon, envAvatar, envList, envListText, field, filterBadge, inlineInput, listEmpty, listEmptyIcon, listPane, listToolbar, moreMenu, panel, panelBody, panelSummary, secretMask, split, tile, titleWarn, tones } from "./ui";
+import { MAX_NOTES_CHARS, MAX_PROJECT_CHARS } from "./bindings/limits";
 
 const GROUP_BY_KEY = "odx.environments.groupBy";
 const PINNED_KEY = "odx.environments.pinned";
@@ -53,7 +55,7 @@ const NO_PLUGINS: Plugin[] = [];
 const NO_FACTS: EnvironmentFactValue[] = [];
 const NO_SIGN_INS: Readonly<Record<string, SignIn>> = {};
 
-function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, tabPlugins = NO_PLUGINS, renderPlugin, credentialPlugins = NO_PLUGINS, sourcePlugins = NO_PLUGINS, factPlugins = NO_PLUGINS, linkPlugins = NO_PLUGINS, onSyncSource, onBatchSignIn, signIns = NO_SIGN_INS, onSignIn, onCancelSignIn, onDismissSignIn }: {
+function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, refresh, busy, creating, setCreating, save, update, remove, clone, openShell, closeOpenWrites, openActivity, changeMode, draftRef, plugins = NO_PLUGINS, openPlugin, renderPlugin, onSyncSource, onBatchSignIn, signIns = NO_SIGN_INS, onSignIn, onCancelSignIn, onDismissSignIn }: {
   envs: Environment[];
   /** Confirm before saving context or headers, which revokes pending approvals. */
   pending?: Pending[];
@@ -75,20 +77,12 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   openActivity?: (env: Environment) => void;
   changeMode: (env: Environment, mode: WriteMode) => void;
   draftRef?: { current: FormDraft | null };
-  /** Turned-on plugins placed on environments: one button each on the detail. */
+  /** Turned-on plugins; each part of the page takes the ones that declare something for it. */
   plugins?: Plugin[];
+  /** Opens a plugin placed on environments: one button each on the detail. */
   openPlugin?: (id: string, env: Environment) => void;
-  /** Turned-on plugins with a tab on each environment, drawn by `renderPlugin`. */
-  tabPlugins?: Plugin[];
+  /** Draws a plugin with a tab on each environment. */
   renderPlugin?: (plugin: Plugin, env: Environment) => ReactNode;
-  /** Turned-on plugins declaring credential flows. */
-  credentialPlugins?: Plugin[];
-  /** Turned-on plugins declaring environment sources. */
-  sourcePlugins?: Plugin[];
-  /** Turned-on plugins declaring environment facts (computed metadata). */
-  factPlugins?: Plugin[];
-  /** Turned-on plugins declaring external links. */
-  linkPlugins?: Plugin[];
   /** Trigger a declarative HTTP environment source sync and diff review. */
   onSyncSource?: (pluginId: string, sourceId: string) => void;
   /** Chain credential flows for a list of environment ids. */
@@ -132,26 +126,10 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   useEffect(() => onReportedFact(({ environmentId, fact }) => setFactsByEnv((current) => ({
     ...current, [environmentId]: [...(current[environmentId] ?? []).filter((other) => other.plugin_id !== fact.plugin_id || other.key !== fact.key), fact],
   }))), []);
-  const declaredFactPlugins = useMemo(() => {
-    const seen = new Set<string>();
-    return [...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].filter((plugin) => {
-      if (seen.has(plugin.id) || plugin.enabled === false || !plugin.environment_facts?.length) return false;
-      seen.add(plugin.id);
-      return true;
-    });
-  }, [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins]);
-  const declaredLinkPlugins = useMemo(() => {
-    const seen = new Set<string>();
-    return [...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins, ...linkPlugins].filter((plugin) => {
-      if (seen.has(plugin.id) || plugin.enabled === false || !plugin.links?.length) return false;
-      seen.add(plugin.id);
-      return true;
-    });
-  }, [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins, linkPlugins]);
-  const factsSignature = useMemo(
-    () => [...new Set([...plugins, ...tabPlugins, ...credentialPlugins, ...sourcePlugins, ...factPlugins].map((plugin) => `${plugin.id}:${plugin.updated_at}:${plugin.enabled}`))].join(","),
-    [plugins, tabPlugins, credentialPlugins, sourcePlugins, factPlugins],
-  );
+  const buttonPlugins = useMemo(() => plugins.filter((plugin) => plugin.placements.includes("environment")), [plugins]);
+  const tabPlugins = useMemo(() => plugins.filter((plugin) => plugin.placements.includes("environment_tab")), [plugins]);
+  const linkPlugins = useMemo(() => plugins.filter((plugin) => plugin.links?.length), [plugins]);
+  const factsSignature = plugins.map((plugin) => `${plugin.id}:${plugin.updated_at}`).join(",");
   useEffect(() => {
     let live = true;
     void Promise.resolve().then(() => ipc.environmentFactsCached()).then((map) => {
@@ -287,12 +265,12 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const problemEnvs = useMemo(() => envs.filter(hasConnectionProblem), [envs, healthVersion]);
   const signInTargets = useMemo(() => {
-    const linked = envs.filter((env) => !!resolveCredentialFlow(credentialPlugins, env.credential_provider));
+    const linked = envs.filter((env) => !!resolveCredentialFlow(plugins, env.credential_provider));
     const needing = linked.filter((env) => env.needs_sign_in);
     return needing.length > 0
       ? { ids: needing.map((e) => e.id), needsOnly: true }
       : { ids: linked.map((e) => e.id), needsOnly: false };
-  }, [envs, credentialPlugins]);
+  }, [envs, plugins]);
   function addToProject(project: string) {
     if (creating) return;
     if (draftRef) draftRef.current = {
@@ -337,36 +315,25 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     <HealthDot env={env} />
   </li>;
 
-  // Ctrl+F or / focuses the search; Ctrl+N starts a new environment.
+  useSearchShortcut(search);
+  // Ctrl+N starts a new environment.
   const pageVisible = usePageVisible();
   useEffect(() => {
     if (!pageVisible) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || modalOpen()) return;
-      // Shift is allowed alone: "/" needs it on layouts such as Spanish (Shift+7).
-      const command = event.ctrlKey || event.metaKey;
-      if (command && event.shiftKey) return;
-      const key = event.key.toLowerCase();
-      const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]");
-      if ((command && key === "f") || (!command && key === "/" && !typing)) {
-        if (!search.current) return;
-        event.preventDefault();
-        search.current.focus();
-        search.current.select();
-      } else if (command && key === "n") {
-        event.preventDefault();
-        if (!busy && !creating) create();
-      }
+      if (event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "n" || modalOpen()) return;
+      event.preventDefault();
+      if (!busy && !creating) create();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [pageVisible, busy, creating, setCreating]);
 
   const httpSources = useMemo(
-    () => sourcePlugins.flatMap((plugin) => (plugin.environment_sources ?? [])
+    () => plugins.filter((plugin) => plugin.permissions.includes("environment_sources")).flatMap((plugin) => (plugin.environment_sources ?? [])
       .filter((src) => src.kind === "http")
       .map((src) => ({ plugin, src }))),
-    [sourcePlugins],
+    [plugins],
   );
   if (envs.length === 0 && !creating) return <div className={empty}>
     <span className={emptyIcon()}><Icon name="server" /></span>
@@ -509,9 +476,9 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
     ]} /></FloatingMenu>}
     <section className={detailPane} ref={detailRef}>
       {creating && focusHint && <Banner tone="info" compact role="status"><Icon name="alert" />{t("environments.focusWhileCreating", { name: envs.find((env) => env.id === focusHint)?.name ?? "" })}</Banner>}
-      {creating ? <EnvironmentForm busy={busy} tagSuggestions={allTags} projectSuggestions={allProjects} credentialPlugins={credentialPlugins} draftRef={draftRef} cancel={() => setCreating(false)} save={async (draft, tags, proxy, org) => { setSelectedId((await save(draft, tags, proxy, org)).id); }} />
+      {creating ? <EnvironmentForm busy={busy} tagSuggestions={allTags} projectSuggestions={allProjects} credentialPlugins={plugins} draftRef={draftRef} cancel={() => setCreating(false)} save={async (draft, tags, proxy, org) => { setSelectedId((await save(draft, tags, proxy, org)).id); }} />
         : activeBulkMode ? (bulkEnvs.length > 0
-            ? <BulkActionsPanel envs={bulkEnvs} pendingCount={pending.filter((p) => bulkIds.has(p.environment_id)).length} allTags={allTags} credentialPlugins={credentialPlugins} onBatchSignIn={onBatchSignIn} refresh={refresh} clear={() => setBulkIds(new Set())} cancel={exitBulk} />
+            ? <BulkActionsPanel envs={bulkEnvs} pendingCount={pending.filter((p) => bulkIds.has(p.environment_id)).length} allTags={allTags} credentialPlugins={plugins} onBatchSignIn={onBatchSignIn} refresh={refresh} clear={() => setBulkIds(new Set())} cancel={exitBulk} />
             : <div className={empty}>
                 <span className={emptyIcon()}><Icon name="check" /></span>
                 <h2>{tr("environments.bulk.emptyTitle", "Select environments")}</h2>
@@ -522,11 +489,11 @@ function EnvironmentsPage({ envs, pending = [], focusId, openWritesSignal = 0, r
           <div className={wide ? "grid grid-cols-[minmax(0,760px)_minmax(360px,1fr)] items-start gap-1 min-w-0" : "contents"}><EnvironmentDetail key={selected.id} env={selected} pinned={pinnedIds.includes(selected.id)} togglePin={() => togglePin(selected.id)} addUser={() => void addUser(selected)} action={detailAction} actionHandled={() => setDetailAction(null)} busy={busy} pendingCount={pending.filter((p) => p.environment_id === selected.id).length} envNames={envs.map((e) => e.name)} allTags={allTags} allProjects={allProjects}
           refresh={refresh}
           openShell={() => openShell(selected)}
-          plugins={plugins} openPlugin={openPlugin && ((id) => openPlugin(id, selected))}
+          plugins={buttonPlugins} openPlugin={openPlugin && ((id) => openPlugin(id, selected))}
           tabPlugins={renderPlugin ? tabPlugins : NO_PLUGINS} renderPlugin={renderPlugin && ((plugin) => renderPlugin(plugin, selected))}
-          credentialPlugins={credentialPlugins}
-          factPlugins={declaredFactPlugins}
-          linkPlugins={declaredLinkPlugins}
+          credentialPlugins={plugins}
+          factPlugins={plugins}
+          linkPlugins={linkPlugins}
           signIn={signIns[selected.id]} onSignIn={onSignIn && (() => onSignIn(selected))} onCancelSignIn={onCancelSignIn && (() => onCancelSignIn(selected.id))} onDismissSignIn={onDismissSignIn && (() => onDismissSignIn(selected.id))}
           facts={factsByEnv[selected.id] ?? NO_FACTS}
           onFactsChange={setEnvFacts}
@@ -652,8 +619,8 @@ function EnvironmentDetail({ env, pinned, togglePin, addUser, action, actionHand
       (reason) => { if (current === factLoads.current) setFactsError(normalizeAppError(reason)); },
     ).finally(() => { if (current === factLoads.current) setFactsLoading(false); });
   });
-  // Again when a plugin that computes them is turned on or saved.
-  const factsSignature = declaredFactPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}`).join(",");
+  // Again when any plugin is turned on or off or saved: the rules of one empty the facts of the others.
+  const factsSignature = factPlugins.map((plugin) => `${plugin.id}:${plugin.updated_at}`).join(",");
   const factsAllowed = autoCheck(env);
   useEffect(() => {
     if (!factsAllowed) return;
@@ -834,8 +801,6 @@ function PanelActions({ busy, editing, start, cancel, canSave }: { busy: boolean
   </span> : <Button size="sm" disabled={busy} onClick={start}><Icon name="pencil" />{t("common.edit")}</Button>;
 }
 
-/** Select value: "inherit", "direct" or the id of a named proxy prefixed with "p:". */
-const proxyValue = (view: EnvironmentProxyView) => view.mode === "profile" && view.id ? `p:${view.id}` : view.mode === "direct" ? "direct" : "inherit";
 const GROUP_BY_OPTIONS: GroupBy[] = ["project", "host", "mode", "flat"];
 /** Shown only while some environment writes without approval: which ones, a way to each, and closing them all. */
 function ProblemsButton({ envs, select, retry }: { envs: Environment[]; select: (id: string) => void; retry: () => void }) {
@@ -924,7 +889,7 @@ function NotesPanel({ env, refresh }: { env: Environment; refresh: () => Promise
       {changed && <span className="inline-flex gap-1.5"><Button size="sm" variant="ghost" disabled={busy} onClick={() => { setNotes(env.notes); setError(""); }}>{t("common.cancel")}</Button><Button size="sm" type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button></span>}
     </PanelHeader>
     <div className={cx(panelBody, "grid gap-1.5")}>
-      <textarea aria-labelledby={`notes-${env.id}`} aria-describedby={`notes-hint-${env.id}`} className="w-full min-h-16 resize-y" rows={Math.min(8, Math.max(2, notes.split("\n").length))} maxLength={2000} disabled={busy}
+      <textarea aria-labelledby={`notes-${env.id}`} aria-describedby={`notes-hint-${env.id}`} className="w-full min-h-16 resize-y" rows={Math.min(8, Math.max(2, notes.split("\n").length))} maxLength={MAX_NOTES_CHARS} disabled={busy}
         placeholder={t("environments.notesPlaceholder")} value={notes} onChange={(event) => setNotes(event.target.value)} />
       <p id={`notes-hint-${env.id}`} className="text-fg-3 text-xs">{t("environments.notesHint")}</p>
       {error && <Banner tone="danger" role="alert"><Icon name="alert" />{formatAppError(error)}</Banner>}
@@ -982,7 +947,7 @@ function OrganizationPanel({ env, allProjects, refresh, busy, update, renaming =
           ? <input className={inlineInput()} aria-label={t("environmentForm.name")} autoFocus required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
           : <span>{env.name}</span>}</dd></div>
         <div><dt><Icon name="server" />{t("environments.project")}</dt><dd>{editing
-          ? <HeaderInput className={inlineInput()} aria-label={t("environments.project")} maxLength={80} placeholder={t("environments.projectPlaceholder")} value={project} suggestions={allProjects} showAll onChange={setProject} onBlur={() => undefined} />
+          ? <HeaderInput className={inlineInput()} aria-label={t("environments.project")} maxLength={MAX_PROJECT_CHARS} placeholder={t("environments.projectPlaceholder")} value={project} suggestions={allProjects} showAll onChange={setProject} onBlur={() => undefined} />
           : env.project ? <span>{env.project}</span> : <span className="text-fg-3">—</span>}</dd></div>
         <div><dt><Icon name="alert" />{t("environments.stage")}</dt><dd>{editing
           ? <div className="-ml-[9px]"><StagePicker value={stage} disabled={busy} onChange={setStage} /></div>

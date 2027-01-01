@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import EnvironmentForm from "./EnvironmentForm";
+import EnvironmentForm, { createEnvironment } from "./EnvironmentForm";
 import EnvironmentsPage from "./EnvironmentsPage";
 import { useSignIns } from "./useSignIns";
 import { ipc, type Health, type Plugin } from "./ipc";
@@ -222,7 +222,7 @@ it("shows the needs-sign-in banner and invokes signInEnvironment for linked envi
   });
   vi.mocked(ipc.signInEnvironment).mockResolvedValueOnce({ environment: { ...env, has_secret: true, needs_sign_in: false } });
   const refresh = vi.fn().mockResolvedValue(undefined);
-  const Page = () => { const { signIns, signIn } = useSignIns(refresh, true); return <EnvironmentsPage signIns={signIns} onSignIn={signIn} refresh={refresh} envs={[env]} credentialPlugins={[credPlugin]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} />; };
+  const Page = () => { const { signIns, signIn } = useSignIns(refresh, true); return <EnvironmentsPage signIns={signIns} onSignIn={signIn} refresh={refresh} envs={[env]} plugins={[credPlugin]} busy={false} creating={false} setCreating={vi.fn()} save={vi.fn()} update={vi.fn()} remove={vi.fn()} clone={vi.fn()} openShell={vi.fn()} changeMode={vi.fn()} />; };
   render(<Page />);
   expect(screen.getByText(/needs sign-in/i)).toBeTruthy();
   const buttons = screen.getAllByRole("button", { name: "Sign in again" });
@@ -249,4 +249,14 @@ it("offers to load databases again when the URL changes while a list is loading"
   expect(load.disabled).toBe(true);
   fireEvent.change(url, { target: { value: "https://new.example.test" } });
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Load databases from the server" }).disabled).toBe(false);
+});
+
+it("keeps a created environment when every later part fails, and reports each one", async () => {
+  const created = envFixture({ id: "new" });
+  const failures = { setTags: "tags", saveEnvironmentProxy: "proxy", setOrganization: "organization", setNotes: "notes" } as const;
+  Object.assign(ipc, { saveEnvironment: vi.fn().mockResolvedValue(created) }, Object.fromEntries(Object.entries(failures).map(([command, reason]) => [command, vi.fn().mockRejectedValue(reason)])));
+  const partFailed = vi.fn();
+  const draft = { name: "Dev", url: "https://odoo.example.test", database: "db", login: "user", secret: "fixture-secret", protocol: "auto" as const, context: {} };
+  expect(await createEnvironment(draft, ["qa"], { mode: "direct" }, { project: "Acme", stage: "dev", notes: "Ask first" }, partFailed)).toBe(created);
+  expect(partFailed.mock.calls).toEqual([["tags"], ["proxy"], ["organization"], ["notes"]]);
 });

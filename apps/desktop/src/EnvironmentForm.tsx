@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useChanged, useUnsaved } from "./unsaved";
-import { ipc, type CredentialFlow, type CredentialProvider, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
+import { ipc, type CredentialFlow, type CredentialProvider, type Environment, type EnvironmentDraft, type EnvironmentProxyInput, type EnvironmentProxyView, type Health, type Plugin, type ProxiesView, type Stage } from "./ipc";
 import { i18n } from "./i18n";
 import HeaderInput from "./HeaderInput";
 import TagEditor from "./TagEditor";
@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { formatAppError, normalizeAppError, type ErrorState } from "./appError";
 import { covers } from "./pluginHost";
 import { Banner, Button, PanelHeader, cx, detail, detailHeader, field, panel, panelBody, tile } from "./ui";
+import { MAX_PROJECT_CHARS } from "./bindings/limits";
 
 export type Protocol = EnvironmentDraft["protocol"];
 export type ConnectionValues = { name: string; url: string; database: string; login: string; secret: string; protocol: Protocol; credential_provider?: CredentialProvider | null };
@@ -175,6 +176,7 @@ export function saveEnvironmentDefaults(defaults: EnvironmentDefaults) {
 export function proxyChoice(value: string): EnvironmentProxyInput {
   return value.startsWith("p:") ? { mode: "profile", id: value.slice(2) } : { mode: value === "direct" ? "direct" : "inherit" };
 }
+export const proxyValue = (view: EnvironmentProxyView) => view.mode === "profile" && view.id ? `p:${view.id}` : view.mode === "direct" ? "direct" : "inherit";
 export function proxyOptions(list: ProxiesView) {
   const fallback = list.proxies.find((p) => p.id === list.default)?.name;
   return [
@@ -185,6 +187,15 @@ export function proxyOptions(list: ProxiesView) {
 }
 
 export type EnvironmentOrganization = { project: string | null; stage: Stage | null; notes?: string };
+/** Create an environment, then its tags, proxy, organization and notes. Once it exists, a part that fails goes to `partFailed` and the rest still runs. */
+export async function createEnvironment(draft: EnvironmentDraft, tags: string[], proxy: EnvironmentProxyInput, org: EnvironmentOrganization | undefined, partFailed: (reason: unknown) => void): Promise<Environment> {
+  const created = await ipc.saveEnvironment(draft);
+  if (tags.length) await ipc.setTags(created.id, tags).catch(partFailed);
+  if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch(partFailed);
+  if (org && (org.project || org.stage)) await ipc.setOrganization(created.id, org.project, org.stage).catch(partFailed);
+  if (org?.notes) await ipc.setNotes(created.id, org.notes).catch(partFailed);
+  return created;
+}
 export type FormDraft = { values: ConnectionValues; tags: string[]; proxy?: string; project?: string; stage?: Stage | null; notes?: string };
 
 export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, projectSuggestions = [], credentialPlugins = [], draftRef }: {
@@ -299,7 +310,7 @@ export default function EnvironmentForm({ busy, save, cancel, tagSuggestions, pr
           {proxies ? <Select label={t("environments.environmentProxy")} value={proxy} options={proxyList} onChange={(next) => { setProxy(next); setTest(null); }} /> : <span>…</span>}</div>}
         advancedExtra={<div className={cx(field, "col-span-2 max-sm:col-auto")}><span>{t("environments.tags")}</span><TagEditor tags={tags} suggestions={tagSuggestions} disabled={busy} onChange={setTags} /></div>}>
         <div className={field}><span id="environment-project-label">{t("environments.project")}</span>
-          <HeaderInput id="environment-project" aria-labelledby="environment-project-label" maxLength={80} placeholder={t("environments.projectPlaceholder")} value={project} suggestions={projectSuggestions} showAll onChange={setProject} onBlur={() => undefined} /></div>
+          <HeaderInput id="environment-project" aria-labelledby="environment-project-label" maxLength={MAX_PROJECT_CHARS} placeholder={t("environments.projectPlaceholder")} value={project} suggestions={projectSuggestions} showAll onChange={setProject} onBlur={() => undefined} /></div>
         <div className={field}><span>{t("environments.stage")}</span><StagePicker value={stage} disabled={busy} onChange={setStage} /></div>
       </ConnectionFields>
     </fieldset>

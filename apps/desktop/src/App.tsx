@@ -1,14 +1,15 @@
-import { checkHealth, forgetHealth, pruneHealth } from "./HealthChip";
+import { forgetHealth, pruneHealth } from "./HealthChip";
 import { usePluginHealthPolling } from "./usePluginHealthPolling";
 import { useSignIns } from "./useSignIns";
+import { useBatchSignIn } from "./useBatchSignIn";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ipc, type AgentRequest, type BatchSignInProgress, type Client, type Corrections, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type TerminalViewDraft, type ServiceStatus } from "./ipc";
-import BatchSignInDialog, { type BatchSignInState } from "./BatchSignInDialog";
+import { ipc, type AgentRequest, type Client, type Corrections, type Dashboard, type Environment, type EnvironmentSourceDiff, type Pending, type Plugin, type ResolvedPluginLink, type TerminalViewDraft, type ServiceStatus } from "./ipc";
+import BatchSignInDialog from "./BatchSignInDialog";
 import EnvironmentSourceDialog from "./EnvironmentSourceDialog";
-import { resolveCredentialFlow } from "./EnvironmentForm";
+import { createEnvironment, resolveCredentialFlow } from "./EnvironmentForm";
 import { applyTheme, resolveTheme, type SavedTheme } from "./themes";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { flushShellSessions } from "./shellFlush";
@@ -16,7 +17,7 @@ import CommandPalette from "./CommandPalette";
 import UnlockScreen from "./UnlockScreen";
 import EnvironmentsPage from "./EnvironmentsPage";
 import type { FormDraft } from "./EnvironmentForm";
-import { CallDetails, withCorrections } from "./ApprovalDetails";
+import { CallDetails, recordIds, requestTone, withCorrections } from "./ApprovalDetails";
 import { PageLoadBoundary } from "./PageLoadBoundary";
 import { WindowTitleBar } from "./WindowTitleBar";
 import { TooltipLayer } from "./TooltipLayer";
@@ -24,8 +25,7 @@ import { Icon, isIconName } from "./Icon";
 import type { PluginContext, ToolResult } from "./PluginPage";
 import { useDiscardConfirm } from "./unsaved";
 import { PluginRecordActions, covers, setPendingApprovals, type PluginRecordAction, type PluginRecordLink } from "./pluginHost";
-import { recordIds } from "./ApprovalDetails";
-import { Banner, Button, Chip, IconButton, Props, appWindow, field, toast, method, methodTone } from "./ui";
+import { Banner, Button, Chip, IconButton, Props, appWindow, field, toast, method } from "./ui";
 import Sidebar, { PAGE_ORDER, pages, pluginPage, type Page } from "./Sidebar";
 import ServiceStatusBar from "./ServiceStatus";
 import DesktopNotices from "./DesktopNotices";
@@ -172,15 +172,9 @@ export default function App() {
   // Keep the native OS window title aligned with the active workspace page.
   const enabledPlugins = useMemo(() => (plugins ?? []).filter((plugin) => plugin.enabled), [plugins]);
   const pagePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("page")), [enabledPlugins]);
-  const envPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment")), [enabledPlugins]);
-  const tabPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("environment_tab")), [enabledPlugins]);
   const approvalPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("approval")), [enabledPlugins]);
   const statusPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("status")), [enabledPlugins]);
   const tablePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.placements.includes("table_view")), [enabledPlugins]);
-  const credentialPlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("credentials") && (plugin.credential_flows?.length ?? 0) > 0), [enabledPlugins]);
-  const sourcePlugins = useMemo(() => enabledPlugins.filter((plugin) => plugin.permissions.includes("environment_sources") && (plugin.environment_sources?.length ?? 0) > 0), [enabledPlugins]);
-  const factPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.environment_facts?.length ?? 0) > 0), [enabledPlugins]);
-  const linkPlugins = useMemo(() => enabledPlugins.filter((plugin) => (plugin.links?.length ?? 0) > 0), [enabledPlugins]);
   useEffect(() => setPendingApprovals(pending), [pending]);
   const enabledRef = useRef(enabledPlugins);
   enabledRef.current = enabledPlugins;
@@ -297,7 +291,6 @@ export default function App() {
   useEffect(() => { if (!creatingEnvironment) environmentDraft.current = null; }, [creatingEnvironment]);
   const [modeDecision, setModeDecision] = useState<{ environment: Environment; mode: "temporary" | "permanent" } | null>(null);
   const [minutes, setMinutes] = useState("60");
-  const [batchSignIn, setBatchSignIn] = useState<BatchSignInState | null>(null);
   const [sourceDiff, setSourceDiff] = useState<EnvironmentSourceDiff | null>(null);
   // An open one is never replaced: the user would apply rows they did not review. Read from a ref, two may arrive in one tick.
   const openDiff = useRef<EnvironmentSourceDiff | null>(null);
@@ -317,40 +310,7 @@ export default function App() {
       (reason) => setError(normalizeAppError(reason)),
     ).finally(() => setBusy(false));
   });
-  useEffect(() => {
-    if (status !== "unlocked") { setBatchSignIn(null); return; }
-    const stop = listen<BatchSignInProgress>("credential-batch-progress", ({ payload }) => {
-      setBatchSignIn((cur) => cur && cur.running ? { ...cur, progress: payload } : cur);
-    });
-    return () => { void stop.then((unlisten) => unlisten(), () => undefined); };
-  }, [status]);
-  const startBatchSignIn = useStable((ids: string[]) => {
-    if (!ids.length) return;
-    setBatchSignIn({ running: true, cancelling: false, progress: null, report: null, error: "" });
-    void ipc.signInEnvironmentsBatch(ids).then(
-      async (report) => {
-        for (const item of report.items) {
-          if (item.status === "succeeded") forgetHealth(item.environment_id);
-        }
-        // As just read: a sign-in changes the environment, and the state from before would check the old one.
-        const latestEnvs = await refresh().catch(() => undefined) ?? envsRef.current;
-        for (const item of report.items) {
-          if (item.status === "succeeded") {
-            const env = latestEnvs.find((e) => e.id === item.environment_id);
-            if (env) void checkHealth(env);
-          }
-        }
-        setBatchSignIn({ running: false, cancelling: false, progress: null, report, error: "" });
-      },
-      (reason) => {
-        setBatchSignIn({ running: false, cancelling: false, progress: null, report: null, error: normalizeAppError(reason) });
-      },
-    );
-  });
-  const cancelBatchSignIn = useStable(() => {
-    setBatchSignIn((cur) => cur && cur.running ? { ...cur, cancelling: true } : cur);
-    void ipc.cancelBatchSignIn().catch(() => undefined);
-  });
+  const { batchSignIn, startBatchSignIn, cancelBatchSignIn, closeBatchSignIn } = useBatchSignIn(async () => await refresh().catch(() => undefined) ?? envsRef.current, status === "unlocked");
   const { signIns, signIn, cancelSignIn, dismissSignIn } = useSignIns(() => refresh(), status === "unlocked");
   usePluginHealthPolling(envs, enabledPlugins, status === "unlocked");
   useEffect(() => { if (status === "unlocked" && plugins !== null) pruneHealth(envs, enabledPlugins); }, [status, plugins, envs, enabledPlugins]);
@@ -527,13 +487,9 @@ export default function App() {
   const onConfigureEnvironment = useStable((draft: FormDraft) => leave(() => { environmentDraft.current = draft; setPage("environments"); setCreatingEnvironment(true); }));
   const changePassword = useStable(async (current: string, next: string) => { setBusy(true); setError(""); try { await ipc.changePassword(current, next); } finally { setBusy(false); } });
   const saveEnvironment: EnvProps["save"] = useStable((draft, tags, proxy, org) => mutate(async () => {
-    const created = await ipc.saveEnvironment(draft);
-    setCreatingEnvironment(false);
     // The environment already exists; report a tag, proxy or organization failure without reopening the form.
-    if (tags.length) await ipc.setTags(created.id, tags).catch((reason) => setError(normalizeAppError(reason)));
-    if (proxy.mode !== "inherit") await ipc.saveEnvironmentProxy(created.id, proxy).catch((reason) => setError(normalizeAppError(reason)));
-    if (org && (org.project || org.stage)) await ipc.setOrganization(created.id, org.project, org.stage).catch((reason) => setError(normalizeAppError(reason)));
-    if (org?.notes) await ipc.setNotes(created.id, org.notes).catch((reason) => setError(normalizeAppError(reason)));
+    const created = await createEnvironment(draft, tags, proxy, org, (reason) => setError(normalizeAppError(reason)));
+    setCreatingEnvironment(false);
     return created;
   }));
   const updateEnvironment: EnvProps["update"] = useStable((id, draft) => mutate(() => ipc.updateEnvironment(id, draft)));
@@ -549,10 +505,11 @@ export default function App() {
   });
   const updateClient = useStable((id: string, label: string, ids: string[] | null, caps: Parameters<typeof ipc.updateClient>[3]) =>
     run(() => ipc.updateClient(id, label, ids, caps)).then((ok) => { if (!ok) throw { code: "app.client_update_failed" }; }));
+  const unlinks = decision?.approvals.filter((a) => a.method === "unlink").length ?? 0;
   const onPro = (approval: Pending) => envs.find((env) => env.id === approval.environment_id)?.stage === "pro";
   const decide: ApprovalProps["decide"] = useStable((approval, approve, reason, corrections) =>
     // Irreversible deletions and writes to production still need an explicit confirmation.
-    approve && (approval.method === "unlink" || onPro(approval)) ? setDecision({ approvals: [approval], approve, corrections }) : void decideAll([approval], approve, reason, corrections));
+    approve && (approval.effect === "delete" || onPro(approval)) ? setDecision({ approvals: [approval], approve, corrections }) : void decideAll([approval], approve, reason, corrections));
   const decideMany: ApprovalProps["decideMany"] = useStable((approvals, approve) => { setBatchReason(""); setDecision({ approvals, approve }); });
   const openApprovalInShell: ApprovalProps["openInShell"] = useStable((approval, command) => openShellFor(approval.environment_name, command));
   const openEnvironment = useStable((id: string) => { setEnvironmentFocus(id); setPage("environments"); });
@@ -648,7 +605,7 @@ export default function App() {
         creating={creatingEnvironment} setCreating={setCreatingEnvironment} draftRef={environmentDraft}
         save={saveEnvironment} update={updateEnvironment} remove={removeEnvironment} clone={cloneEnvironment}
         openShell={openShellEnv} openActivity={openActivity} closeOpenWrites={closeOpenWrites} changeMode={changeMode}
-        plugins={envPlugins} openPlugin={openPluginFor} tabPlugins={tabPlugins} renderPlugin={renderTabPlugin} credentialPlugins={credentialPlugins} sourcePlugins={sourcePlugins} factPlugins={factPlugins} linkPlugins={linkPlugins} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
+        plugins={enabledPlugins} openPlugin={openPluginFor} renderPlugin={renderTabPlugin} onSyncSource={syncEnvironmentSource} onBatchSignIn={startBatchSignIn}
         signIns={signIns} onSignIn={signIn} onCancelSignIn={cancelSignIn} onDismissSignIn={dismissSignIn}
       />)}
       {pane("views", () => <PluginRecordActions.Provider value={shellActions}><ViewsPage envs={envs} listed={dashboardList} initialDraft={viewDraft} onDraftConsumed={onDraftConsumed} focusId={dashboardFocus} onFocusConsumed={onDashboardFocusConsumed} openInShell={openShellFor} /></PluginRecordActions.Provider>)}
@@ -677,7 +634,7 @@ export default function App() {
       openShell={(env) => { setShellTarget({ env: env.name }); setPage("shell"); }}
       newEnvironment={() => { setPage("environments"); if (!creatingEnvironment) leave(() => setCreatingEnvironment(true)); }}
       signInAll={(() => {
-        const linked = envs.filter((env) => !!resolveCredentialFlow(credentialPlugins, env.credential_provider));
+        const linked = envs.filter((env) => !!resolveCredentialFlow(enabledPlugins, env.credential_provider));
         if (!linked.length) return undefined;
         const needing = linked.filter((env) => env.needs_sign_in);
         const targets = needing.length > 0 ? needing : linked;
@@ -685,7 +642,7 @@ export default function App() {
       })()}
       toggleTheme={() => setTheme(shown === "dark" ? "light" : "dark")}
       themeIsDark={shown === "dark"} />
-    <BatchSignInDialog state={batchSignIn} onCancel={cancelBatchSignIn} onClose={() => setBatchSignIn(null)} />
+    <BatchSignInDialog state={batchSignIn} onCancel={cancelBatchSignIn} onClose={closeBatchSignIn} />
     <EnvironmentSourceDialog
       diff={sourceDiff}
       onClose={closeSourceDiff}
@@ -731,11 +688,11 @@ export default function App() {
     <ConfirmDialog
       open={decision !== null}
       busy={false}
-      tone={decision?.approve && !decision.approvals.some((a) => a.method === "unlink" || onPro(a)) ? "warn" : "danger"}
+      tone={decision?.approve && !decision.approvals.some((a) => a.effect === "delete" || onPro(a)) ? "warn" : "danger"}
       title={t(decision?.approve === false ? "app.approval.confirmRejectTitle" : "app.approval.confirmSendTitle", { count: decision?.approvals.length ?? 1 })}
       description={t(decision?.approve === false ? "app.approval.confirmRejectDescription" : "app.approval.confirmSendDescription", { count: decision?.approvals.length ?? 1 })}
       confirmLabel={t(decision?.approve === false ? "app.approval.confirmReject" : "app.approval.confirmSend", { count: decision?.approvals.length ?? 1 })}
-      destructive={decision?.approve === false || !!decision?.approvals.some((a) => a.method === "unlink")}
+      destructive={decision?.approve === false || !!decision?.approvals.some((a) => a.effect === "delete")}
       onOpenChange={(open) => { if (!open) setDecision(null); }}
       // Close at once; each request shows its progress in Approvals.
       // Rejecting starts in the reason field so R, Enter rejects; approving keeps the safe default focus.
@@ -743,13 +700,14 @@ export default function App() {
       onConfirm={async () => { if (decision) void decideAll(decision.approvals, decision.approve, decision.approve ? undefined : batchReason, decision.corrections); }}
     >
       {decision?.approve && decision.approvals.some(onPro) && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.proWarning")}</Banner>}
-      {decision?.approve && decision.approvals.length > 1 && decision.approvals.some((a) => a.method === "unlink") && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.batchDeletes", { count: decision.approvals.filter((a) => a.method === "unlink").length })}</Banner>}
+      {decision?.approve && decision.approvals.length > 1 && unlinks > 0 && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.batchDeletes", { count: unlinks })}</Banner>}
+      {decision?.approve && decision.approvals.length > 1 && decision.approvals.some((a) => a.effect === "delete" && a.method !== "unlink") && <Banner tone="danger" compact><Icon name="alert" />{t("approvals.relationalDelete")}</Banner>}
       {decision?.approvals.length === 1 && <div className="grid border border-line rounded-md overflow-hidden [&_.call_dt]:pl-2.5">
-        <div className="flex items-center gap-2 px-2.5 py-2"><code className={method(methodTone(decision.approvals[0].method))}>{decision.approvals[0].method}</code><strong className="mono">{decision.approvals[0].model}</strong><Chip className="ml-auto"><Icon name="server" />{decision.approvals[0].environment_name}</Chip></div>
+        <div className="flex items-center gap-2 px-2.5 py-2"><code className={method(requestTone(decision.approvals[0]))}>{decision.approvals[0].method}</code><strong className="mono">{decision.approvals[0].model}</strong><Chip className="ml-auto"><Icon name="server" />{decision.approvals[0].environment_name}</Chip></div>
         <CallDetails item={decision.corrections ? withCorrections(decision.approvals[0], decision.corrections) : decision.approvals[0]} />
       </div>}
       {decision && decision.approvals.length > 1 && <ul className="grid max-h-[220px] overflow-auto border border-line rounded-md">
-        {decision.approvals.map((a) => <li key={a.id} className="flex items-center gap-2 px-2 py-[5px] border-t border-line first:border-t-0 text-sm"><code className={method(methodTone(a.method))}>{a.method}</code><span className="mono">{a.model}</span><Chip className="ml-auto"><Icon name="server" />{a.environment_name}</Chip></li>)}
+        {decision.approvals.map((a) => <li key={a.id} className="flex items-center gap-2 px-2 py-[5px] border-t border-line first:border-t-0 text-sm"><code className={method(requestTone(a))}>{a.method}</code><span className="mono">{a.model}</span><Chip className="ml-auto"><Icon name="server" />{a.environment_name}</Chip></li>)}
       </ul>}
       {decision?.approve === false && <label className={field}><span>{t("approvals.reasonLabel")}</span>
         <input ref={batchReasonInput} value={batchReason} maxLength={500} placeholder={t("approvals.batchReasonPlaceholder")} onChange={(event) => setBatchReason(event.target.value)}
