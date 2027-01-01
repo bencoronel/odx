@@ -17,6 +17,7 @@ pub(super) struct CacheKey {
     method: String,
     canonical_args_json: String,
     canonical_kwargs_json: String,
+    canonical_context_json: String,
 }
 
 pub(super) struct CacheEntry {
@@ -142,15 +143,12 @@ pub(in crate::dashboards) fn read_call(
 
 impl Core {
     /// Execute a dashboard read call with short-TTL caching and inflight deduplication.
-    pub(in crate::dashboards) async fn dashboard_read_call(
+    pub(crate) async fn dashboard_read_call(
         &self,
         call: ShellCall,
     ) -> std::result::Result<ShellResult, ToolError> {
         // A client's call must reach policed_call so it is audited; only the desktop's own reads are cached.
-        if call.client_id.is_some()
-            || !call.context.is_empty()
-            || call.kwargs.contains_key("context")
-        {
+        if call.client_id.is_some() || call.kwargs.contains_key("context") {
             return self.shell_call(call).await;
         }
         let key = {
@@ -175,6 +173,7 @@ impl Core {
                 method: call.method.clone(),
                 canonical_args_json: canonical_json(&Value::Array(call.args.clone())),
                 canonical_kwargs_json: canonical_json(&Value::Object(call.kwargs.clone())),
+                canonical_context_json: canonical_json(&Value::Object(call.context.clone())),
             }
         };
 
@@ -291,6 +290,7 @@ mod tests {
             method: "search_count".into(),
             canonical_args_json: "[]".into(),
             canonical_kwargs_json: "{}".into(),
+            canonical_context_json: "{}".into(),
         };
         let (_old, old) = tokio::sync::watch::channel(None);
         let (_new, new) = tokio::sync::watch::channel(None);
@@ -318,6 +318,7 @@ mod tests {
             method: "search_count".into(),
             canonical_args_json: "[]".into(),
             canonical_kwargs_json: "{}".into(),
+            canonical_context_json: "{}".into(),
         };
         let check: crate::extensions::HealthCheckResult = serde_json::from_value(json!({
             "plugin_id": "p", "plugin_name": "P", "check_id": "c", "label": "C", "status": "ok",
@@ -381,6 +382,7 @@ mod tests {
             method: "search_count".into(),
             canonical_args_json: format!("[{idx}]"),
             canonical_kwargs_json: "{}".into(),
+            canonical_context_json: "{}".into(),
         };
         {
             let mut state = cache.state.lock().unwrap();
@@ -551,8 +553,24 @@ mod tests {
         assert_eq!(r3.data, json!(42));
         assert_eq!(state.rpc_calls.load(Ordering::SeqCst), 1);
 
+        // A context is part of the read: the same one is reused, another asks Odoo.
+        let archived = || {
+            let mut call = read_call(
+                &env.id,
+                "res.partner",
+                "search_count",
+                vec![json!([])],
+                Map::new(),
+            );
+            call.context.insert("active_test".into(), json!(false));
+            call
+        };
+        core.dashboard_read_call(archived()).await.unwrap();
+        core.dashboard_read_call(archived()).await.unwrap();
+        assert_eq!(state.rpc_calls.load(Ordering::SeqCst), 2);
+
         // MCP client reads always go upstream (and so are audited), never through the cache.
-        for n in 2..=3 {
+        for n in 3..=4 {
             let r4 = core
                 .dashboard_read_call(read_call_as(
                     &env.id,

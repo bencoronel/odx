@@ -185,8 +185,9 @@ impl Core {
                         "selection"
                     ]),
                 );
+                // Widgets that ask at once share one request.
                 let res = self
-                    .shell_call(read_call_as(
+                    .dashboard_read_call(read_call_as(
                         &env_id,
                         model,
                         "fields_get",

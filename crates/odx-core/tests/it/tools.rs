@@ -2095,6 +2095,110 @@ async fn agents_change_only_what_their_environments_cover() {
 }
 
 #[tokio::test]
+async fn an_environment_that_does_not_answer_holds_the_monitors_up_once() {
+    let f = fixture().await;
+    // Two accept connections and never answer; on one of them a rule also blocks the check's read.
+    // The third cuts each connection after a while, a network error instead of a timeout.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cutting = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut down = Vec::new();
+    for (name, server) in [("Hung", &silent), ("Ruled", &silent), ("Cut", &cutting)] {
+        let draft = EnvironmentDraft {
+            name: name.into(),
+            url: format!("http://{}", server.local_addr().unwrap()),
+            database: "base-a".into(),
+            login: "fixture-user".into(),
+            protocol: Protocol::LegacyJsonrpc,
+            context: json!({}),
+            secret: "fixture-secret".into(),
+            credential_provider: None,
+        };
+        down.push(f.core.save_environment(draft).await.unwrap().id);
+    }
+    tokio::spawn(async move {
+        while let Ok((connection, _)) = cutting.accept().await {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(5200)).await;
+                drop(connection);
+            });
+        }
+    });
+    f.core
+        .save_rule(
+            serde_json::from_value(json!({"environment_id": down[1], "model": "res.users",
+                "method": "all", "kind": "method", "action": "block",
+                "scope": {"kind": "environment"}, "operations": ["read"],
+                "model_selector": {"kind": "exact", "value": "res.users"}, "fields": null,
+                "context": {}, "max_records": 0}))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    f.core
+        .save_settings(odx_core::Settings {
+            upstream_timeout_secs: 6,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for name in ["One", "Two", "Three"] {
+        let widget = json!({"id": "t", "title": "T", "environment_ids": [f.a],
+            "spec": {"kind": "table", "model": "pages.many", "fields": ["display_name"]}});
+        f.core
+            .save_dashboard(odx_core::DashboardDraft {
+                pages: vec![],
+                params: vec![],
+                id: None,
+                name: name.into(),
+                description: String::new(),
+                tags: vec![],
+                widgets: vec![serde_json::from_value(widget).unwrap()],
+                schedule: Some(odx_core::ViewScheduleDraft {
+                    enabled: true,
+                    environment_ids: down.iter().chain([&f.a]).cloned().collect(),
+                    interval_minutes: 60,
+                    alert_on: odx_core::AlertCondition::AnyRows,
+                }),
+                monitor_widget_id: None,
+                expected_updated_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let alerts = f.core.run_due_views().await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(24),
+        "one monitor and one check time out, not {:?}: {alerts:?}",
+        started.elapsed()
+    );
+    let seen: Vec<_> = alerts
+        .iter()
+        .map(|a| {
+            (
+                a.view_name.as_str(),
+                down.contains(&a.environment_id),
+                a.error.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        ["One", "Two", "Three"]
+            .iter()
+            .flat_map(|name| {
+                [
+                    (*name, true, true),
+                    (*name, true, true),
+                    (*name, true, true),
+                    (*name, false, false),
+                ]
+            })
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
 async fn monitor_runs_do_not_move_updated_at() {
     let f = fixture().await;
     let widget = json!({"id": "t", "title": "Pages", "environment_ids": [f.a],

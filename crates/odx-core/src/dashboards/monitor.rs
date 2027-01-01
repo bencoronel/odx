@@ -1,8 +1,13 @@
 //! Scheduled monitors: a dashboard's monitor widget run on its environments, and the alerts its results raise.
-use super::{Dashboard, ParamContext, WidgetEnvironment, WidgetRunData};
+use super::{
+    Dashboard, DashboardWidget, ParamContext, WidgetEnvironment, WidgetRunData,
+    run::{DASHBOARD_POOL, join_all, read_call},
+};
 use crate::{error::Result, execution::Core};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, json};
+use std::collections::HashMap;
 
 pub const MIN_INTERVAL_MINUTES: u32 = 5;
 pub const MAX_INTERVAL_MINUTES: u32 = 10_080; // 7 days
@@ -161,106 +166,179 @@ impl Core {
                 .collect()
         };
 
-        let mut alerts = Vec::new();
-        for (dash, targets) in due {
-            let Some(sched) = &dash.schedule else {
-                continue;
-            };
-            let Some(widget) = dash.monitor_widget().cloned() else {
-                continue;
-            };
-            let mut summaries = Vec::with_capacity(targets.len());
-            for (env_id, env_name) in targets {
-                let prev = sched
-                    .last_runs
-                    .iter()
-                    .find(|r| r.environment_id == env_id)
-                    .and_then(|r| match r.error {
-                        None => Some(r.count),
-                        Some(_) => r.previous_count,
-                    });
-                let env = WidgetEnvironment {
-                    id: env_id.clone(),
-                    name: env_name.clone(),
+        // One monitor at a time in each environment, a few environments at once. Each turn keeps the
+        // error of an environment that did not answer, so its other monitors do not wait for it too.
+        let turns: HashMap<&str, tokio::sync::Mutex<Option<String>>> = due
+            .iter()
+            .flat_map(|(_, targets)| targets)
+            .map(|(id, _)| (id.as_str(), Default::default()))
+            .collect();
+        let pool = tokio::sync::Semaphore::new(DASHBOARD_POOL);
+        let runs = due.iter().map(|(dash, targets)| {
+            let (turns, pool) = (&turns, &pool);
+            async move {
+                let (Some(sched), Some(widget)) = (&dash.schedule, dash.monitor_widget()) else {
+                    return Vec::new();
                 };
-                let ctx = ParamContext::new(
-                    &dash.params,
-                    &std::collections::BTreeMap::new(),
-                    chrono::Local::now().date_naive(),
-                );
-                let run = self.execute_bound(&widget, &[env], &ctx, 0, None).await;
-                if let Some(msg) = run.error {
-                    alerts.push(ViewAlert {
+                let runs = targets.iter().map(|(id, name)| async move {
+                    let env = WidgetEnvironment {
+                        id: id.clone(),
+                        name: name.clone(),
+                    };
+                    let mut silent = match turns.get(id.as_str()) {
+                        Some(turn) => Some(turn.lock().await),
+                        None => None,
+                    };
+                    let known = silent.as_deref().cloned().flatten();
+                    if let Some(error) = known {
+                        return failed_run(&env, sched, Utc::now(), 0, error);
+                    }
+                    let _slot = pool.acquire().await;
+                    let started = std::time::Instant::now();
+                    let summary = self.run_monitor(dash, sched, widget, env).await;
+                    // One heavy query can time out too: only an environment that answers nothing is given up.
+                    if let (Some(silent), Some(error)) = (silent.as_deref_mut(), &summary.error)
+                        && started.elapsed() >= SLOW_FAILURE
+                        && !self.answers(id).await
+                    {
+                        *silent = Some(error.clone());
+                    }
+                    summary
+                });
+                let summaries = join_all(runs.collect()).await;
+                let alerts: Vec<ViewAlert> = summaries
+                    .iter()
+                    .filter(|run| run.triggered)
+                    .map(|run| ViewAlert {
                         view_id: dash.id.clone(),
                         view_name: dash.name.clone(),
-                        environment_id: env_id.clone(),
-                        environment_name: env_name.clone(),
-                        count: 0,
-                        error: Some(msg.clone()),
-                    });
-                    summaries.push(ViewRunSummary {
-                        environment_id: env_id,
-                        environment_name: env_name,
-                        at: run.at,
-                        count: 0,
-                        triggered: true,
-                        error: Some(msg),
-                        previous_count: prev,
-                        duration_ms: run.duration_ms,
-                    });
-                } else {
-                    let (count, triggered) = match run.data {
-                        Some(WidgetRunData::Table { total_count, .. }) => (
-                            total_count,
-                            should_alert(&sched.alert_on, total_count, prev),
-                        ),
-                        Some(WidgetRunData::Kpi { values }) => {
-                            let val = values.first().map_or(0.0, |v| v.value);
-                            let count = kpi_metric_count(val);
-                            (
-                                count,
-                                should_alert_metric(&sched.alert_on, val, count, prev),
-                            )
-                        }
-                        Some(WidgetRunData::Chart { total_count, .. }) => (
-                            total_count,
-                            should_alert(&sched.alert_on, total_count, prev),
-                        ),
-                        _ => (0, should_alert(&sched.alert_on, 0, prev)),
-                    };
-                    if triggered {
-                        alerts.push(ViewAlert {
-                            view_id: dash.id.clone(),
-                            view_name: dash.name.clone(),
-                            environment_id: env_id.clone(),
-                            environment_name: env_name.clone(),
-                            count,
-                            error: None,
-                        });
-                    }
-                    summaries.push(ViewRunSummary {
-                        environment_id: env_id,
-                        environment_name: env_name,
-                        at: run.at,
-                        count,
-                        triggered,
-                        error: None,
-                        previous_count: None,
-                        duration_ms: run.duration_ms,
-                    });
+                        environment_id: run.environment_id.clone(),
+                        environment_name: run.environment_name.clone(),
+                        count: run.count,
+                        error: run.error.clone(),
+                    })
+                    .collect();
+                let mut s = self.inner.lock().await;
+                if let Ok(v) = s.vault_mut()
+                    && let Err(error) = v.record_monitor_run(&dash.id, now, summaries)
+                {
+                    crate::log(format_args!(
+                        "the results of monitor {} were not saved: {error}",
+                        dash.id
+                    ));
                 }
+                alerts
             }
-            let mut s = self.inner.lock().await;
-            if let Ok(v) = s.vault_mut()
-                && let Err(error) = v.record_monitor_run(&dash.id, now, summaries)
-            {
-                crate::log(format_args!(
-                    "the results of monitor {} were not saved: {error}",
-                    dash.id
-                ));
+        });
+        Ok(join_all(runs.collect())
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// Whether the environment answers a minimal read, or at least fails fast: a slow failure (timeout,
+    /// network, gateway) is one its other monitors would wait for too.
+    async fn answers(&self, environment_id: &str) -> bool {
+        let read = read_call(
+            environment_id,
+            "res.users",
+            "search_count",
+            vec![json!([["id", "=", 1]])],
+            Map::new(),
+        );
+        let started = std::time::Instant::now();
+        let failed = match self.shell_call(read).await {
+            Ok(_) => false,
+            // A rule blocked the read here, which says nothing about the server.
+            Err(error) if error.ui_code == Some("app.rule_denied") => {
+                self.server_version(environment_id).await.is_err()
             }
+            Err(_) => true,
+        };
+        !failed || started.elapsed() < SLOW_FAILURE
+    }
+
+    async fn run_monitor(
+        &self,
+        dash: &Dashboard,
+        sched: &ViewSchedule,
+        widget: &DashboardWidget,
+        env: WidgetEnvironment,
+    ) -> ViewRunSummary {
+        let ctx = ParamContext::new(
+            &dash.params,
+            &std::collections::BTreeMap::new(),
+            chrono::Local::now().date_naive(),
+        );
+        let run = self
+            .execute_bound(widget, std::slice::from_ref(&env), &ctx, 0, None)
+            .await;
+        if let Some(error) = run.error {
+            return failed_run(&env, sched, run.at, run.duration_ms, error);
         }
-        Ok(alerts)
+        let prev = previous_count(sched, &env.id);
+        let (count, triggered) = match run.data {
+            Some(
+                WidgetRunData::Table { total_count, .. } | WidgetRunData::Chart { total_count, .. },
+            ) => (
+                total_count,
+                should_alert(&sched.alert_on, total_count, prev),
+            ),
+            Some(WidgetRunData::Kpi { values }) => {
+                let val = values.first().map_or(0.0, |v| v.value);
+                let count = kpi_metric_count(val);
+                (
+                    count,
+                    should_alert_metric(&sched.alert_on, val, count, prev),
+                )
+            }
+            _ => (0, should_alert(&sched.alert_on, 0, prev)),
+        };
+        ViewRunSummary {
+            environment_id: env.id,
+            environment_name: env.name,
+            at: run.at,
+            count,
+            triggered,
+            error: None,
+            previous_count: None,
+            duration_ms: run.duration_ms,
+        }
+    }
+}
+
+/// A failure slower than this may be a timeout: the shortest one Settings allows.
+const SLOW_FAILURE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The last count the monitor got from an environment, through any failed runs since.
+fn previous_count(sched: &ViewSchedule, environment_id: &str) -> Option<u64> {
+    let run = sched
+        .last_runs
+        .iter()
+        .find(|r| r.environment_id == environment_id)?;
+    match run.error {
+        None => Some(run.count),
+        Some(_) => run.previous_count,
+    }
+}
+
+fn failed_run(
+    env: &WidgetEnvironment,
+    sched: &ViewSchedule,
+    at: DateTime<Utc>,
+    duration_ms: u64,
+    error: String,
+) -> ViewRunSummary {
+    ViewRunSummary {
+        environment_id: env.id.clone(),
+        environment_name: env.name.clone(),
+        at,
+        count: 0,
+        triggered: true,
+        error: Some(error),
+        previous_count: previous_count(sched, &env.id),
+        duration_ms,
     }
 }
 

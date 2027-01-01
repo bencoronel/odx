@@ -332,7 +332,7 @@ impl ShellReader<'_> {
     ) -> Result<Value, ToolError> {
         let result = self
             .core
-            .shell_call(crate::shell::ShellCall {
+            .dashboard_read_call(crate::shell::ShellCall {
                 environment_id: self.environment_id.to_owned(),
                 model: model.to_owned(),
                 method: method.to_owned(),

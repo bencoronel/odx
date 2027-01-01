@@ -537,6 +537,18 @@ impl Core {
         }
         Ok(report)
     }
+    /// Ask the server for its version: reachability only, without login, policy rules or business data.
+    pub(crate) async fn server_version(&self, id: &str) -> Result<Option<String>> {
+        let (env, session) = {
+            let s = self.inner.lock().await;
+            (s.vault()?.data().connection_environment(id)?, s.session)
+        };
+        let env = self.resolve_protocol(env, session).await?;
+        let _permits = self.limits.acquire(&env.id).await?;
+        self.assert_environment_current(&env.id, env.revision, session)
+            .await?;
+        self.odoo.version(&env).await
+    }
     /// Check an unsaved draft like a new environment (global headers and proxy) without persisting anything.
     pub async fn check_draft(&self, draft: EnvironmentDraft) -> Result<HealthReport> {
         self.check_draft_with_proxy(draft, crate::proxy::EnvironmentProxyInput::Inherit)
